@@ -22,11 +22,11 @@ public:
     }
 
     ops::HcMixProfile hc(const HcWeights& w) const {
-        return {linear({w.down, w.injection.value()}), linear({w.up})};
+        return ops::HcBf16MixProfile{linear({w.down, w.injection.value()}), linear({w.up})};
     }
 
     ops::HcFinalMixProfile final_hc(const HcWeights& w) const {
-        return {linear({w.down}), linear({w.up})};
+        return ops::HcBf16FinalMixProfile{linear({w.down}), linear({w.up})};
     }
 
     ops::ProjectionProfile projection(std::initializer_list<WeightId> ids) const {

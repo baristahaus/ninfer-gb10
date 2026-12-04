@@ -28,11 +28,13 @@ public:
 
     HcParameters hc(const HcWeights& w) const {
         return {hc_norm(w.norm),
-                {linear({w.down, w.injection.value()}).weight, linear({w.up}).weight}};
+                ops::HcBf16MixWeights{linear({w.down, w.injection.value()}).weight,
+                                      linear({w.up}).weight}};
     }
 
     FinalHcParameters final_hc(const HcWeights& w) const {
-        return {hc_norm(w.norm), {linear({w.down}).weight, linear({w.up}).weight}};
+        return {hc_norm(w.norm),
+                ops::HcBf16FinalMixWeights{linear({w.down}).weight, linear({w.up}).weight}};
     }
 
     ops::QsaKvPrepareParameters kv_prepare(const QsaWeights& q) const {
@@ -44,7 +46,8 @@ public:
 
     MtpHistoryParameters history(const BlockWeights& w) const {
         const auto& q = std::get<QsaWeights>(w.mixer);
-        return {{linear({w.attention_hc.down}).weight, linear({w.attention_hc.up}).weight},
+        return {ops::HcBf16FinalMixWeights{linear({w.attention_hc.down}).weight,
+                                           linear({w.attention_hc.up}).weight},
                 {linear({q.key, q.value, q.index_key}), kv_prepare(q)}};
     }
 

@@ -15,6 +15,9 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
         (n == 12288 && k == 2560) || (n == 512 && k == 2560) || (n == 128 && k == 2560) ||
         (n == 256 && k == 2560) || (n == 1024 && k == 2560) || (n == 2560 && k == 12800) ||
         (n == 10240 && k == 2048) ||
+        // The Qwen4-35B-A3B GDN block: 8192-channel input convolution projection, 4096-row
+        // output gate, and the 2048-row block output projection.
+        (n == 8192 && k == 2048) || (n == 4096 && k == 2048) || (n == 2048 && k == 4096) ||
         (n == 2560 && k == 6144) || (n == 640 && k == 2560) || (n == 10240 && k == 2560) ||
         (n == 6144 && k == 2560) || (n == 2560 && k == 640) || (n == 2560 && k == 2560) ||
         (n == 248320 && k == 2560) || (n == 117248 && k == 2560) ||

@@ -73,6 +73,35 @@ __launch_bounds__(128,
     run_recurrent_sequence<Normalize, OutputEffects>(state, access, coord, 1);
     store_state_tile(state, access.state_write_base(coord), coord);
 }
+
+// One registered packed-decode geometry. The packed rows are the convolution output width, so the
+// instantiation's head counts fix the operand shape the caller must present.
+template <int QkHeads, int ValueHeads>
+void launch_packed_batch(const Tensor& packed_qkv, const Tensor& g, const Tensor& beta, float scale,
+                         Tensor& ssm_states, const Tensor& source_state_slots,
+                         const Tensor& destination_state_slots, Tensor& out, cudaStream_t stream) {
+    constexpr int kPackedRows = (2 * QkHeads + ValueHeads) * kStateDim;
+    if (packed_qkv.ne[0] != kPackedRows || packed_qkv.ne[1] <= 0 || packed_qkv.ne[1] > 8 ||
+        !packed_qkv.is_contiguous()) {
+        throw std::invalid_argument("packed GDN batch update: unsupported exact geometry");
+    }
+    using Access = PackedBatchUpdateAccess<QkHeads, ValueHeads>;
+    const Access access{static_cast<const __nv_bfloat16*>(packed_qkv.data),
+                        static_cast<const float*>(g.data),
+                        static_cast<const float*>(beta.data),
+                        static_cast<const float*>(ssm_states.data),
+                        static_cast<float*>(ssm_states.data),
+                        static_cast<const std::int32_t*>(source_state_slots.data),
+                        static_cast<const std::int32_t*>(destination_state_slots.data),
+                        static_cast<__nv_bfloat16*>(out.data),
+                        HeadMap::of(QkHeads, ValueHeads),
+                        ssm_states.nb[3] / std::int64_t(sizeof(float)),
+                        scale};
+    const dim3 grid(ValueHeads, static_cast<unsigned>(packed_qkv.ne[1]), kStateDim / kBlockDv);
+    const dim3 block(32, kNumWarps);
+    packed_batch_kernel<QkHeads, ValueHeads, true><<<grid, block, 0, stream>>>(access);
+    CUDA_CHECK(cudaGetLastError());
+}
 } // namespace
 
 void launch_recurrent_inout(const Tensor& q, const Tensor& k, const Tensor& v, const Tensor& g,
@@ -111,26 +140,19 @@ void launch_recurrent_batch_update_packed_qkv(const Tensor& packed_qkv, std::int
                                               const Tensor& source_state_slots,
                                               const Tensor& destination_state_slots, Tensor& out,
                                               cudaStream_t stream) {
-    if (qk_heads != 16 || value_heads != 48 || packed_qkv.ne[0] != 10240 || packed_qkv.ne[1] <= 0 ||
-        packed_qkv.ne[1] > 8 || !packed_qkv.is_contiguous()) {
-        throw std::invalid_argument("packed GDN batch update: unsupported exact geometry");
+    // The registered packed-decode geometries: the Flash-Next 125B GDN block and its Qwen4-35B-A3B
+    // sibling. Any other head profile takes the unpadded batch-update route.
+    if (qk_heads == 16 && value_heads == 48) {
+        return launch_packed_batch<16, 48>(packed_qkv, g, beta, scale, ssm_states,
+                                           source_state_slots, destination_state_slots, out,
+                                           stream);
     }
-    using Access = PackedBatchUpdateAccess<16, 48>;
-    const Access access{static_cast<const __nv_bfloat16*>(packed_qkv.data),
-                        static_cast<const float*>(g.data),
-                        static_cast<const float*>(beta.data),
-                        static_cast<const float*>(ssm_states.data),
-                        static_cast<float*>(ssm_states.data),
-                        static_cast<const std::int32_t*>(source_state_slots.data),
-                        static_cast<const std::int32_t*>(destination_state_slots.data),
-                        static_cast<__nv_bfloat16*>(out.data),
-                        HeadMap::of(16, 48),
-                        ssm_states.nb[3] / std::int64_t(sizeof(float)),
-                        scale};
-    const dim3 grid(48, static_cast<unsigned>(packed_qkv.ne[1]), kStateDim / kBlockDv);
-    const dim3 block(32, kNumWarps);
-    packed_batch_kernel<16, 48, true><<<grid, block, 0, stream>>>(access);
-    CUDA_CHECK(cudaGetLastError());
+    if (qk_heads == 16 && value_heads == 32) {
+        return launch_packed_batch<16, 32>(packed_qkv, g, beta, scale, ssm_states,
+                                           source_state_slots, destination_state_slots, out,
+                                           stream);
+    }
+    throw std::invalid_argument("packed GDN batch update: unsupported exact geometry");
 }
 
 } // namespace ninfer::ops::detail::gated_delta_net

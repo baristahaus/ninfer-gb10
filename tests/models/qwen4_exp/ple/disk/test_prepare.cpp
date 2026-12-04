@@ -133,7 +133,10 @@ void row_reads(const disk::Table& source) {
     cancellation.release(0);
     cancellation.release(1);
 
-    disk::RowReader cached(source, 1, 8, 4, 512);
+    // One cache set: the vector-way CacheSet is 256 bytes, so 512 would buy two sets and the
+    // eight ways could retain row 44 across the interposed requests. A single set forces the
+    // four ways to evict it, keeping the bounded-cache expectation deterministic.
+    disk::RowReader cached(source, 1, 8, 4, 256);
     const auto one = [&] {
         cached.begin(0, b, true);
         cached.request(0, 0, 44);
@@ -294,7 +297,10 @@ private:
 
 void gpu(const disk::Table& source, const Input& input) {
     DeviceContext context;
-    UploadSlots uploads(context, input.tokens * input.batch, 2);
+    // The embedding element count is now explicit; the test's expectations are written
+    // against the fixed 16-head x 160-row PLE embedding (2560 elements, 5120 bytes per
+    // position, as in Input::bytes).
+    UploadSlots uploads(context, 16 * 160, input.tokens * input.batch, 2);
     disk::PrepareService service(
         source, input.eos,
         {.max_positions = input.tokens * input.batch, .io_depth = 4, .cache_bytes = 512},
@@ -421,10 +427,11 @@ int main(int argc, char** argv) {
             int count         = 0;
             const auto status = cudaGetDeviceCount(&count);
             if (status == cudaErrorNoDevice || status == cudaErrorInsufficientDriver ||
-                (status == cudaSuccess && !count))
+                (status == cudaSuccess && !count)) {
                 std::cerr << "SKIP: no usable CUDA device; the test did not run; supply one with "
                              "CUDA_VISIBLE_DEVICES (sm_121a on GB10, sm_120a on RTX 5090)\n";
-            return 77;
+                return 77;
+            }
             CUDA_CHECK(status);
         }
         Input input;

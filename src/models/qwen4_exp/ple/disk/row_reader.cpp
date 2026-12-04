@@ -544,7 +544,12 @@ void RowReader::release(std::uint32_t id) {
         if (target.next != none) p.targets[target.next].previous = target.previous;
         if (row.head == none) {
             p.unindex(target.row);
-            row = {};
+            // `row = {}` must not drop the per-row storage: `bytes` was a fixed array when the
+            // reset was written, and an emptied vector would leave the slot's next request
+            // writing through a null data pointer.
+            auto retained = std::move(row.bytes);
+            row           = {};
+            row.bytes     = std::move(retained);
             p.free_rows.push_back(target.row);
         }
         p.targets[t] = {};

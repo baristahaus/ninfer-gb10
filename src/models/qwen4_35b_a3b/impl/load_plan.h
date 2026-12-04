@@ -11,8 +11,8 @@ namespace ninfer::models::qwen4_35b_a3b {
 
 inline constexpr char kModelId[]   = "qwen4-35b-a3b";
 inline constexpr char kWeightsId[] = "nvfp4";
-// TODO(binding): the 35B converter's PLE layer id — the 125B artifact carries its single
-// PLE stage on layer 1; confirm the 35B recipe matches.
+// The 35B recipe's PLE layer id (PLE_LAYER = 1), confirmed against the artifact's
+// bindings (model.language_model.layers.1.ple.*).
 inline constexpr char kPleTableName[] =
     "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.weight";
 inline constexpr std::size_t kTextLayers          = 40;
@@ -175,8 +175,6 @@ struct BindingPlan {
     std::array<TextLayerPlan, kTextLayers> text_layers;
     FinalHyperConnectionPlan final_hc;
     artifact::ParameterReference output_head;
-    artifact::ParameterReference optimized_proposal_head;
-    artifact::ParameterReference optimized_proposal_token_ids;
     MtpPlan mtp;
     DFlash2Plan dflash2;
     VisionPlan vision;

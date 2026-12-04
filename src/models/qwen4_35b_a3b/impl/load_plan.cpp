@@ -288,9 +288,8 @@ MoePlan bind_mtp_moe(artifact::Binder& binder, const std::string& prefix, Placem
 FullAttentionPlan bind_attention(artifact::Binder& binder, const std::string& prefix,
                                  Placement placement = Placement::Device) {
     // QSA 16/2 heads of 256: the q_proj packs per-head interleaved [q g] rows, 8192 =
-    // 2 * 16 * 256. TODO(binding): the indexer slot geometry (384 = 2 query + 1 KV slots
-    // of 128) is the ratio-8 placeholder noted in detail::TextConfig; confirm against the
-    // 35B artifact's indexer head counts.
+    // 2 * 16 * 256. The indexer is 640 = 5 slots of 128 (4 query + 1 KV), the artifact's
+    // indexer_n_heads/indexer_kv_heads geometry (same packing as the 125B).
     return {
         .query_gate = projection(binder, prefix + "q_proj.weight", {8192, 2048}, placement),
         .key        = projection(binder, prefix + "k_proj.weight", {512, 2048}, placement),
@@ -299,7 +298,7 @@ FullAttentionPlan bind_attention(artifact::Binder& binder, const std::string& pr
         .query_norm = device(binder, prefix + "q_norm.weight", QType::BF16, {256}, placement),
         .key_norm   = device(binder, prefix + "k_norm.weight", QType::BF16, {256}, placement),
         .index_query_key =
-            projection(binder, prefix + "indexer.index_qk_proj.weight", {384, 2048}, placement),
+            projection(binder, prefix + "indexer.index_qk_proj.weight", {640, 2048}, placement),
         .index_query_norm =
             device(binder, prefix + "indexer.q_layernorm.weight", QType::BF16, {128}, placement),
         .index_key_norm =
@@ -438,13 +437,12 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
         }
     }
     if (features.optimized_proposal()) {
-        // TODO(binding): the 125B proposal head covers 147456 rows; the 35B artifact's
-        // proposal row count comes from its converter recipe — confirm before merging.
-        const auto& proposal = directory.component("text").proposal;
-        if (!proposal || !proposal->indexed || proposal->rows != 147456) {
-            throw artifact::ArtifactError(
-                "Qwen4-35B optimized proposal requires 147456 indexed rows");
-        }
+        // The 35B recipe does not emit an optimized proposal head (no proposal record in the
+        // artifact's text component, no ninfer.optimized_proposal_head objects), and no row
+        // count is defined for a 35B shortlist. Refuse instead of binding a placeholder.
+        throw artifact::ArtifactError(
+            "Qwen4-35B artifacts carry no optimized proposal head; the 35B recipe does not "
+            "emit one");
     }
     ArtifactLoadPlan out;
     out.bindings.features = features;
@@ -510,16 +508,6 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
     }
     out.bindings.final_hc = bind_final_hc(binder, "model.language_model.hyper_connection_mixer.");
     out.bindings.output_head = projection(binder, "lm_head.weight", {248320, 2048});
-    const Placement proposal_placement =
-        features.optimized_proposal() ? Placement::Device : Placement::Disabled;
-    // TODO(binding): the 147456-row proposal head is the 125B geometry; see the row check
-    // above — the 35B converter's proposal row count is unconfirmed.
-    out.bindings.optimized_proposal_head =
-        device(binder, "ninfer.optimized_proposal_head.weight", QType::Q4_G64_FP16, {147456, 2048},
-               proposal_placement);
-    out.bindings.optimized_proposal_token_ids =
-        device(binder, "ninfer.optimized_proposal_head.token_ids", QType::INT32, {147456},
-               proposal_placement);
 
     const Placement mtp_placement = features.mtp() ? Placement::Device : Placement::Disabled;
     auto& mtp                     = out.bindings.mtp;

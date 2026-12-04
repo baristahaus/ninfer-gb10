@@ -55,13 +55,11 @@ struct TextConfig {
     static constexpr int mtp_attention_input_rows = 2 * query_size + 2 * kv_size;
     static constexpr int mtp_mlp_gate_up_rows     = 2 * intermediate;
 
-    // TODO(binding): the QSA indexer's slot geometry comes from the 35B artifact's
-    // config (indexer_n_heads / indexer_kv_heads). Placeholder derived as the ratio-8
-    // analogue of the 125B packing (4 query + 1 KV slots of 128 at ratio 12 →
-    // 2 query + 1 KV slots of 128 at ratio 8): q_proj rows 8192 = 16 gated head-slots,
-    // index_qk rows 384 = 3 slots.
-    static constexpr int qsa_index_slots      = 3;
-    static constexpr int qsa_index_query_rows = 2 * qsa_index_head_dim;
+    // The indexer's slot geometry, from the artifact's text config (indexer_n_heads 4,
+    // indexer_kv_heads 1, indexer_head_dim 128) and the recipe's INDEXER_ROWS:
+    // 640 = 5 head-slots of 128 (4 query, 1 KV) — the same packing as the 125B.
+    static constexpr int qsa_index_slots      = 5;
+    static constexpr int qsa_index_query_rows = 4 * qsa_index_head_dim;
     static constexpr int qsa_index_rows       = qsa_index_slots * qsa_index_head_dim;
 
     static constexpr bool is_full_attention(int layer) { return layer % 4 == 3; }

@@ -354,12 +354,8 @@ LoadedModelData::LoadedModelData(BindingPlan plan, artifact::MaterializedArtifac
     runtime.final_hc    = final_hc(plan.final_hc, backing);
     runtime.output_head = bf16(backing, plan.output_head, 248320, 2048);
     runtime.features    = plan.features;
-    if (plan.features.optimized_proposal()) {
-        auto& proposal = runtime.optimized_proposal.emplace();
-        proposal.head =
-            weight(backing, plan.optimized_proposal_head, QType::Q4_G64_FP16, 147456, 2048);
-        proposal.token_ids = tensor(backing, plan.optimized_proposal_token_ids, {147456});
-    }
+    // No optimized-proposal view: plan_artifact refuses the feature (the 35B recipe emits
+    // no proposal head), so runtime.optimized_proposal stays unset.
     if (plan.features.mtp()) {
         const MtpPlan& source = plan.mtp;
         runtime.mtp           = MtpWeights{

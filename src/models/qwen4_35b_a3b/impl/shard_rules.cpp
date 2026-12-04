@@ -29,10 +29,10 @@ constexpr std::array<ParameterShard, 29> kParameterShards{{
     // Per-head norms are whole on every rank: each rank owns its own heads' norms.
     {"self_attn.q_norm.weight", ShardAxis::Replicated, {256}, 1},
     {"self_attn.k_norm.weight", ShardAxis::Replicated, {256}, 1},
-    // TODO(binding): the 35B indexer's slot packing (384 rows = 2 query + 1 KV slots of 128,
-    // the ratio-8 placeholder in detail::TextConfig) is unconfirmed, so the indexer is
-    // replicated until its packing is settled, exactly like the 125B's KV slot.
-    {"self_attn.indexer.index_qk_proj.weight", ShardAxis::Replicated, {384}, 1},
+    // The QSA indexer's query/key projection is [640, 2048] = 5 head-slots of 128 (4 query,
+    // 1 KV, the artifact's indexer_n_heads/indexer_kv_heads). Its KV slot cannot halve, so the
+    // indexer is replicated until its packing is settled.
+    {"self_attn.indexer.index_qk_proj.weight", ShardAxis::Replicated, {640}, 1},
     {"self_attn.indexer.q_layernorm.weight", ShardAxis::Replicated, {128}, 1},
     {"self_attn.indexer.k_layernorm.weight", ShardAxis::Replicated, {128}, 1},
 

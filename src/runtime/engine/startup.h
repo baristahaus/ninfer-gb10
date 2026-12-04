@@ -23,7 +23,8 @@ namespace ninfer::runtime {
 using ActiveModel =
     std::variant<std::unique_ptr<InferenceInstance<models::qwen3_5::RuntimeTypes>>,
                  std::unique_ptr<InferenceInstance<models::qwen4_exp::RuntimeTypes>>,
-                 std::unique_ptr<flashnext_runtime::FlashNextInstance>>;
+                 std::unique_ptr<flashnext_runtime::FlashNextInstance>,
+                 std::unique_ptr<flashnext_runtime::FlashNext35BInstance>>;
 
 struct ConstructedModel {
     // The group is declared first so it is destroyed last. Both routes now borrow their rank's

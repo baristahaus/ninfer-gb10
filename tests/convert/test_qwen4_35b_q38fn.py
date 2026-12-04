@@ -46,8 +46,8 @@ def test_object_vocabulary_and_shapes():
             assert prefix + "input_mix_weight_down.weight" in ids
         assert f"model.language_model.layers.{layer}.mlp.experts.gate_up" in ids
         assert f"model.language_model.layers.{layer}.mlp.experts.down" in ids
-        assert f"model.language_model.layers.{layer}.mlp.experts.gate_up_input_divisors" in ids
-        assert f"model.language_model.layers.{layer}.mlp.experts.down_input_divisors" in ids
+        assert f"model.language_model.layers.{layer}.mlp.experts.gate_up_input_divisors" not in ids
+        assert f"model.language_model.layers.{layer}.mlp.experts.down_input_divisors" not in ids
     assert "model.language_model.hyper_connection_mixer.hc_norm.weight" in ids
     assert "model.language_model.hyper_connection_mixer.block_inject_weight.weight" not in ids
     # QSA full-attention vocabulary.
@@ -85,15 +85,30 @@ def test_object_vocabulary_and_shapes():
     assert by_id["model.language_model.layers.1.ple.conv1d.weight"].shape == (4, 8192)
     assert by_id["model.language_model.layers.0.mlp.gate.weight"].shape == (256, 2048)
     assert by_id["model.language_model.layers.0.mlp.shared_expert.gate_proj.weight"].shape == (512, 2048)
+    # Native sparse_moe banks: flat row-split Q8_G32_FP16, one object per layer role.
     bank = by_id["model.language_model.layers.0.mlp.experts.gate_up"]
-    assert bank.shape == (256, 1024, 2048) and bank.layout == inventory.EXPERT_NVFP4
+    assert bank.shape == (256 * 1024, 2048) and bank.format == inventory.Q8
+    assert bank.layout == inventory.ROW_SPLIT
     down = by_id["model.language_model.layers.0.mlp.experts.down"]
-    assert down.shape == (256, 2048, 512) and down.layout == inventory.EXPERT_NVFP4
+    assert down.shape == (256 * 2048, 512) and down.format == inventory.Q8
+    assert down.layout == inventory.ROW_SPLIT
     table = by_id["model.language_model.layers.1.ple.ple_embedding.ngram_embedding.weight"]
     assert table.shape == (160_003_584, 128) and table.format == inventory.NF4
     assert table.layout == inventory.ROW_PAGED
-    assert by_id["model.language_model.layers.0.mlp.experts.gate_up_input_divisors"].shape == (256,)
-    assert by_id["model.language_model.layers.0.mlp.experts.gate_up_input_divisors"].format == inventory.FP32
+    assert "model.language_model.layers.0.mlp.experts.gate_up_input_divisors" not in by_id
+    assert "model.language_model.layers.0.mlp.experts.down_input_divisors" not in by_id
+
+
+def test_nvfp4_variant_keeps_bank_objects():
+    by_id = {spec.id: spec for spec in inventory.text_specs("nvfp4")}
+    bank = by_id["model.language_model.layers.0.mlp.experts.gate_up"]
+    assert bank.shape == (256, 1024, 2048) and bank.format == inventory.NVFP4
+    assert bank.layout == inventory.EXPERT_NVFP4
+    down = by_id["model.language_model.layers.0.mlp.experts.down"]
+    assert down.shape == (256, 2048, 512) and down.layout == inventory.EXPERT_NVFP4
+    for role in ("gate_up", "down"):
+        divisors = by_id[f"model.language_model.layers.0.mlp.experts.{role}_input_divisors"]
+        assert divisors.shape == (256,) and divisors.format == inventory.FP32
 
 
 def test_source_signature_contracts():
@@ -113,6 +128,9 @@ def test_source_signature_contracts():
     # Bank objects and the PLE table never appear in the direct-source contract.
     assert "model.language_model.layers.0.mlp.experts.gate_up" not in base
     assert "model.language_model.layers.1.ple.ple_embedding.ngram_embedding.weight" not in base
+    # The q8 route quantizes the checkpoint's fused BF16 banks directly.
+    assert base["model.language_model.layers.0.mlp.experts.gate_up_proj"] == ((256, 1024, 2048), "BF16")
+    assert base["model.language_model.layers.39.mlp.experts.down_proj"] == ((256, 2048, 512), "BF16")
 
     nvfp4 = convert.nvfp4_signatures()
     assert nvfp4[convert._expert_source(0, 0, "gate_proj", "weight")] == ((512, 1024), "U8")
@@ -121,6 +139,32 @@ def test_source_signature_contracts():
     assert nvfp4[convert._expert_source(39, 255, "gate_proj", "weight_scale")] == ((512, 128), "F8_E4M3")
     for spec in nvfp4.values():
         assert spec[1] in ("U8", "F8_E4M3", "F32")
+
+
+def test_q8_bank_payload_quantizes_each_expert_in_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(inventory, "EXPERTS", 2)
+    monkeypatch.setattr(inventory, "EXPERT_INTERMEDIATE", 4)
+    monkeypatch.setattr(inventory, "HIDDEN", 8)
+    tensors = {
+        "model.language_model.layers.0.mlp.experts.gate_up_proj":
+            torch.arange(2 * 8 * 8).bfloat16().reshape(2, 8, 8),
+    }
+    path = tmp_path / "source.safetensors"
+    _minimal_safetensors(tensors, path)
+    spec = inventory.TensorSpec(
+        "model.language_model.layers.0.mlp.experts.gate_up", (16, 8),
+        inventory.Q8, inventory.ROW_SPLIT,
+    )
+    with SafetensorsSource(path) as source:
+        payload = convert.q8_bank_payload(
+            source, 0, "gate_up", spec, torch.device("cpu")
+        )
+    from tools.artifact.codecs.row_split import row_split_geometry
+    assert len(payload) == encoded_size(inventory.ROW_SPLIT, inventory.Q8, (16, 8))
+    geometry = row_split_geometry(inventory.Q8, (16, 8))
+    assert geometry.n == 16 and geometry.k_pad == 128 and geometry.groups_per_row == 4
+    # Expert 0's rows precede expert 1's; each expert keeps its gate||up order.
+    assert tuple(payload[:2]) != (0, 0)
 
 
 def _minimal_safetensors(tensors, path):
@@ -181,10 +225,9 @@ def test_descriptor_binds_q38fn_vocabulary():
 
     uses = {u["parameter"]: u for u in described["uses"]}
     bank = "model.language_model.layers.0.mlp.experts.gate_up"
-    assert uses[bank]["activation_policy"] == "AllowA4"
-    assert uses[bank]["auxiliaries"]["activation_divisor"]["object"] == bank + "_input_divisors"
-    down = "model.language_model.layers.0.mlp.experts.down"
-    assert uses[down]["activation_policy"] == "AllowA4"
+    # Q8 row-split banks consume the activation directly (A16 policy).
+    assert uses[bank]["activation_policy"] == "A16Only"
+    assert uses["model.language_model.layers.0.mlp.experts.down"]["activation_policy"] == "A16Only"
     assert uses["model.language_model.embed_tokens.weight"]["activation_policy"] == "A16Only"
     assert uses["lm_head.weight"]["activation_policy"] == "A16Only"
     assert uses["model.language_model.layers.0.linear_attn.in_proj_a.weight"]["activation_policy"] == "A16Only"

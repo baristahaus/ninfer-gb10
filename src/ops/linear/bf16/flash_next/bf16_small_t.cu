@@ -48,6 +48,7 @@ constexpr auto make_flash_launchers() {
     constexpr auto k##NAME##Launchers = make_flash_launchers<NAME##Geometry>();
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(HcDown, 320, 10240)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(HcUp, 10240, 320)
+NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(PleProjection, 10240, 2048)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(QsaQueryGate, 12288, 2560)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(NarrowProjection, 512, 2560)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(IndexKey, 128, 2560)
@@ -162,6 +163,7 @@ void launch_bf16_small_t(const Tensor& x, const Weight& weight, Tensor& out, cud
     }
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(HcDown)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(HcUp)
+    NINFER_FLASH_NEXT_SMALL_T_DISPATCH(PleProjection)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(QsaQueryGate)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(NarrowProjection)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(IndexKey)

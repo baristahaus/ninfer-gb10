@@ -10,7 +10,7 @@ namespace ninfer::ops {
 namespace {
 namespace operand         = common::operand;
 constexpr const char* kOp = "ngram_embedding_lookup";
-constexpr int kHeads = 16, kWidth = 160, kRowsPerPage = 45, kRowBytes = 90;
+constexpr int kHeads = 16;
 
 struct Shard {
     const std::uint8_t* pages;
@@ -29,6 +29,7 @@ struct Arguments {
     std::uint32_t* out;
     std::int64_t id_stride, tail_stride;
     int tokens, batch, eos;
+    int width, code_bytes, row_bytes, rows_per_page;
     std::uint64_t multipliers[3];
     HashHead heads[kHeads];
     Shard shards[128];
@@ -53,8 +54,13 @@ Arguments arguments(const Tensor& ids, const Tensor& valid, const NgramTokenTail
                             device);
     operand::tensor(valid, DType::I32, {batch}, 4, kOp, "valid columns", device);
     operand::tensor(before.slots, DType::I32, {batch}, 4, kOp, "tail slots", device);
-    operand::tensor(out, DType::BF16, {kHeads * kWidth, tokens, batch}, 16, kOp, "embedding",
-                    device);
+    require(out.ne[0] > 0 && out.ne[0] % kHeads == 0, "invalid embedding width");
+    const int width = out.ne[0] / kHeads;
+    require(width % 16 == 0 && width <= 4096, "invalid PLE row width");
+    const int code_bytes   = width / 2;
+    const int row_bytes    = code_bytes + width / 16;
+    const int rows_per_page = 4096 / row_bytes;
+    operand::tensor(out, DType::BF16, {out.ne[0], tokens, batch}, 16, kOp, "embedding", device);
     const auto destination = operand::range(out, kOp);
     for (const auto* input : {&ids, &valid, &before.token_ids, &before.slots})
         require(!operand::overlaps(operand::blocks(*input, kOp), destination), "output alias");
@@ -70,6 +76,10 @@ Arguments arguments(const Tensor& ids, const Tensor& valid, const NgramTokenTail
     a.tokens      = tokens;
     a.batch       = batch;
     a.eos         = eos;
+    a.width       = width;
+    a.code_bytes  = code_bytes;
+    a.row_bytes   = row_bytes;
+    a.rows_per_page = rows_per_page;
     std::copy(hash.multipliers.begin(), hash.multipliers.end(), a.multipliers);
     std::uint64_t previous_end = 0;
     for (std::size_t i = 0; i < shards.size(); ++i) {
@@ -79,7 +89,7 @@ Arguments arguments(const Tensor& ids, const Tensor& valid, const NgramTokenTail
                 "overlapping or invalid shard rows");
         previous_end = end;
         operand::device(shard.pages.device, device, kOp, "row pages");
-        const auto bytes = ((std::uint64_t(shard.rows) + kRowsPerPage - 1) / kRowsPerPage) * 4096;
+        const auto bytes = ((std::uint64_t(shard.rows) + rows_per_page - 1) / rows_per_page) * 4096;
         require(shard.pages.data && shard.pages.bytes >= bytes, "truncated row pages");
         operand::tensor(shard.decode, DType::BF16, {16, 128}, 2, kOp, "decode table", device);
         operand::disjoint(destination, operand::range(shard.pages.data, shard.pages.bytes, kOp),
@@ -170,18 +180,18 @@ __global__ __launch_bounds__(Warps * 32) void lookup_kernel(const __grid_constan
         if (owner >= 0) {
             const auto& shard = a.shards[owner];
             const auto local  = row - shard.begin;
-            encoded           = shard.pages + std::uint64_t(local / kRowsPerPage) * 4096 +
-                                (local % kRowsPerPage) * kRowBytes;
+            encoded           = shard.pages + std::uint64_t(local / a.rows_per_page) * 4096 +
+                                (local % a.rows_per_page) * a.row_bytes;
             decode            = shard.decode;
         }
-        for (int pair = lane; pair < kWidth / 2; pair += 32) {
+        for (int pair = lane; pair < a.width / 2; pair += 32) {
             std::uint32_t value = 0;
             if (owner >= 0) {
-                const auto codes = encoded[pair], scale = encoded[80 + pair / 8];
+                const auto codes = encoded[pair], scale = encoded[a.code_bytes + pair / 8];
                 value = decode[scale * 16 + (codes & 15)] |
                         (std::uint32_t(decode[scale * 16 + (codes >> 4)]) << 16);
             }
-            a.out[task * (kWidth / 2) + pair] = value;
+            a.out[task * (a.width / 2) + pair] = value;
         }
     }
 }

@@ -11,13 +11,14 @@ struct GateArguments {
     __nv_bfloat16 *gated, *records;
     const std::int32_t *valid, *offsets;
     std::int64_t key_token, key_batch, value_token, value_batch, record_token, record_batch;
-    int tokens, batch;
+    int tokens, batch, features, channels;
     float epsilon;
 };
 
 template <int Block, int Width>
 __global__ void ple_gate_kernel(const __grid_constant__ GateArguments a) {
-    constexpr int items = (kFeatures + Block * Width - 1) / (Block * Width);
+    constexpr int kMaxItems = (2560 + 255) / 256;
+    const int items = (a.features + Block * Width - 1) / (Block * Width);
     constexpr int warps = Block / common::kWarpSize;
     __shared__ float sums[3][warps];
     __shared__ float scalar;
@@ -26,25 +27,25 @@ __global__ void ple_gate_kernel(const __grid_constant__ GateArguments a) {
     for (std::int64_t job = blockIdx.x; job < work; job += gridDim.x) {
         const int s = job % kStreams, t = job / kStreams, b = blockIdx.y;
         const auto column = std::int64_t(b) * a.tokens + t;
-        const auto base   = column * kChannels + s * kFeatures;
+        const auto base   = column * a.channels + s * a.features;
         if (t >= a.valid[b]) {
 #pragma unroll
             for (int i = 0; i < items; ++i) {
                 const int d = (threadIdx.x + i * Block) * Width;
-                if (d < kFeatures) common::Bf16Vector<Width>{}.store(a.gated + base + d);
+                if (d < a.features) common::Bf16Vector<Width>{}.store(a.gated + base + d);
             }
             continue;
         }
-        const auto* key = a.key + b * a.key_batch + t * a.key_token + s * kFeatures;
+        const auto* key = a.key + b * a.key_batch + t * a.key_token + s * a.features;
         float kk = 0, qq = 0, dot = 0;
 #pragma unroll
         for (int i = 0; i < items; ++i) {
             const int d = (threadIdx.x + i * Block) * Width;
-            if (d < kFeatures) {
+            if (d < a.features) {
                 const auto k  = common::Bf16Vector<Width>::load(key + d);
                 const auto q  = common::Bf16Vector<Width>::load(a.residual + base + d);
-                const auto wk = common::Bf16Vector<Width>::load(a.norm_key + s * kFeatures + d);
-                const auto wq = common::Bf16Vector<Width>::load(a.norm_query + s * kFeatures + d);
+                const auto wk = common::Bf16Vector<Width>::load(a.norm_key + s * a.features + d);
+                const auto wq = common::Bf16Vector<Width>::load(a.norm_query + s * a.features + d);
 #pragma unroll
                 for (int v = 0; v < Width; ++v) {
                     const float x = __bfloat162float(k.word[v]), y = __bfloat162float(q.word[v]);
@@ -69,9 +70,9 @@ __global__ void ple_gate_kernel(const __grid_constant__ GateArguments a) {
             qq  = common::warp_reduce_sum(lane < warps ? sums[1][lane] : 0.f);
             dot = common::warp_reduce_sum(lane < warps ? sums[2][lane] : 0.f);
             if (lane == 0) {
-                const float score = dot * rsqrtf(kk / kFeatures + a.epsilon) *
-                                    rsqrtf(qq / kFeatures + a.epsilon) *
-                                    (1.f / sqrtf(float(kFeatures)));
+                const float score = dot * rsqrtf(kk / a.features + a.epsilon) *
+                                    rsqrtf(qq / a.features + a.epsilon) *
+                                    (1.f / sqrtf(float(a.features)));
                 const float sign  = float(score > 0.f) - float(score < 0.f);
                 scalar            = common::sigmoid(sign * sqrtf(fmaxf(fabsf(score), 1e-6f)));
             }
@@ -79,12 +80,12 @@ __global__ void ple_gate_kernel(const __grid_constant__ GateArguments a) {
         __syncthreads();
         const float gate  = scalar;
         const auto* value = a.value + b * a.value_batch + t * a.value_token;
-        common::Bf16Vector<Width> values[items];
+        common::Bf16Vector<Width> values[kMaxItems];
         float uu = 0;
 #pragma unroll
         for (int i = 0; i < items; ++i) {
             const int d = (threadIdx.x + i * Block) * Width;
-            if (d < kFeatures) {
+            if (d < a.features) {
                 const auto v = common::Bf16Vector<Width>::load(value + d);
 #pragma unroll
                 for (int j = 0; j < Width; ++j) {
@@ -104,17 +105,17 @@ __global__ void ple_gate_kernel(const __grid_constant__ GateArguments a) {
             __syncthreads();
             if (warp == 0) uu = common::warp_reduce_sum(lane < warps ? sums[0][lane] : 0.f);
         }
-        if (threadIdx.x == 0) scalar = rsqrtf(uu / kFeatures + a.epsilon);
+        if (threadIdx.x == 0) scalar = rsqrtf(uu / a.features + a.epsilon);
         __syncthreads();
         const float inverse = scalar;
         auto* records       = a.records + b * a.record_batch +
-                              (std::int64_t(a.offsets[b]) + t) * a.record_token + s * kFeatures;
+                              (std::int64_t(a.offsets[b]) + t) * a.record_token + s * a.features;
 #pragma unroll
         for (int i = 0; i < items; ++i) {
             const int d = (threadIdx.x + i * Block) * Width;
-            if (d < kFeatures) {
+            if (d < a.features) {
                 const auto weight =
-                    common::Bf16Vector<Width>::load(a.norm_conv + s * kFeatures + d);
+                    common::Bf16Vector<Width>::load(a.norm_conv + s * a.features + d);
                 common::Bf16Vector<Width> out;
 #pragma unroll
                 for (int v = 0; v < Width; ++v)
@@ -179,6 +180,8 @@ void ple_gate(const PleProjectionView& projected, const Tensor& residual,
                              records.values.nb[2] / 2,
                              residual.ne[2],
                              residual.ne[3],
+                             residual.ne[0],
+                             channels(residual.ne[0]),
                              parameters.rms_epsilon};
     const bool paired = pair_aligned(projected.key) && pair_aligned(projected.value) &&
                         pair_aligned(parameters.norm_key) && pair_aligned(parameters.norm_query) &&

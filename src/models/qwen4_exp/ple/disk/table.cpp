@@ -57,7 +57,8 @@ const LookupParameters& Table::parameters() const noexcept { return impl_->param
 std::span<const io::FileView> Table::files() const noexcept { return impl_->backing.files(); }
 
 TableGeometry Table::geometry() const noexcept {
-    TableGeometry out{impl_->max_segments};
+    const auto width = impl_->parameters.row_width;
+    TableGeometry out{impl_->max_segments, width / 2 + width / 16};
     for (const auto file : files()) {
         out.memory_alignment = std::max(out.memory_alignment, std::size_t(file.memory_alignment));
         out.read_alignment   = std::max({out.read_alignment, std::size_t(file.offset_alignment),

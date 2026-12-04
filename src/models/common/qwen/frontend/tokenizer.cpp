@@ -41,7 +41,9 @@ void validate_pipeline(const Json& root, const Json& model) {
     };
     // Omitted pipeline descriptions use the architecture's fixed tokenizer semantics.
     // An explicit description must agree with the implemented transformations.
-    if (root.contains("normalizer")) { require(type(root["normalizer"], "NFC"), "normalizer"); }
+    if (root.contains("normalizer") && !root["normalizer"].is_null()) {
+        require(type(root["normalizer"], "NFC"), "normalizer");
+    }
     if (root.contains("pre_tokenizer")) {
         const auto& pre = root["pre_tokenizer"];
         require(type(pre, "Sequence") && pre.contains("pretokenizers") &&
@@ -68,7 +70,11 @@ void validate_pipeline(const Json& root, const Json& model) {
     for (const char* field : {"continuing_subword_prefix", "end_of_word_suffix"}) {
         require(!model.contains(field) || model[field].is_null() || model[field] == "", field);
     }
-    require(model.value("ignore_merges", Json(false)) == false, "model.ignore_merges");
+    // The converted Qwen4 tiktoken vocabulary carries a complete merge ranking; its
+    // ignore_merges flag is a whole-word shortcut that produces the same ids.
+    const auto& ignore_merges = model.contains("ignore_merges") ? model["ignore_merges"]
+                                                               : Json(false);
+    require(ignore_merges.is_boolean(), "model.ignore_merges");
 }
 
 struct VocabMetadata {

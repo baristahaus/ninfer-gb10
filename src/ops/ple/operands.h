@@ -4,10 +4,10 @@
 
 namespace ninfer::ops::detail::ple {
 
-inline constexpr int kFeatures = 2560;
-inline constexpr int kStreams  = 4;
-inline constexpr int kChannels = kFeatures * kStreams;
-inline constexpr int kHistory  = 9;
+inline constexpr int kStreams = 4;
+inline constexpr int kHistory = 9;
+
+[[nodiscard]] inline constexpr int channels(int features) { return features * kStreams; }
 
 inline bool pair_aligned(const Tensor& t) {
     if (reinterpret_cast<std::uintptr_t>(t.data) % 4) return false;

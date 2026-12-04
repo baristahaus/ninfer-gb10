@@ -14,10 +14,7 @@ namespace ninfer::models::qwen4_exp::ple {
 
 enum class Placement { Disk, Device };
 
-inline constexpr std::uint32_t kHeads             = 16;
-inline constexpr std::uint32_t kRowElements       = 160;
-inline constexpr std::uint32_t kEmbeddingElements = kHeads * kRowElements;
-inline constexpr std::size_t kEmbeddingBytes      = kEmbeddingElements * sizeof(std::uint16_t);
+inline constexpr std::uint32_t kHeads = 16; // Hash heads: (ngram - 1) * heads_per_ngram.
 
 struct HashGeometry {
     std::uint32_t ngram_size, heads_per_ngram;
@@ -42,10 +39,17 @@ struct LookupParameters {
     HashControls hash;
     std::vector<TableShard> shards;
     std::uint64_t rows;
+    std::uint32_t row_width = 0;
+    std::uint32_t embedding = 0;
+
+    [[nodiscard]] std::size_t embedding_bytes() const {
+        return std::size_t(embedding) * sizeof(std::uint16_t);
+    }
 };
 
 // Parses controls and reads divisors, without materializing table rows or opening I/O backing.
-// The supported representation is complete NF4_G16_E4M3FN/RowPagedG16_4K shards of width 160.
+// The supported representation is complete NF4_G16_E4M3FN/RowPagedG16_4K shards whose width
+// is the configuration's positive multiple of sixteen; embedding = kHeads * row_width.
 [[nodiscard]] LookupParameters load_lookup_parameters(const artifact::Reader&,
                                                       const artifact::Binding& table,
                                                       std::span<const std::byte> controls,

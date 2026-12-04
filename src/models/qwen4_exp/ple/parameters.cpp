@@ -19,13 +19,17 @@ LookupParameters load_lookup_parameters(const artifact::Reader& reader,
     if (table.parts.empty()) throw ArtifactError("PLE table has no shards");
     LookupParameters result{};
     result.shards.reserve(table.parts.size());
+    std::uint32_t row_width = 0;
     for (const auto& part : table.parts) {
         const auto& geometry = reader.geometry(part.object);
         if (geometry.format != QType::NF4_G16_E4M3FN ||
             geometry.layout != QuantLayout::RowPagedG16_4K || geometry.shape.size() != 2 ||
-            geometry.shape[1] != kRowElements || part.begin || part.end != geometry.elements) {
-            throw ArtifactError("PLE requires complete NF4 shards with width 160");
+            !geometry.shape[1] || geometry.shape[1] % 16 ||
+            (row_width && geometry.shape[1] != row_width) || part.begin ||
+            part.end != geometry.elements) {
+            throw ArtifactError("PLE requires complete NF4 G16 shards of one width");
         }
+        row_width = static_cast<std::uint32_t>(geometry.shape[1]);
         result.rows = checked_add(result.rows, geometry.shape[0], "PLE rows");
         std::array<std::byte, 4> word{};
         reader.read_into(checked_add(reader.directory().tensor(part.object).offset,
@@ -37,10 +41,15 @@ LookupParameters load_lookup_parameters(const artifact::Reader& reader,
         }
         result.shards.push_back({part.object, geometry, result.rows, divisor});
     }
-    if (result.rows > std::numeric_limits<std::uint32_t>::max() ||
-        checked_mul(result.rows, kRowElements, "PLE elements") != table.elements) {
+    if (result.rows > std::numeric_limits<std::uint32_t>::max() || !row_width ||
+        checked_mul(result.rows, row_width, "PLE elements") != table.elements) {
         throw ArtifactError("PLE table logical extent is inconsistent");
     }
+    result.row_width = row_width;
+    const auto embedding = checked_mul(row_width, kHeads, "PLE embedding");
+    if (embedding > std::numeric_limits<std::uint32_t>::max())
+        throw ArtifactError("PLE embedding width exceeds uint32");
+    result.embedding = static_cast<std::uint32_t>(embedding);
     if (controls.size() != 280) throw ArtifactError("invalid PLE hash controls resource");
     auto word = [&](std::size_t i) {
         return std::bit_cast<std::int64_t>(read_u64_le(controls.data() + 8 * i));

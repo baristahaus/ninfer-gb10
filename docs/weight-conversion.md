@@ -139,6 +139,34 @@ parameters also come from the NVIDIA source. PLE alone uses the BF16-to-NF4 stor
 See the [model and weight contract](maintainer/qwen4_exp-model.md) for layouts and precision, and
 the [execution reference](maintainer/qwen4_exp-execution.md) for runtime support and memory use.
 
+Qwen4-35B-A3B uses the same `qwen4_35b_a3b` recipe with three sources: the BF16 base checkpoint
+for non-expert weights, PLE, Vision and MTP; RadixArk's ModelOpt NVFP4 checkpoint for the main
+expert banks; and the Qwen FP8 checkpoint for the MTP expert banks.
+
+```bash
+python3 -m tools.convert \
+  --model /path/to/Qwen4-35B-A3B \
+  --recipe qwen4_35b_a3b \
+  --source nvfp4=/path/to/Qwen4-35B-A3B-NVFP4 \
+  --source fp8=/path/to/Qwen4-35B-A3B-FP8 \
+  --components text,vision,mtp \
+  --resource tokenizer.json=/path/to/Qwen4-35B-A3B/tokenizer-compat/tokenizer.json \
+  --resource tokenizer_config.json=/path/to/Qwen4-35B-A3B/tokenizer-compat/tokenizer_config.json \
+  --resource chat_template.jinja=/path/to/Qwen4-35B-A3B/tokenizer-compat/chat_template.jinja \
+  --name qwen4-35b-a3b \
+  --out out/qwen4_35b_a3b.ninfer
+```
+
+The MTP block-FP8 source stores F32 block multipliers; the importer rounds them once to the
+artifact's BF16 block-scale format. The Qwen4 tokenizer declares a null normalizer and the
+tiktoken whole-word shortcut; the engine accepts both and uses the converted merge ranking.
+The converter reads the PLE row width and embedding from the checkpoint, so the 35B instance
+uses 128-wide NF4 shards rather than the 125B instance's 160-wide shards.
+
+The artifact is a faithful Qwen4-35B-A3B container. The current execution leaves are the Flash
+Next 125B instance: the 35B HyperConnection (2048/256) and QSA (16 query heads) geometries are
+not yet ported, so the engine refuses that artifact at `hc_mix` until the port lands.
+
 ### Conversion resources
 
 Built-in methods size batches by row width to target about 16 MiB of working input or output,

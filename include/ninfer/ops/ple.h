@@ -25,29 +25,33 @@ struct Nf4EmbeddingShard {
 };
 
 /**
- * Concatenate sixteen exact NF4 row lookups into BF16 embedding [2560,T,B].
+ * Concatenate sixteen exact NF4 row lookups into BF16 embedding [16*K,T,B].
  * For each live (t,b), x=token_ids[t,b], p is the preceding ID and o the ID before p;
  * IDs before t=0 come from before.token_ids[:,before.slots[b]]. If p==eos, replace o by eos.
  * All products/XOR use U64 wrap. Let u=x*m[0] XOR p*m[1], extended by XOR o*m[2] for heads
  * 8..15. Head h selects offsets[h] + positive_mod(signed_I64_bits(u), vocab_sizes[h]).
- * Each head contributes 160 features, in head order. A row absent from shards contributes
+ * Each head contributes K features, in head order, where K is the embedding width / 16. A row
+ * absent from shards contributes
  * exact +0 words. Shards are a Host descriptor list of up to 128 disjoint, sorted global row
  * ranges; they may cover only part of the table. Each positive vocabulary and its offset fit
  * the U32 row domain. eos and the consumed token IDs are nonnegative I32.
  *
- * Shard pages retain RowPagedG16_4K encoding: 45 rows per 4096-byte page, each row holding
- * 80 low-even NF4 code bytes followed by ten nonnegative E4M3 scale bytes (0..126).
+ * Shard pages retain RowPagedG16_4K encoding: floor(4096 / row_bytes) rows per 4096-byte page,
+ * each row holding K/2 low-even NF4 code bytes followed by K/16 nonnegative E4M3 scale bytes
+ * (0..126), where K is the row width.
  * decode supplies the exact BF16 words for that shard, as prepared by make_nf4_bf16_lut().
  * The Op indexes these supplied words without floating-point arithmetic, preserving signed
  * zero. Exclusive row ownership permits combining partial outputs as packed I32/U32 words;
  * the Op itself performs no communication.
  *
- * T>0, B=1..8. token_ids is Device I32 [T,B], before.token_ids is I32 [2,S], S>0; both have
+ * T>0, B=1..8, K is a positive multiple of sixteen. token_ids is Device I32 [T,B],
+ * before.token_ids is I32 [2,S], S>0; both have
  * contiguous dimension zero and a non-overlapping, naturally aligned outer stride. Metadata
  * valid_columns and before.slots are contiguous Device I32 [B]. For n=valid_columns[b],
  * 0<=n<=T; live rows have a valid tail slot. Output is contiguous, 16-byte-aligned BF16
- * [2560,T,B]. Columns t>=n are exact +0 and read no token IDs or tail. All storage belongs to
- * execution.device(); pages cover ceil(rows/45)*4096 bytes and decode is naturally aligned.
+ * [16*K,T,B]. Columns t>=n are exact +0 and read no token IDs or tail. All storage belongs to
+ * execution.device(); pages cover ceil(rows/rows_per_page)*4096 bytes and decode is naturally
+ * aligned.
  * Output overlaps no addressed input, page span or decode table. Inputs are preserved.
  * No state, frontier or count is changed. No workspace, hidden allocation or Host readback is
  * required. CUDA Graph replay consumes current Device IDs, tails and metadata; descriptor and
@@ -61,7 +65,8 @@ void ngram_embedding_lookup(const Tensor& token_ids, const Tensor& valid_columns
 /**
  * Shared PLE domain and view conventions:
  *
- * H=2560 features per stream, C=4 streams, D=H*C=10240 channels. Channel c=d+H*s
+ * H features per stream (the configured PLE embedding width), C=4 streams, D=H*C
+ * channels. Channel c=d+H*s
  * identifies feature d of stream s. B is in [1,8]; T (physical columns per batch row), R
  * (record columns) and each pool's S (state slots) are positive. Every positive T representable
  * by the views and available storage is supported. Matching axes agree across operands.

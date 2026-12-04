@@ -421,6 +421,218 @@ def qwen3_8_flash_next(model, recipe, sources):
 
 
 
+def qwen4_35b_a3b(model, recipe, sources):
+    """Qwen4-35B-A3B: ModelOpt NVFP4 main experts, block-FP8 MTP experts, Q8 projections, paged NF4 PLE."""
+    recipe.provenance.update(
+        mapping="qwen4_exp_v1",
+        nvfp4="preserve_codes_scales; RN_FP32(1/multiplier) divisors",
+        mtp_fp8="preserve_e4m3fn_codes_bf16_block128x128_scales",
+        stored_scale_mse="g16_fp64_exhaustive_e4m3fn_v1",
+        q_gate_order="all_query_heads_then_all_gate_heads",
+        convolution_order="tap_channel",
+    )
+    cfg = model.config
+    expected = {
+        "hidden_size": 2048,
+        "vocab_size": 248320,
+        "num_hidden_layers": 40,
+        "num_experts": 256,
+        "num_experts_per_tok": 8,
+        "moe_intermediate_size": 512,
+        "shared_expert_intermediate_size": 512,
+        "hc_count": 4,
+        "hc_lowrank": 256,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 2,
+        "head_dim": 256,
+        "linear_num_key_heads": 16,
+        "linear_num_value_heads": 32,
+        "linear_key_head_dim": 128,
+        "linear_value_head_dim": 128,
+        "linear_conv_kernel_dim": 4,
+        "indexer_n_heads": 4,
+        "indexer_kv_heads": 1,
+        "indexer_head_dim": 128,
+        "indexer_compress_ratio": 4,
+        "indexer_budget": 2048,
+        "ple_embed_dim": 2048,
+        "ple_layer_ids": [1],
+        "split_ngram_parts": 128,
+        "ple_shard_shape": [1250028, 128],
+        "layer_types": [
+            "indexed_attention" if l % 4 == 3 else "linear_attention"
+            for l in range(40)
+        ],
+    }
+    for key, value in expected.items():
+        if cfg.get(key) != value:
+            raise ValueError(f"qwen4_35b_a3b requires {key}={value!r}")
+    recipe.place("text/*", (0,))
+    for component in ("vision", "mtp"):
+        if component in model.components:
+            recipe.place(component + "/*", (1 if component == "vision" else 2, 0))
+    for name in model.parameters:
+        if name.startswith("text/layers/") and name.endswith(
+            (
+                "/gdn/query",
+                "/gdn/key",
+                "/gdn/value",
+                "/gdn/z",
+                "/gdn/output",
+                "/attention/query",
+                "/attention/output_gate",
+                "/attention/output",
+            )
+        ):
+            _assign(recipe, name, Q8)
+
+    h = cfg["hidden_size"]
+    intermediate = cfg["moe_intermediate_size"]
+    experts = cfg["num_experts"]
+    layers = cfg["num_hidden_layers"]
+    width = h * intermediate
+    nvfp4 = ModelOptNvfp4(sources["nvfp4"])
+    controls = []
+    covered = set()
+    for layer in range(layers):
+        p = f"text/layers/{layer}/moe/experts/"
+        layer_inputs = None
+        gate_up_parts = []
+        down_parts = []
+        for expert in range(experts):
+            prefix = f"model.language_model.layers.{layer}.mlp.experts.{expert}."
+            refs = {}
+            scalars = {}
+            for role in ("gate", "up", "down"):
+                source = prefix + role + "_proj"
+                refs[role] = nvfp4.matrix(
+                    source, (h, intermediate) if role == "down" else (intermediate, h)
+                )
+                scalars[role] = nvfp4.scales(source)
+                covered.update(
+                    source + "." + field
+                    for field in (
+                        "weight",
+                        "weight_scale",
+                        "weight_scale_2",
+                        "input_scale",
+                    )
+                )
+            if scalars["gate"] != scalars["up"]:
+                raise ValueError(f"{prefix}: gate/up multiplier words differ")
+            input_words = (scalars["gate"][2], scalars["down"][2])
+            if layer_inputs is None:
+                layer_inputs = input_words
+                controls.extend((scalars["gate"][3], scalars["down"][3]))
+            elif layer_inputs != input_words:
+                raise ValueError(
+                    f"{prefix}: activation multipliers differ within the layer"
+                )
+            first, last = expert * width, (expert + 1) * width
+            gate_up_parts.extend(
+                (p + role, first, last, refs[role]) for role in ("gate", "up")
+            )
+            down_parts.append((p + "down", first, last, refs["down"]))
+        for part, shape, order in (
+            (gate_up_parts, (experts, 2 * intermediate, h), 0),
+            (down_parts, (experts, h, intermediate), 1),
+        ):
+            recipe.parent(
+                part,
+                shape=shape,
+                format="nvfp4",
+                method=import_encoded,
+                layout="batched_block_scale_k16_m128x4_v1",
+                order=(3, layer, order),
+            )
+    expected_experts = {
+        key
+        for key in nvfp4.store.weight_map
+        if key.startswith("model.language_model.layers.") and ".mlp.experts." in key
+    }
+    if covered != expected_experts:
+        raise ValueError("NVFP4 source must contain the complete main expert tensors")
+    recipe.auxiliary_tensor(
+        "expert_activation_divisors",
+        AuxiliaryValue("fp32", (layers, 2), b"".join(controls)),
+    )
+    for layer in range(layers):
+        for role in ("gate", "up", "down"):
+            name = f"text/layers/{layer}/moe/experts/{role}"
+            recipe.use(
+                name,
+                model.parameters[name].inputs[0],
+                activation_policy="AllowA4",
+                auxiliaries={
+                    "activation_input_divisor": AuxiliaryReference(
+                        "expert_activation_divisors", 2 * layer + int(role == "down")
+                    )
+                },
+            )
+
+    if "mtp" in model.components:
+        for role in ("token_embedding", "output_head"):
+            recipe.share("mtp/" + role, "text/" + role)
+        fp8 = sources["fp8"]
+        p = "mtp/layers/0/moe/experts/"
+        gate_up_parts = []
+        down_parts = []
+        for expert in range(experts):
+            refs = {}
+            for role in ("gate", "up", "down"):
+                refs[role] = fp8_block_source(
+                    fp8,
+                    f"mtp.layers.0.mlp.experts.{expert}.{role}_proj",
+                    (h, intermediate) if role == "down" else (intermediate, h),
+                )
+            first, last = expert * width, (expert + 1) * width
+            gate_up_parts.extend(
+                (p + role, first, last, refs[role]) for role in ("gate", "up")
+            )
+            down_parts.append((p + "down", first, last, refs["down"]))
+        for part, shape, order in (
+            (gate_up_parts, (experts, 2 * intermediate, h), 0),
+            (down_parts, (experts, h, intermediate), 1),
+        ):
+            recipe.parent(
+                part,
+                shape=shape,
+                format="fp8_e4m3fn_block128x128_bf16",
+                method=import_encoded,
+                order=(2, 1, order),
+            )
+        for role in ("gate", "up", "down"):
+            name = p + role
+            recipe.use(
+                name,
+                model.parameters[name].inputs[0],
+                activation_policy="AllowA8",
+            )
+
+    rows, k = cfg["ple_shard_shape"]
+    ple_layer = cfg["ple_layer_ids"][0]
+    for shard in range(cfg["split_ngram_parts"]):
+        name = (
+            f"model.language_model.layers.{ple_layer}.ple.ple_embedding."
+            f"ngram_embedding.shard_{shard}.weight"
+        )
+        source = tensor_source(sources["base"], name, (rows, k))
+        recipe.parent(
+            [
+                (
+                    f"text/layers/{ple_layer}/ple/table",
+                    shard * rows * k,
+                    (shard + 1) * rows * k,
+                    source,
+                )
+            ],
+            shape=(rows, k),
+            format="nf4_g16_e4m3fn",
+            method=stored_scale_mse,
+            order=(4, shard),
+        )
+
+
 def qwen3_8_27b_exl3_dense(model, recipe, sources):
     """The 27B dense route with EXL3-encoded projections (SP-7 contract 6.2 step 5).
 
@@ -663,4 +875,5 @@ RECIPES = {
     "qwen3_8_27b_exl3_dense": qwen3_8_27b_exl3_dense,
     "qwen3_8_27b_exl3_sc385": qwen3_8_27b_exl3_sc385,
     "qwen3_8_flash_next": qwen3_8_flash_next,
+    "qwen4_35b_a3b": qwen4_35b_a3b,
 }

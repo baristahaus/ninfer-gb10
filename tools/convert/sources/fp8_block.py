@@ -14,13 +14,22 @@ def fp8_block_source(
     n, k = shape
     if n % 128 or k % 128:
         raise ValueError("FP8 block import requires N and K divisible by 128")
+    scale_dtype = None
     for suffix, dims, dtype in (
         ("weight", shape, "F8_E4M3"),
-        ("weight_scale_inv", (n // 128, k // 128), "BF16"),
+        ("weight_scale_inv", (n // 128, k // 128), None),
     ):
         info = store.describe(prefix + "." + suffix)
-        if info.shape != dims or info.dtype != dtype:
-            raise ValueError(f"{prefix}.{suffix}: unexpected encoded geometry/type")
+        if info.shape != dims:
+            raise ValueError(f"{prefix}.{suffix}: unexpected encoded geometry")
+        if dtype is None:
+            # Published block checkpoints store either BF16 scales (the artifact format) or
+            # F32 scales. The F32 variant is rounded to BF16 once, at import.
+            if info.dtype not in ("BF16", "F32"):
+                raise ValueError(f"{prefix}.{suffix}: unexpected encoded type")
+            scale_dtype = info.dtype
+        elif info.dtype != dtype:
+            raise ValueError(f"{prefix}.{suffix}: unexpected encoded type")
 
     def encoded(first: int, last: int) -> EncodedRows:
         if not 0 <= first < last <= n or first % 128 or last % 128:
@@ -31,6 +40,8 @@ def fp8_block_source(
             first // 128 * (k // 128),
             last // 128 * (k // 128),
         )
+        if scale_dtype == "F32":
+            scales = scales.to(torch.bfloat16)
         return EncodedRows(
             "fp8_e4m3fn_block128x128_bf16",
             codes.view(torch.uint8).reshape(last - first, k),

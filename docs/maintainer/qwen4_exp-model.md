@@ -38,6 +38,12 @@ from the config. Binding describes the actual weights, Parameters/Ops decide the
 | RoPE | theta=10000000; Main and indexer both rotate the first 64 dimensions; interleaved MRoPE sections `[11,11,10]` |
 | Context / norm epsilon / EOS | 262144 / `1e-6` / 248044 |
 
+The table above is the Flash Next 125B instance. The adapter reads the hidden, HC, GDN/QSA, MoE
+and PLE geometry from the checkpoint. The Qwen4-35B-A3B instance uses hidden 2048, 40 layers,
+256 experts with top-8, HC streams/lowrank 4/256, QSA 16 query / 2 KV heads, GDN 16 key / 32
+value heads, and PLE 128-wide rows (128 `[1250028,128]` shards, embedding 2048). The PLE loader
+takes the row width from each shard's stored geometry, so the same disk path serves both widths.
+
 The Adapter normalizes the source `full_attention` to `indexed_attention` and writes math configurations such as
 `norm_topk_prob=true` into the artifact. The field and source-parameter mapping is maintained by
 [the adapter](../../tools/convert/qwen4_exp.py), and [config](../../src/models/qwen4_exp/config.cpp) explains the native configuration.

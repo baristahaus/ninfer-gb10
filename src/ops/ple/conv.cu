@@ -4,8 +4,6 @@
 
 namespace ninfer::ops::detail::ple {
 namespace {
-constexpr int kChannelTiles = kChannels / 256;
-
 inline ConvArguments conv_arguments(const Tensor& residual, const Tensor& gated,
                                     const Tensor& kernel, const PleBatchView& batch,
                                     const PleConvStateView& before,
@@ -28,6 +26,8 @@ inline ConvArguments conv_arguments(const Tensor& residual, const Tensor& gated,
             current.values.nb[2] / 2,
             residual.ne[2],
             residual.ne[3],
+            residual.ne[0],
+            channels(residual.ne[0]),
             epsilon};
 }
 
@@ -36,16 +36,18 @@ inline unsigned conv_grid(std::int64_t count) {
 }
 
 void launch_tiled_conv(const ConvArguments& a, cudaStream_t stream) {
-    const auto tiles = (std::int64_t(a.tokens) + 7) / 8;
+    const auto tiles        = (std::int64_t(a.tokens) + 7) / 8;
+    const auto channel_tiles = (a.channels + 255) / 256;
     conv_add_tiled_kernel<128, 2, 8>
-        <<<conv_grid(tiles * a.batch * kChannelTiles), 128, 0, stream>>>(a);
+        <<<conv_grid(tiles * a.batch * channel_tiles), 128, 0, stream>>>(a);
     CUDA_CHECK(cudaGetLastError());
 }
 
 template <int Block, int Width>
 void launch_conv_add(const ConvArguments& a, cudaStream_t stream) {
-    const auto columns = std::int64_t(a.tokens) * a.batch;
-    conv_add_kernel<Block, Width><<<conv_grid(columns * kChannelTiles), Block, 0, stream>>>(a);
+    const auto columns       = std::int64_t(a.tokens) * a.batch;
+    const auto channel_tiles = (a.channels + Block * Width - 1) / (Block * Width);
+    conv_add_kernel<Block, Width><<<conv_grid(columns * channel_tiles), Block, 0, stream>>>(a);
     CUDA_CHECK(cudaGetLastError());
 }
 

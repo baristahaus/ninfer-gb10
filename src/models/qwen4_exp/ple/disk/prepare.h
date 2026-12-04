@@ -25,7 +25,7 @@ struct WindowSnapshot {
 };
 
 // Program-owned disk preparation service with one I/O worker. Borrows the immutable table
-// and disjoint CPU outputs through destruction; each output holds max_positions*2560 BF16
+// and disjoint CPU outputs through destruction; each output holds max_positions*H BF16
 // words and supplies one window slot. Control calls come from one Program thread.
 // IDs/identities are copied before returning. The worker hashes, reads, decodes and publishes
 // output; it never calls CUDA. The caller owns transfer/consumer ordering for borrowed outputs.

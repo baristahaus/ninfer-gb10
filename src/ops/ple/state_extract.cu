@@ -10,13 +10,14 @@ struct ExtractArguments {
     std::uint16_t* after;
     const std::int32_t *source, *destination, *accepted;
     std::int64_t before_column, before_slot, record_column, record_batch, after_column, after_slot;
+    int channels;
 };
 
 template <class Word>
 __global__ void extract_kernel(const __grid_constant__ ExtractArguments a) {
     constexpr int width = sizeof(Word) / 2;
     const int c         = (blockIdx.x * blockDim.x + threadIdx.x) * width;
-    if (c >= kChannels) return;
+    if (c >= a.channels) return;
     const int b = blockIdx.y, accepted = a.accepted[b];
     const auto* before = a.before + a.source[b] * a.before_slot + c;
     auto* after        = a.after + a.destination[b] * a.after_slot + c;
@@ -39,7 +40,9 @@ __global__ void extract_kernel(const __grid_constant__ ExtractArguments a) {
 template <class Word>
 void launch_extract(const ExtractArguments& args, int batch, cudaStream_t stream) {
     constexpr int threads = sizeof(Word) == 4 ? 128 : 256;
-    extract_kernel<Word><<<dim3(kChannels / 256, batch), threads, 0, stream>>>(args);
+    constexpr int width   = sizeof(Word) / 2;
+    const auto blocks     = (args.channels + threads * width - 1) / (threads * width);
+    extract_kernel<Word><<<dim3(blocks, batch), threads, 0, stream>>>(args);
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -71,7 +74,8 @@ void ple_state_extract(const PleConvStateView& before, const PleConvRecordReadVi
                              records.values.nb[1] / 2,
                              records.values.nb[2] / 2,
                              after.history.nb[1] / 2,
-                             after.history.nb[2] / 2};
+                             after.history.nb[2] / 2,
+                             before.history.ne[0]};
     select_extract(before.history, records.values, after.history)(a, accepted.ne[0],
                                                                   execution.stream());
 }

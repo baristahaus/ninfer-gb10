@@ -47,16 +47,17 @@ struct UploadSlots::Impl {
     };
 
     Device device;
-    std::uint32_t max_positions;
+    std::uint32_t embedding, max_positions;
     std::uint64_t uploaded_bytes = 0;
     std::vector<Slot> slots;
     std::vector<MemorySpan> outputs;
 
-    Impl(const DeviceContext& context, std::uint32_t positions, std::uint32_t count)
-        : device(context.device()), max_positions(positions) {
-        (void)UploadSlots::memory(positions, count);
+    Impl(const DeviceContext& context, std::uint32_t embedding, std::uint32_t positions,
+         std::uint32_t count)
+        : device(context.device()), embedding(embedding), max_positions(positions) {
+        (void)UploadSlots::memory(embedding, positions, count);
         CudaDeviceScope scope(device);
-        const auto bytes = std::size_t(positions) * kEmbeddingBytes;
+        const auto bytes = std::size_t(positions) * embedding * sizeof(std::uint16_t);
         slots.reserve(count);
         outputs.reserve(count);
         for (std::uint32_t i = 0; i < count; ++i) {
@@ -102,7 +103,7 @@ struct UploadSlots::Impl {
             std::uint64_t(tokens) * batch > max_positions) {
             throw std::invalid_argument("invalid PLE upload shape");
         }
-        return std::size_t(tokens) * batch * kEmbeddingBytes;
+        return std::size_t(tokens) * batch * embedding * sizeof(std::uint16_t);
     }
 
     [[noreturn]] void submission_failed(Slot& slot) {
@@ -118,15 +119,17 @@ struct UploadSlots::Impl {
     }
 };
 
-UploadSlots::UploadSlots(const DeviceContext& context, std::uint32_t max_positions,
-                         std::uint32_t slots)
-    : impl_(std::make_unique<Impl>(context, max_positions, slots)) {}
+UploadSlots::UploadSlots(const DeviceContext& context, std::uint32_t embedding,
+                         std::uint32_t max_positions, std::uint32_t slots)
+    : impl_(std::make_unique<Impl>(context, embedding, max_positions, slots)) {}
 
-UploadMemory UploadSlots::memory(std::uint32_t positions, std::uint32_t slots) {
-    if (!positions || positions > INT32_MAX || !slots ||
-        std::size_t(slots) > SIZE_MAX / kEmbeddingBytes / positions)
+UploadMemory UploadSlots::memory(std::uint32_t embedding, std::uint32_t positions,
+                                 std::uint32_t slots) {
+    const auto element_bytes = std::size_t(embedding) * sizeof(std::uint16_t);
+    if (!embedding || !positions || positions > INT32_MAX || !slots ||
+        std::size_t(slots) > SIZE_MAX / element_bytes / positions)
         throw std::invalid_argument("invalid PLE upload capacity");
-    const auto bytes = std::size_t(positions) * slots * kEmbeddingBytes;
+    const auto bytes = std::size_t(positions) * slots * element_bytes;
     return {sizeof(Impl) + std::size_t(slots) * (sizeof(Impl::Slot) + sizeof(MemorySpan)), bytes,
             bytes};
 }
@@ -211,7 +214,8 @@ Tensor UploadSlots::device_slot(std::uint32_t slot, std::uint32_t tokens,
     const auto bytes = p.bytes(tokens, batch);
     return Tensor(
         p.slots.at(slot).device.span().subspan(0, bytes), DType::BF16,
-        {kEmbeddingElements, static_cast<std::int32_t>(tokens), static_cast<std::int32_t>(batch)});
+        {static_cast<std::int32_t>(p.embedding), static_cast<std::int32_t>(tokens),
+         static_cast<std::int32_t>(batch)});
 }
 
 DeviceEmbedding UploadSlots::binding(std::uint32_t slot, std::uint32_t tokens,
@@ -222,7 +226,8 @@ DeviceEmbedding UploadSlots::binding(std::uint32_t slot, std::uint32_t tokens,
 
 UploadMemory UploadSlots::memory() const noexcept {
     const auto& p = *impl_;
-    return memory(p.max_positions, static_cast<std::uint32_t>(p.slots.size()));
+    return memory(p.embedding, p.max_positions,
+                  static_cast<std::uint32_t>(p.slots.size()));
 }
 
 } // namespace ninfer::models::qwen4_exp::ple

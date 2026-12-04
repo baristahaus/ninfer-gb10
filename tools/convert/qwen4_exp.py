@@ -26,6 +26,7 @@ def text_config(source):
     if source.get("architectures") not in (
         ["Qwen4ExpForConditionalGeneration"],
         ["Qwen4ExpForCausalLM"],
+        ["Qwen4MoeForConditionalGeneration"],
     ):
         raise ValueError("expected Qwen4Exp architecture")
     raw = source.get("text_config", source)

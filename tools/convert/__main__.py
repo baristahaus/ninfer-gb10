@@ -203,6 +203,7 @@ def main(argv=None):
         qwen4_exp = architectures in (
             ["Qwen4ExpForConditionalGeneration"],
             ["Qwen4ExpForCausalLM"],
+            ["Qwen4MoeForConditionalGeneration"],
         )
         build_model = build_qwen4_exp if qwen4_exp else build_qwen3_5
         model = build_model(

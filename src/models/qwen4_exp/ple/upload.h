@@ -29,7 +29,8 @@ struct DeviceEmbedding {
 // Calls come from the Program thread bound to context.device(); context outlives this owner.
 class UploadSlots {
 public:
-    UploadSlots(const DeviceContext&, std::uint32_t max_positions, std::uint32_t slots);
+    UploadSlots(const DeviceContext&, std::uint32_t embedding, std::uint32_t max_positions,
+                std::uint32_t slots);
     ~UploadSlots();
     UploadSlots(const UploadSlots&)            = delete;
     UploadSlots& operator=(const UploadSlots&) = delete;
@@ -56,7 +57,8 @@ public:
                                      std::uint32_t batch) const;
     [[nodiscard]] UploadMemory memory() const noexcept;
     [[nodiscard]] std::uint64_t uploaded_bytes() const noexcept;
-    [[nodiscard]] static UploadMemory memory(std::uint32_t max_positions, std::uint32_t slots);
+    [[nodiscard]] static UploadMemory memory(std::uint32_t embedding,
+                                             std::uint32_t max_positions, std::uint32_t slots);
 
 private:
     struct Impl;

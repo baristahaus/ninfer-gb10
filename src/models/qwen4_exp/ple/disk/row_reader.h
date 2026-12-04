@@ -16,7 +16,8 @@ struct ReadStats {
 };
 
 // Single-threaded row preparation mechanism. Each owner borrows a contiguous BF16 output;
-// destination row i occupies [160*i,160*(i+1)). Each destination is requested at most once.
+// destination row i occupies [K*i,K*(i+1)) for the table row width K. Each destination is
+// requested at most once.
 // Cancel suppresses output writes; release additionally requires all its reads to retire.
 // Only wake() is cross-thread. Capacity includes retained rows of all unreleased owners.
 class RowReader {

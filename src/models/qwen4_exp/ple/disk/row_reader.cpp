@@ -74,7 +74,7 @@ private:
 
 struct CacheEntry {
     std::uint32_t row = none;
-    std::array<std::byte, kRowBytes> bytes;
+    std::vector<std::byte> bytes;
 };
 
 struct alignas(128) CacheSet {
@@ -93,7 +93,7 @@ struct RowReader::Impl {
     struct Row {
         std::uint32_t id = 0, head = none, parts = 0, active = 0;
         const Nf4Bf16Lut* lut = nullptr;
-        std::array<std::byte, kRowBytes> bytes;
+        std::vector<std::byte> bytes;
         std::exception_ptr error;
         bool ready = false, abandoned = false, indexed = false;
     };
@@ -119,6 +119,8 @@ struct RowReader::Impl {
 
     const Table& table;
     std::uint32_t owner_rows, part_capacity, read_bytes = 4096;
+    std::size_t row_bytes = 0;
+    std::uint32_t row_elements = 0;
     std::vector<Owner> owners;
     std::vector<Target> targets;
     std::vector<Row> rows;
@@ -139,6 +141,7 @@ struct RowReader::Impl {
     struct Layout {
         std::uint32_t owners, owner_rows, rows, fragments, parts, depth;
         std::size_t cache_sets, segments, alignment = 4096, read_bytes = 4096;
+        std::size_t row_bytes = 0;
 
         [[nodiscard]] std::size_t bytes() const {
             return sizeof(Impl) + owners * sizeof(Owner) +
@@ -147,6 +150,7 @@ struct RowReader::Impl {
                    (std::bit_ceil(std::size_t(rows) * 2) +
                     std::bit_ceil(std::size_t(fragments) * 2)) *
                        sizeof(std::uint32_t) +
+                   (rows + cache_sets * 4) * row_bytes +
                    cache_sets * sizeof(CacheSet) + segments * sizeof(artifact::ReadSegment) +
                    depth * (read_bytes + sizeof(MemorySpan) + sizeof(io::ReadCompletion) +
                             sizeof(std::uint32_t));
@@ -159,19 +163,20 @@ struct RowReader::Impl {
             (cache_bytes && cache_bytes < sizeof(CacheSet)))
             throw std::invalid_argument("invalid PLE row reader resources");
         // Later segments start at a V3 file's 4 KiB-aligned payload prefix. Only the
-        // first segment can straddle a read page; each later segment is at most 90 bytes.
+        // first segment can straddle a read page; each later segment is at most one row.
         Layout out{count,
                    per_owner,
                    capacity(std::uint64_t(count) * per_owner),
                    0,
                    static_cast<std::uint32_t>(
-                       std::min<std::size_t>(kRowBytes, table.max_row_segments + 1)),
+                       std::min<std::size_t>(table.row_bytes, table.max_row_segments + 1)),
                    depth,
                    cache_bytes / sizeof(CacheSet),
                    table.max_row_segments};
         out.fragments  = capacity(std::uint64_t(out.rows) * out.parts);
         out.alignment  = table.memory_alignment;
         out.read_bytes = table.read_alignment;
+        out.row_bytes  = table.row_bytes;
         return out;
     }
 
@@ -181,12 +186,16 @@ struct RowReader::Impl {
 
     Impl(const Table& table, const Layout& layout)
         : table(table), owner_rows(layout.owner_rows), part_capacity(layout.parts),
-          read_bytes(layout.read_bytes), owners(layout.owners), targets(layout.rows),
-          rows(layout.rows), fragments(layout.fragments), pages(layout.fragments),
-          inflight(layout.depth, none), ready_rows(layout.rows), row_index(layout.rows),
-          page_index(layout.fragments), cache(layout.cache_sets), segments(layout.segments),
-          completions(layout.depth) {
+          read_bytes(layout.read_bytes), row_bytes(layout.row_bytes),
+          row_elements(static_cast<std::uint32_t>(table.parameters().row_width)),
+          owners(layout.owners), targets(layout.rows), rows(layout.rows),
+          fragments(layout.fragments), pages(layout.fragments), inflight(layout.depth, none),
+          ready_rows(layout.rows), row_index(layout.rows), page_index(layout.fragments),
+          cache(layout.cache_sets), segments(layout.segments), completions(layout.depth) {
         for (auto& owner : owners) owner.targets.reserve(owner_rows);
+        for (auto& row : rows) row.bytes.resize(row_bytes);
+        for (auto& set : cache)
+            for (auto& way : set.ways) way.bytes.resize(row_bytes);
         free_rows.resize(rows.size());
         free_pages.resize(pages.size());
         std::iota(free_rows.rbegin(), free_rows.rend(), 0);
@@ -303,7 +312,7 @@ struct RowReader::Impl {
 
     void decode(std::uint32_t id) {
         auto& row = rows[id];
-        std::array<std::uint16_t, kRowElements> decoded;
+        std::vector<std::uint16_t> decoded(row_elements);
         if (!row.abandoned && !row.error) {
             try {
                 decode_nf4_row(row.bytes, *row.lut, decoded);
@@ -322,7 +331,7 @@ struct RowReader::Impl {
                 throw std::logic_error("active PLE row was abandoned");
             else
                 std::copy(decoded.begin(), decoded.end(),
-                          owner.output.begin() + std::size_t(t % owner_rows) * kRowElements);
+                          owner.output.begin() + std::size_t(t % owner_rows) * row_elements);
             --owner.pending;
             target.active = false;
         }
@@ -380,7 +389,7 @@ RowReader::~RowReader() = default;
 void RowReader::begin(std::uint32_t id, std::span<std::uint16_t> output, bool required) {
     auto& p = *impl_;
     if (id >= p.owners.size() || p.owners[id].bound || output.empty() ||
-        output.size() % kRowElements || output.size() / kRowElements > p.owner_rows)
+        output.size() % p.row_elements || output.size() / p.row_elements > p.owner_rows)
         throw std::invalid_argument("invalid PLE row output");
     auto& o    = p.owners[id];
     o.output   = output;
@@ -392,7 +401,8 @@ void RowReader::begin(std::uint32_t id, std::span<std::uint16_t> output, bool re
 void RowReader::request(std::uint32_t owner_id, std::uint32_t destination, std::uint32_t row_id) {
     auto& p     = *impl_;
     auto& owner = p.owner(owner_id);
-    if (destination >= owner.output.size() / kRowElements || row_id >= p.table.parameters().rows)
+    if (destination >= owner.output.size() / p.row_elements ||
+        row_id >= p.table.parameters().rows)
         throw std::invalid_argument("invalid PLE row request");
     const auto target_id = owner_id * p.owner_rows + destination;
     auto& target         = p.targets[target_id];
@@ -415,7 +425,7 @@ void RowReader::request(std::uint32_t owner_id, std::uint32_t destination, std::
             ++p.stats.cache_hits;
         } else {
             const auto count =
-                artifact::map_file_range(source.object, source.offset, kRowBytes, p.segments);
+                artifact::map_file_range(source.object, source.offset, p.row_bytes, p.segments);
             std::uint32_t part = 0;
             for (std::size_t s = 0; s < count; ++s) {
                 const auto& segment  = p.segments[s];
@@ -474,7 +484,8 @@ void RowReader::request(std::uint32_t owner_id, std::uint32_t destination, std::
     owner.targets.push_back(target_id);
     if (row.ready) {
         decode_nf4_row(row.bytes, *row.lut,
-                       owner.output.subspan(std::size_t(destination) * kRowElements, kRowElements));
+                       owner.output.subspan(std::size_t(destination) * p.row_elements,
+                                            p.row_elements));
     } else {
         ++row.active;
         ++owner.pending;
@@ -485,7 +496,7 @@ void RowReader::request(std::uint32_t owner_id, std::uint32_t destination, std::
 void RowReader::cancel(std::uint32_t id, std::uint32_t begin, std::uint32_t end) {
     auto& p     = *impl_;
     auto& owner = p.owner(id);
-    if (begin > end || end > owner.output.size() / kRowElements)
+    if (begin > end || end > owner.output.size() / p.row_elements)
         throw std::invalid_argument("invalid PLE cancellation range");
     if (begin == end) return;
     for (auto t : owner.targets) {

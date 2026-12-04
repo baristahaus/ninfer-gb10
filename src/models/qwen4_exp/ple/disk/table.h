@@ -6,10 +6,9 @@
 
 namespace ninfer::models::qwen4_exp::ple::disk {
 
-inline constexpr std::size_t kRowBytes = kRowElements / 2 + kRowElements / 16;
-
 struct TableGeometry {
     std::size_t max_row_segments = 0;
+    std::size_t row_bytes        = 0;
     std::size_t memory_alignment = 4096, read_alignment = 4096;
 };
 

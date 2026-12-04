@@ -56,7 +56,8 @@ Resources::Resources(const execution::Parameters& p, ExecutionPlan input, Device
     }
     if (const auto* table =
             std::get_if<std::shared_ptr<const ple::disk::Table>>(&p.model.ple_table())) {
-        ple_upload  = std::make_unique<ple::UploadSlots>(device, plan.ple.max_positions, 2);
+        ple_upload  = std::make_unique<ple::UploadSlots>(
+            device, p.profile->config.text.ple.embedding, plan.ple.max_positions, 2);
         ple_prepare = std::make_unique<ple::disk::PrepareService>(
             **table, p.profile->config.text.ple.eos, plan.ple, ple_upload->host_slots());
         if (ple_prepare->memory_bytes() != plan.ple_prepare_bytes ||

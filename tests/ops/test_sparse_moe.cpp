@@ -111,6 +111,8 @@ public:
 
     const void* data() const noexcept { return storage_.data(); }
 
+    Device device() const noexcept { return storage_.device(); }
+
     std::vector<double> values() const { return from_device_bf16(data(), words_); }
 
     int verify_guards(const std::string& label) const { return storage_.verify_guards(label); }
@@ -130,13 +132,16 @@ public:
           high_row_bytes_(static_cast<std::size_t>(groups_per_row_) *
                           geometry_.high_bytes_per_group),
           scale_row_bytes_(static_cast<std::size_t>(groups_per_row_) * sizeof(std::uint16_t)),
-          codes_(static_cast<std::size_t>(rows) * code_row_bytes_),
-          scales_(static_cast<std::size_t>(rows) * scale_row_bytes_) {
+          codes_(cuda_environment().context.device(),
+                 static_cast<std::size_t>(rows) * code_row_bytes_),
+          scales_(cuda_environment().context.device(),
+                  static_cast<std::size_t>(rows) * scale_row_bytes_) {
         codes_.fill(0);
         scales_.fill(0);
         if (high_row_bytes_ != 0) {
             high_ =
-                std::make_unique<DeviceBuffer>(static_cast<std::size_t>(rows) * high_row_bytes_);
+                std::make_unique<DeviceBuffer>(cuda_environment().context.device(),
+                                               static_cast<std::size_t>(rows) * high_row_bytes_);
             high_->fill(0);
         }
     }
@@ -162,14 +167,14 @@ public:
 
     Weight weight() const {
         Weight result{};
-        result.payload          = codes_.p;
-        result.payload_bytes    = codes_.bytes + (high_ ? high_->bytes : 0) + scales_.bytes;
-        result.high_plane_bytes = high_ ? high_->bytes : 0;
+        result.payload          = codes_.data();
+        result.payload_bytes    = codes_.size() + (high_ ? high_->size() : 0) + scales_.size();
+        result.high_plane_bytes = high_ ? high_->size() : 0;
         result.qtype            = qtype_;
         result.group_size       = static_cast<std::uint32_t>(geometry_.group);
-        result.qdata            = codes_.p;
-        result.qhigh            = high_ ? high_->p : nullptr;
-        result.scales           = scales_.p;
+        result.qdata            = codes_.data();
+        result.qhigh            = high_ ? high_->data() : nullptr;
+        result.scales           = scales_.data();
         result.n                = rows_;
         result.k                = columns_;
         result.group            = geometry_.group;
@@ -226,7 +231,7 @@ private:
     DeviceBuffer scales_;
 };
 
-Weight dense_bf16_weight(void* data, std::int32_t rows, std::int32_t columns) {
+Weight dense_bf16_weight(const void* data, std::int32_t rows, std::int32_t columns) {
     Weight result{};
     result.payload         = data;
     result.payload_bytes   = static_cast<std::uint64_t>(rows) * columns * sizeof(std::uint16_t);
@@ -583,22 +588,23 @@ public:
         DeviceBuffer device_input                      = to_device(input_bits);
         DeviceBuffer residual_seed                     = to_device(residual_bits);
         GuardedBf16Output destination_storage(residual.size());
-        cuda_check(cudaMemcpy(destination_storage.data(), residual_seed.p, residual_seed.bytes,
-                              cudaMemcpyDeviceToDevice),
+        cuda_check(cudaMemcpy(destination_storage.data(), residual_seed.data(),
+                              residual_seed.size(), cudaMemcpyDeviceToDevice),
                    "seed SparseMoe destination");
 
         const ops::SparseMoeWeights weights{
-            dense_bf16_weight(device_router_.p, kExperts + 1, kHidden),
+            dense_bf16_weight(device_router_.data(), kExperts + 1, kHidden),
             routed_gate_.weight(),
             routed_down_.weight(),
             shared_gate_.weight(),
             shared_down_device_.weight(),
         };
-        Tensor x(device_input.p, DType::BF16, {kHidden, tokens});
-        Tensor destination(destination_storage.data(), DType::BF16, {kHidden, tokens});
+        Tensor x(device_input.data(), device_input.device(), DType::BF16, {kHidden, tokens});
+        Tensor destination(destination_storage.data(), destination_storage.device(), DType::BF16,
+                           {kHidden, tokens});
         const std::size_t workspace_bytes = ops::sparse_moe_workspace_capacity_bytes(
             weights.routed_gate_up.qtype, weights.routed_down.qtype, tokens, tokens);
-        WorkspaceArena workspace(workspace_bytes);
+        MemoryArena workspace(workspace_bytes);
 
         if (graph_replay) {
             cudaStream_t stream  = nullptr;
@@ -608,7 +614,7 @@ public:
                        "create SparseMoe graph stream");
             cuda_check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal),
                        "begin SparseMoe graph capture");
-            cuda_check(cudaMemcpyAsync(destination.data, residual_seed.p, destination.bytes(),
+            cuda_check(cudaMemcpyAsync(destination.data, residual_seed.data(), destination.bytes(),
                                        cudaMemcpyDeviceToDevice, stream),
                        "capture SparseMoe residual seed");
             ops::sparse_moe(x, weights, ops::SparseMoeEpilogue::AddResidual, destination, workspace,
@@ -819,7 +825,7 @@ Weight exl3_bank_weight(const DeviceBuffer& bank, const Exl3BankLayout& layout,
                         std::int32_t experts, std::int32_t rows_per_expert, std::int32_t k,
                         std::uint32_t codebook) {
     Weight result{};
-    result.payload              = bank.p;
+    result.payload              = bank.data();
     result.payload_bytes        = layout.payload_bytes;
     result.qtype                = QType::EXL3;
     result.layout               = QuantLayout::Exl3ExpertBank;
@@ -939,11 +945,12 @@ int expect_exl3_rejected(const ops::SparseMoeWeights& weights, std::int32_t toke
         const std::vector<std::uint16_t> bits = bf16_bits(input);
         DeviceBuffer device_input             = to_device(bits);
         GuardedBf16Output destination_storage(input.size());
-        Tensor x(device_input.p, DType::BF16, {hidden, tokens});
-        Tensor destination(destination_storage.data(), DType::BF16, {hidden, tokens});
+        Tensor x(device_input.data(), device_input.device(), DType::BF16, {hidden, tokens});
+        Tensor destination(destination_storage.data(), destination_storage.device(), DType::BF16,
+                           {hidden, tokens});
         const std::size_t workspace_bytes =
             ops::sparse_moe_workspace_capacity_bytes(QType::EXL3, QType::EXL3, 1, 1);
-        WorkspaceArena workspace(workspace_bytes);
+        MemoryArena workspace(workspace_bytes);
         ops::sparse_moe(x, weights, ops::SparseMoeEpilogue::AddResidual, destination, workspace,
                         nullptr);
         cuda_synchronize();
@@ -962,9 +969,10 @@ class DevicePackedWeight {
 public:
     explicit DevicePackedWeight(const quantized_weight::PackedWeight& packed)
         : device_(to_device(packed.payload)), weight_(packed.weight) {
-        weight_.payload = device_.p;
-        weight_.qdata   = device_.p;
-        weight_.scales  = static_cast<const std::uint8_t*>(device_.p) + packed.scale_plane_offset;
+        weight_.payload = device_.data();
+        weight_.qdata   = device_.data();
+        weight_.scales =
+            static_cast<const std::uint8_t*>(device_.data()) + packed.scale_plane_offset;
     }
 
     const Weight& weight() const noexcept { return weight_; }
@@ -1091,17 +1099,18 @@ public:
         DeviceBuffer device_input                      = to_device(input_bits);
         DeviceBuffer residual_seed                     = to_device(residual_bits);
         GuardedBf16Output destination_storage(residual.size());
-        cuda_check(cudaMemcpy(destination_storage.data(), residual_seed.p, residual_seed.bytes,
-                              cudaMemcpyDeviceToDevice),
+        cuda_check(cudaMemcpy(destination_storage.data(), residual_seed.data(),
+                              residual_seed.size(), cudaMemcpyDeviceToDevice),
                    "seed SparseMoe destination");
 
         const ops::SparseMoeWeights weights = make_weights();
-        Tensor x(device_input.p, DType::BF16, {Hidden, 1});
-        Tensor destination(destination_storage.data(), DType::BF16, {Hidden, 1});
+        Tensor x(device_input.data(), device_input.device(), DType::BF16, {Hidden, 1});
+        Tensor destination(destination_storage.data(), destination_storage.device(), DType::BF16,
+                           {Hidden, 1});
         const ops::SparseMoeShape shape{Hidden, Experts, TopK, Intermediate};
         const std::size_t workspace_bytes =
             ops::sparse_moe_workspace_capacity_bytes(QType::EXL3, QType::EXL3, 1, 1, shape);
-        WorkspaceArena workspace(workspace_bytes);
+        MemoryArena workspace(workspace_bytes);
 
         if (graph_replay) {
             cudaStream_t stream  = nullptr;
@@ -1111,7 +1120,7 @@ public:
                        "create SparseMoe graph stream");
             cuda_check(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal),
                        "begin SparseMoe graph capture");
-            cuda_check(cudaMemcpyAsync(destination.data, residual_seed.p, destination.bytes(),
+            cuda_check(cudaMemcpyAsync(destination.data, residual_seed.data(), destination.bytes(),
                                        cudaMemcpyDeviceToDevice, stream),
                        "capture SparseMoe residual seed");
             ops::sparse_moe(x, weights, ops::SparseMoeEpilogue::AddResidual, destination, workspace,
@@ -1281,7 +1290,7 @@ private:
 
     ops::SparseMoeWeights make_weights() const {
         ops::SparseMoeWeights weights;
-        weights.router_shared_gate = dense_bf16_weight(device_router_.p, Experts + 1, Hidden);
+        weights.router_shared_gate = dense_bf16_weight(device_router_.data(), Experts + 1, Hidden);
         weights.routed_down        = exl3_down_;
         if (shared_qtype_ == QType::Q8_G32_FP16) {
             weights.shared_gate_up = shared_gate_.weight();

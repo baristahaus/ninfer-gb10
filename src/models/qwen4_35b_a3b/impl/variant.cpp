@@ -25,20 +25,20 @@
 namespace ninfer::models::qwen4_35b_a3b::detail {
 namespace {
 
-// TODO(binding): the 35B leaf instantiations (HC bf16 h2048 norm_combine + FP8 mix, QSA 16/2
-// ratio-8, GDN 16/32, PLE 128 NF4, MoE i512_e256) land with the leaf workers. Until then the
-// frozen leaves refuse with a named error instead of running the 125B-tuned op shapes on a
-// 35B artifact; the shape-generic leaves (dense linear, residual, rmsnorm, HC stream
-// reshapes) keep their shared op entry points.
+// TODO(binding): the HC bf16 h2048 (norm_combine + FP8 mix), PLE 128 NF4 and MoE i512_e256
+// leaf instantiations land with the leaf workers. Until then those frozen leaves refuse with
+// a named error instead of running the 125B-tuned op shapes on a 35B artifact; the
+// geometry-dispatching leaves (GDN 16/32, QSA 16/2 ratio-8) and the shape-generic leaves
+// (dense linear, residual, rmsnorm, HC stream reshapes) keep their shared op entry points.
 [[noreturn]] void pending_leaf(const char* leaf) {
     throw std::logic_error(std::string("Qwen4-35B leaf not bound yet: ") + leaf);
 }
 
 // QSA attends densely, without index scoring or selection, when a call's visible keys all fit the
-// selected-token budget (ops::flash_next_qsa). A profile whose envelope fits therefore records a
+// selected-token budget (ops::flash_next_qsa). The budget is the op's registered constant,
+// shared by every head geometry the op dispatches over (12/1, 24/2, 16/2), so no per-geometry
+// seam is needed here. A profile whose envelope fits therefore records a
 // different node topology from one that does not, and owns a separate executable.
-// TODO(binding): kFlashNextQsaSelectedTokens is the 125B ratio-12 budget; the 35B ratio-8
-// indexer budget comes from the leaf worker's HeadGeometry<16,2> port — confirm or replace.
 constexpr std::uint32_t kDenseQsa = 5;
 
 bool dense_qsa(std::uint64_t max_visible_keys) {
@@ -117,11 +117,17 @@ std::vector<GraphExecutionProfile> Variant::dflash_graph_profiles(std::uint32_t 
     return out;
 }
 
-void Variant::attention_projection(const Tensor&, const FullAttentionProjectionWeights&,
-                                   Tensor&, Tensor&, Tensor&, Tensor&,
-                                   qwen3_8_flash_next::TextPhase, MemoryArena&,
-                                   CudaExecutionView) {
-    pending_leaf("QSA query/gate projection (16/2 ratio-8)");
+void Variant::attention_projection(const Tensor& hidden,
+                                   const FullAttentionProjectionWeights& weights, Tensor& query,
+                                   Tensor& gate, Tensor& key, Tensor& value,
+                                   qwen3_8_flash_next::TextPhase, MemoryArena& workspace,
+                                   CudaExecutionView execution) {
+    cudaStream_t stream = execution.stream();
+    // The query/gate projection dispatches on the registered head geometry from the packed
+    // rows; 35B is the 16/2 ratio-8 instantiation.
+    ops::flash_next_project_query_gate(hidden, weights.query_gate, query, gate, workspace, stream);
+    ops::linear(hidden, weights.key, key, execution);
+    ops::linear(hidden, weights.value, value, execution);
 }
 
 void Variant::attention_output_projection(const Tensor& attention, const Weight& weight,
@@ -151,9 +157,12 @@ void Variant::mtp_kv_projection(const Tensor& hidden, const MtpAttentionProjecti
     ops::linear(hidden, weights.value, value, execution);
 }
 
-void Variant::mtp_q_gate_projection(const Tensor&, const MtpAttentionProjectionWeights&, Tensor&,
-                                    Tensor&, MemoryArena&, CudaExecutionView) {
-    pending_leaf("QSA query/gate projection (16/2 ratio-8, MTP)");
+void Variant::mtp_q_gate_projection(const Tensor& hidden,
+                                    const MtpAttentionProjectionWeights& weights, Tensor& query,
+                                    Tensor& gate, MemoryArena& workspace,
+                                    CudaExecutionView execution) {
+    cudaStream_t stream = execution.stream();
+    ops::flash_next_project_query_gate(hidden, weights.query_gate, query, gate, workspace, stream);
 }
 
 void Variant::gdn_input_projection(const Tensor& hidden, const GdnProjectionWeights& weights,
@@ -284,31 +293,49 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile profile,
     return delta + ops::flash_next_moe_workspace_capacity_bytes(last);
 }
 
-void Variant::flash_next_qsa(const Tensor&, const Tensor&, const Tensor&, const Tensor&,
-                             const Tensor&, const FullAttentionProjectionWeights&,
-                             PagedKVBatchLayerView, ops::CausalAttentionExecutionEnvelope, Tensor&,
-                             MemoryArena&, cudaStream_t, ops::Bf16GemmContext*,
-                             ops::FlashNextQsaIndexControl) {
-    pending_leaf("QSA sparse attention (16/2 ratio-8)");
+void Variant::flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
+                             const Tensor& rope_positions, const Tensor& valid_columns,
+                             const Tensor& table_rows, const FullAttentionProjectionWeights& weights,
+                             PagedKVBatchLayerView cache, ops::CausalAttentionExecutionEnvelope envelope,
+                             Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
+                             ops::Bf16GemmContext* bf16_gemm, ops::FlashNextQsaIndexControl index_control) {
+    // The QSA block dispatches on the registered head geometry (16/2 for the 35B).
+    ops::flash_next_qsa(input, cache_positions, rope_positions, valid_columns, table_rows, weights,
+                        cache, envelope, destination, workspace, stream, bf16_gemm,
+                        index_control);
 }
 
-void Variant::flash_next_gdn(const Tensor&, const GdnProjectionWeights&, const Tensor&, Tensor&,
-                             const Tensor&, Tensor&, Tensor&, MemoryArena&, CudaExecutionView,
-                             ops::Bf16GemmContext*) {
-    pending_leaf("GDN mixer (16 key / 32 value heads)");
+void Variant::flash_next_gdn(const Tensor& input, const GdnProjectionWeights& weights,
+                             const Tensor& convolution_state_in, Tensor& convolution_state_out,
+                             const Tensor& recurrent_state_in, Tensor& recurrent_state_out,
+                             Tensor& destination, MemoryArena& workspace,
+                             CudaExecutionView execution, ops::Bf16GemmContext* bf16_gemm) {
+    // The GDN block selects its registered instantiation from the exact operand shapes;
+    // 35B is the 2048-hidden, 16 key / 32 value head, 8192-channel geometry.
+    ops::flash_next_gdn(input, weights, convolution_state_in, convolution_state_out,
+                        recurrent_state_in, recurrent_state_out, destination, workspace, execution,
+                        bf16_gemm);
 }
 
-void Variant::flash_next_gdn_batch_update(const Tensor&, const GdnProjectionWeights&, Tensor&,
-                                          Tensor&, const Tensor&, const Tensor&, Tensor&,
-                                          MemoryArena&, cudaStream_t) {
-    pending_leaf("GDN batch update (16 key / 32 value heads)");
+void Variant::flash_next_gdn_batch_update(const Tensor& input, const GdnProjectionWeights& weights,
+                                          Tensor& convolution_states, Tensor& recurrent_states,
+                                          const Tensor& source_slots,
+                                          const Tensor& destination_slots, Tensor& destination,
+                                          MemoryArena& workspace, cudaStream_t stream) {
+    ops::flash_next_gdn_batch_update(input, weights, convolution_states, recurrent_states,
+                                     source_slots, destination_slots, destination, workspace,
+                                     stream);
 }
 
-void Variant::flash_next_gdn_replay_record(const Tensor&, const GdnProjectionWeights&, Tensor&,
-                                           Tensor&, const Tensor&, const Tensor&,
-                                           GdnReplayRecordLayer, Tensor&, MemoryArena&,
-                                           cudaStream_t, const ops::FlashNextGdnPendingFold*) {
-    pending_leaf("GDN replay-record (16 key / 32 value heads)");
+void Variant::flash_next_gdn_replay_record(const Tensor& input, const GdnProjectionWeights& weights,
+                                           Tensor& convolution_states, Tensor& recurrent_states,
+                                           const Tensor& valid_columns, const Tensor& source_slots,
+                                           GdnReplayRecordLayer records, Tensor& destination,
+                                           MemoryArena& workspace, cudaStream_t stream,
+                                           const ops::FlashNextGdnPendingFold* pending) {
+    ops::flash_next_gdn_replay_record(input, weights, convolution_states, recurrent_states,
+                                      valid_columns, source_slots, records, destination, workspace,
+                                      stream, pending);
 }
 
 void Variant::flash_next_ple(const Tensor&, const Tensor&, const ops::FlashNextPleWeights&,

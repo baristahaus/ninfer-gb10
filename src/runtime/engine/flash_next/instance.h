@@ -33,13 +33,13 @@ inline constexpr std::uint32_t kIntegratedPrefillChunk = 4096;
 template <class Package>
 struct FlashNextInstanceT {
     using ModelContract = Package;
-    std::unique_ptr<ModelContract::LoadedModel> model;
-    ModelContract::Frontend frontend;
+    std::unique_ptr<typename ModelContract::LoadedModel> model;
+    typename ModelContract::Frontend frontend;
     KvCapacityResolution kv_capacity_resolution;
     const std::uint32_t capacity;
-    std::unique_ptr<ModelContract::Program> program;
+    std::unique_ptr<typename ModelContract::Program> program;
 
-    FlashNextInstanceT(std::unique_ptr<ModelContract::LoadedModel> source,
+    FlashNextInstanceT(std::unique_ptr<typename ModelContract::LoadedModel> source,
                        const EngineOptions& options);
 };
 

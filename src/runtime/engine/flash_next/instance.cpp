@@ -8,7 +8,7 @@ namespace ninfer::flashnext_runtime {
 // here so the emission stays out of the headers.
 template <class Package>
 FlashNextInstanceT<Package>::FlashNextInstanceT(
-    std::unique_ptr<ModelContract::LoadedModel> source, const EngineOptions& options)
+    std::unique_ptr<typename ModelContract::LoadedModel> source, const EngineOptions& options)
     : model(std::move(source)), frontend(ModelContract::make_frontend(*model, options)),
       capacity(options.max_context) {}
 

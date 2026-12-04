@@ -211,7 +211,7 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
     // returns an empty transform, which is the single-device lane's contract, so this loop runs
     // once and binds exactly what the lane bound before the group existed.
     const int width = execution->width();
-    std::vector<Model::LoadPlan> plans;
+    std::vector<typename Model::LoadPlan> plans;
     plans.reserve(static_cast<std::size_t>(width));
     for (int rank = 0; rank < width; ++rank) {
         artifact::Binder binder(reader);

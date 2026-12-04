@@ -1,4 +1,5 @@
 #include "ninfer/ops/qsa.h"
+#include "ops/softmax_attention/qsa/geometry.h"
 #include "ops/softmax_attention/qsa/prepare/launch.h"
 #include "ops/softmax_attention/qsa/validation.h"
 
@@ -74,7 +75,9 @@ void qsa_prepare(const QsaProjectionView& p, const QsaPrepareParameters& paramet
     const detail::qsa::ViewValidation v{"qsa_prepare", execution.device()};
     validate_kv(v, {p.key, p.value, p.index_key}, parameters.kv, batch, rope_positions, before,
                 cache, records);
-    const int tokens = p.key.ne[2], rows = p.key.ne[3], query_heads = 12 * p.key.ne[1];
+    const int tokens = p.key.ne[2], rows = p.key.ne[3], query_heads = p.query.ne[1];
+    v.require(detail::qsa::is_registered_head_geometry({query_heads, int(p.key.ne[1])}),
+              "unsupported head geometry");
     v.dense(p.query, DType::BF16, {256, query_heads, tokens, rows}, 16, "query projection");
     v.dense(p.index_query, DType::BF16, {128, 4, tokens, rows}, 16, "index-query projection");
     v.dense(query, DType::BF16, {256, query_heads, tokens, rows}, 16, "query output");

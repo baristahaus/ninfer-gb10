@@ -46,9 +46,9 @@ SparseGqaWorkspace allocate_sparse_gqa_workspace(Allocator& allocator, int token
             allocator.alloc(DType::FP32, {query_heads, tokens, batch * plan.splits}, 256)};
 }
 
-void launch_sparse_gqa_instance(SparseGqaArguments arguments, KvCacheStorage storage, int kv_heads,
-                                SparseGqaPlan plan, SparseGqaLaunchPlan launch, int queries,
-                                CudaExecutionView execution);
+void launch_sparse_gqa_instance(SparseGqaArguments arguments, KvCacheStorage storage,
+                                HeadCounts heads, SparseGqaPlan plan, SparseGqaLaunchPlan launch,
+                                int queries, CudaExecutionView execution);
 
 void launch_sparse_gqa(const Tensor& query, const Tensor& gate, const PagedKVBatchLayerView& cache,
                        const QsaBatchView& batch, const QsaBlockSelection& selected,

@@ -10,6 +10,11 @@ namespace ninfer::models::qwen3_8_flash_next_125b_a6b::detail {
 struct TextConfig {
     static constexpr int hidden                   = 2560;
     static constexpr int layers                   = 48;
+    static constexpr int residual_width           = hidden * 4;
+    static constexpr int ple_width                = 160;
+    static constexpr int ple_rows                 = 320001536;
+    static constexpr int ple_shards               = 128;
+    static constexpr int ple_rows_per_shard       = 2500012;
     static constexpr int intermediate             = 640;
     static constexpr int output_rows              = 248320;
     static constexpr int token_domain             = 248320;

@@ -522,39 +522,39 @@ void TextContext::mtp_forward_flash_next(const Tensor& ids, const Tensor& hidden
     if (tokens <= 0 || width * batch != tokens) {
         throw std::invalid_argument("Flash-Next MTP token geometry is invalid");
     }
-    require_tensor_shape(hidden, DType::BF16, {10240, tokens},
+    require_tensor_shape(hidden, DType::BF16, {TextConfig::residual_width, tokens},
                          "Flash-Next MTP input predictor hidden");
-    require_tensor_shape(sample_hidden, DType::BF16, {2560, tokens},
+    require_tensor_shape(sample_hidden, DType::BF16, {TextConfig::hidden, tokens},
                          "Flash-Next MTP sample hidden");
-    require_tensor_shape(predictor_hidden, DType::BF16, {10240, tokens},
+    require_tensor_shape(predictor_hidden, DType::BF16, {TextConfig::residual_width, tokens},
                          "Flash-Next MTP output predictor hidden");
-    Tensor embedding = work_.alloc(DType::BF16, {2560, tokens});
+    Tensor embedding = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     if (input_embeddings != nullptr) {
-        require_tensor_shape(*input_embeddings, DType::BF16, {2560, tokens},
+        require_tensor_shape(*input_embeddings, DType::BF16, {TextConfig::hidden, tokens},
                              "Flash-Next MTP input embeddings");
         CUDA_CHECK(cudaMemcpyAsync(embedding.data, input_embeddings->data, embedding.bytes(),
                                    cudaMemcpyDeviceToDevice, stream));
     } else {
         ops::embedding(ids.view({tokens}), *embed_, embedding, execution);
     }
-    Tensor normalized_embedding = work_.alloc(DType::BF16, {2560, tokens});
-    Tensor projected_embedding  = work_.alloc(DType::BF16, {2560, tokens});
+    Tensor normalized_embedding = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
+    Tensor projected_embedding  = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     ops::rmsnorm(embedding, mtp_.payload->embedding_norm, kCfg.rms_eps, true, normalized_embedding,
                  execution);
     ops::linear(normalized_embedding, mtp_.payload->embedding_projection, projected_embedding,
                 stream);
 
-    Tensor normalized_hidden = work_.alloc(DType::BF16, {10240, tokens});
-    Tensor hyper             = work_.alloc(DType::BF16, {10240, tokens});
+    Tensor normalized_hidden = work_.alloc(DType::BF16, {TextConfig::residual_width, tokens});
+    Tensor hyper             = work_.alloc(DType::BF16, {TextConfig::residual_width, tokens});
     ops::rmsnorm(hidden, mtp_.payload->hidden_norm, kCfg.rms_eps, true, normalized_hidden,
                  execution);
-    Tensor normalized_hidden_branches = normalized_hidden.view({2560, 4 * tokens});
-    Tensor hyper_branches             = hyper.view({2560, 4 * tokens});
+    Tensor normalized_hidden_branches = normalized_hidden.view({TextConfig::hidden, 4 * tokens});
+    Tensor hyper_branches             = hyper.view({TextConfig::hidden, 4 * tokens});
     ops::linear(normalized_hidden_branches, mtp_.payload->hidden_projection, hyper_branches,
                 execution, bf16_gemm_);
     ops::hyperconnection_add_repeated(projected_embedding, hyper, stream);
-    Tensor block_input  = work_.alloc(DType::BF16, {2560, tokens});
-    Tensor block_output = work_.alloc(DType::BF16, {2560, tokens});
+    Tensor block_input  = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
+    Tensor block_output = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor injection    = work_.alloc(DType::BF16, {4, tokens});
     ops::hyperconnection_mix(hyper, mtp_.payload->attention_hc, block_input, &injection, work_,
                              stream);
@@ -1346,7 +1346,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
     cudaStream_t stream         = ctx_.stream();
     CudaExecutionView execution = ctx_.execution_view();
     auto schedule_scope         = work_.scope();
-    Tensor hyper                = work_.alloc(DType::BF16, {10240, tokens});
+    Tensor hyper                = work_.alloc(DType::BF16, {TextConfig::residual_width, tokens});
     Tensor block_input          = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor block_output         = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor injection            = work_.alloc(DType::BF16, {4, tokens});
@@ -1389,7 +1389,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                 throw std::logic_error("Flash-Next PLE input was not prepared");
             }
             auto ple_scope    = work_.scope();
-            Tensor ple_output = work_.alloc(DType::BF16, {10240, tokens});
+            Tensor ple_output = work_.alloc(DType::BF16, {TextConfig::residual_width, tokens});
             if (ple_state_ == nullptr) {
                 throw std::logic_error("Flash-Next PLE state is unavailable");
             }
@@ -1405,7 +1405,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                 active_ple_stage_mailbox_ = nullptr;
                 active_ple_stage_staging_ = nullptr;
             }
-            Tensor gathered = active_ple_embeddings_->view({2560, tokens});
+            Tensor gathered = active_ple_embeddings_->view({TextConfig::hidden, tokens});
             if (ph == Phase::Verify) {
                 if (gdn_state_action_ == GdnStateAction::RecordForReplay) {
                     if (ple_replay_records_ == nullptr) {
@@ -1426,9 +1426,9 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                 // A fork continues from the source checkpoint into another slot, exactly as
                 // the GDN layers do; the destination slot's prior content is never read.
                 const Tensor ple_source =
-                    ple_state_->slice(2, linear_state_source_slot_, 1).view({10240, 9});
+                    ple_state_->slice(2, linear_state_source_slot_, 1).view({TextConfig::residual_width, 9});
                 Tensor ple_destination =
-                    ple_state_->slice(2, linear_state_destination_slot_, 1).view({10240, 9});
+                    ple_state_->slice(2, linear_state_destination_slot_, 1).view({TextConfig::residual_width, 9});
                 ops::flash_next_ple(hyper, gathered, source.ple, ple_source, ple_destination,
                                     ple_output, work_, stream, bf16_gemm_);
             }
@@ -1528,7 +1528,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
     }
     if (pending) { ops::hyperconnection_combine(hyper, block_output, injection, stream); }
     if (flash_predictor_hidden_output_ != nullptr) {
-        Tensor output = flash_predictor_hidden_output_->view({10240, tokens});
+        Tensor output = flash_predictor_hidden_output_->view({TextConfig::residual_width, tokens});
         CUDA_CHECK(cudaMemcpyAsync(output.data, hyper.data, hyper.bytes(), cudaMemcpyDeviceToDevice,
                                    stream));
     } else if (mtp_prefill_hidden_ != nullptr && ph == Phase::Prefill) {
@@ -1700,12 +1700,12 @@ TextContext::prefill_impl(std::span<const int> ids, const TextPrefill* text_pref
             }
             if constexpr (Tap::enabled) { tap.begin(x); }
 #ifdef NINFER_QWEN38_FLASH_NEXT
-            std::vector<std::byte> gathered(static_cast<std::size_t>(len) * 2560U);
+            std::vector<std::byte> gathered(static_cast<std::size_t>(len) * TextConfig::hidden);
             qwen3_8_flash_next::gather_ple_fp8(
                 *weights_.ple_table,
                 std::span<const qwen3_8_flash_next::PleIds>(ple_ids).subspan(prompt_t0, len),
                 gathered);
-            Tensor gathered_device = work_.alloc(DType::FP8_E4M3FN, {2560, len});
+            Tensor gathered_device = work_.alloc(DType::FP8_E4M3FN, {TextConfig::hidden, len});
             CUDA_CHECK(cudaMemcpyAsync(gathered_device.data, gathered.data(), gathered.size(),
                                        cudaMemcpyHostToDevice, s));
             ScopedPositions scoped_ple(active_ple_embeddings_, gathered_device);

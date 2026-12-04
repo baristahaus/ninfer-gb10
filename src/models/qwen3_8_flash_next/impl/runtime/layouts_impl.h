@@ -406,13 +406,13 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                                  std::int32_t min_width, std::int32_t max_width,
                                  ops::CausalAttentionExecutionEnvelope envelope) {
         if constexpr (Variant::flash_next) {
-            matrix(layout, DType::BF16, 10240, last);
+            matrix(layout, DType::BF16, TextConfig::residual_width, last);
             matrix(layout, DType::BF16, TextConfig::hidden, last);
             matrix(layout, DType::BF16, 4, last);
             scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(last, true));
             {
                 auto ple = layout.scope();
-                matrix(layout, DType::BF16, 10240, last);
+                matrix(layout, DType::BF16, TextConfig::residual_width, last);
                 scratch(layout, ops::flash_next_ple_workspace_capacity_bytes(last));
             }
             scratch(layout, ops::flash_next_gdn_workspace_capacity_bytes(last));

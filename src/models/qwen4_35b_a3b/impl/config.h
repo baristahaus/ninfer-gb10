@@ -1,0 +1,85 @@
+#pragma once
+
+// Qwen4-35B-A3B Variant config for the Flash-Next (q38fn) family.
+//
+// This package is the first Qwen4 instance on the q38fn strategic codepath. The
+// family runtime is templated on a Variant, so the 27B dense and 122B+ MoE
+// variants are peer packages with their own TextConfig and the same runtime.
+//
+// Not yet wired into CMake: the package needs the 35B HC/QSA/PLE/MoE leaves
+// before it can build.
+
+#include <ninfer/models/qwen3_8_flash_next/hybrid_topology.h>
+#include <ninfer/models/qwen3_8_flash_next/vision.h>
+
+#include <cstdint>
+
+namespace ninfer::models::qwen4_35b_a3b::detail {
+
+struct TextConfig {
+    static constexpr int hidden                   = 2048;
+    static constexpr int layers                   = 40;
+    static constexpr int intermediate             = 512;
+    static constexpr int output_rows              = 248320;
+    static constexpr int token_domain             = 248320;
+    static constexpr int residual_width           = hidden * 4;
+    static constexpr int ple_width                = 128;
+    static constexpr int ple_rows                 = 160003584;
+    static constexpr int ple_shards               = 128;
+    static constexpr int ple_rows_per_shard       = 1250028;
+    static constexpr int gdn_conv_kernel          = 4;
+    static constexpr int gdn_conv_state_width     = 3;
+    static constexpr int gdn_key_heads            = 16;
+    static constexpr int gdn_key_head_dim         = 128;
+    static constexpr int gdn_value_heads          = 32;
+    static constexpr int gdn_value_head_dim       = 128;
+    static constexpr int query_heads              = 16;
+    static constexpr int kv_heads                 = 2;
+    static constexpr int head_dim                 = 256;
+    static constexpr int rotary_dim               = 64;
+    static constexpr int qsa_index_head_dim       = 128;
+    static constexpr float rms_epsilon            = 1.0e-6F;
+    static constexpr float rope_theta             = 1.0e7F;
+    static constexpr int key_dim                  = gdn_key_heads * gdn_key_head_dim;
+    static constexpr int value_dim                = gdn_value_heads * gdn_value_head_dim;
+    static constexpr int convolution_dim          = 2 * key_dim + value_dim;
+    static constexpr int query_size               = query_heads * head_dim;
+    static constexpr int kv_size                  = kv_heads * head_dim;
+    static constexpr int query_projection_rows    = 2 * query_size;
+    static constexpr int mtp_layers               = 1;
+    static constexpr int mtp_input_rows           = 2 * hidden;
+    static constexpr int mtp_attention_input_rows = 2 * query_size + 2 * kv_size;
+    static constexpr int mtp_mlp_gate_up_rows     = 2 * intermediate;
+
+    static constexpr bool is_full_attention(int layer) { return layer % 4 == 3; }
+
+    static constexpr int full_attention_layers() { return 10; }
+
+    static constexpr int gdn_layers() { return 30; }
+
+    static constexpr int full_attention_index(int layer) { return layer / 4; }
+
+    static constexpr int gdn_index(int layer) { return layer - layer / 4; }
+};
+
+struct VisionConfig : qwen3_8_flash_next::VisionBackboneConfig {
+    static constexpr int output_hidden = TextConfig::hidden;
+};
+
+struct DFlashConfig {
+    static constexpr bool supported = false;
+};
+
+struct DFlash2Config {
+    static constexpr bool supported = false;
+};
+
+inline constexpr float kAttentionScale                    = 0.0625F; // 1/sqrt(256)
+inline constexpr float kGdnScale                          = 0.08838834764831845F;
+inline constexpr std::uint32_t kPrefillChunkAlignment     = 128;
+inline constexpr std::uint32_t kMaximumMtpDraftTokens     = 3;
+inline constexpr std::uint32_t kMaximumDFlashDraftTokens  = 0;
+inline constexpr std::uint32_t kMaximumDFlash2DraftTokens = 0;
+inline constexpr std::uint32_t kNativeContext             = 1048576;
+
+} // namespace ninfer::models::qwen4_35b_a3b::detail

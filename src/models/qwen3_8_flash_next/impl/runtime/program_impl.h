@@ -12507,18 +12507,18 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
                       sequence.ledger.end(), suffix.begin());
             std::vector<qwen3_8_flash_next::PleIds> ids(suffix_size);
             qwen3_8_flash_next::compute_ple_ids(suffix, ids);
-            auto* ple_bytes = static_cast<std::byte*>(flash_ple_host->data()) + row * 2560U;
+            auto* ple_bytes = static_cast<std::byte*>(flash_ple_host->data()) + row * TextConfig::hidden;
             qwen3_8_flash_next::gather_ple_fp8(
                 *model.ple_table,
                 std::span<const qwen3_8_flash_next::PleIds>(ids).subspan(suffix_size - 1U, 1U),
-                std::span<std::byte>(ple_bytes, 2560U));
+                std::span<std::byte>(ple_bytes, TextConfig::hidden));
 #endif
             materialize_sequence_kv(sequence, frontier + 1, 0);
         }
 
 #ifdef NINFER_QWEN38_FLASH_NEXT
         CUDA_CHECK(cudaMemcpyAsync(flash_decode_ple->data, flash_ple_host->data(),
-                                   lanes.size() * 2560U, cudaMemcpyHostToDevice, device.stream()));
+                                   lanes.size() * TextConfig::hidden, cudaMemcpyHostToDevice, device.stream()));
 #endif
 
         schedule::OrdinaryBatchContext schedule_state{

@@ -77,6 +77,15 @@ inline constexpr SparseMoeShape kSparseMoe35B{2048, 256, 8, 512};
 inline constexpr SparseMoeShape kSparseMoe125B{2560, 512, 10, 640};
 
 /**
+ * Resolves the admitted contract geometry from the two extents a model package knows at compile
+ * time: its hidden size and its expert (shared and routed) intermediate width. A package whose
+ * geometry is not registered throws instead of running on a foreign bank shape. The expert count
+ * and top-k follow the geometry: each registered geometry fixes one pair.
+ */
+[[nodiscard]] const SparseMoeShape& sparse_moe_shape(std::int32_t hidden,
+                                                     std::int32_t intermediate);
+
+/**
  * Returns the transient capacity required by SparseMoe for every T in the inclusive
  * [min_tokens,max_tokens] interval. The routed QTypes are the fixed implementation profile.
  * Invalid profiles or intervals throw. The EXL3 profile sizes for `shape`; the native

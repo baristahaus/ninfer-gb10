@@ -280,9 +280,16 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile profile,
     const std::size_t delta = static_cast<std::size_t>(TextConfig::hidden) *
                               static_cast<std::size_t>(last) * sizeof(std::uint16_t);
     if (profile == WeightsProfile::Exl3) {
-        return delta + ops::sparse_moe_workspace_capacity_bytes(QType::EXL3, QType::EXL3, first,
-                                                                last, ops::kSparseMoe125B);
+        // The sparse-MoE route takes this package's own bank geometry: a package built on the
+        // 256-expert 2048/512 contract shape sizes for that shape instead of this one.
+        return delta + ops::sparse_moe_workspace_capacity_bytes(
+                           QType::EXL3, QType::EXL3, first, last,
+                           ops::sparse_moe_shape(TextConfig::hidden, TextConfig::intermediate));
     }
+    // This package's non-EXL3 post-mixer is the NVFP4 flash_next_moe route, whose bank shapes are
+    // frozen to this geometry. A package binding routed experts in a groupwise-int codec instead
+    // sizes through ops::sparse_moe_workspace_capacity_bytes with ops::sparse_moe_shape of its own
+    // hidden and expert-intermediate widths.
     return delta + ops::flash_next_moe_workspace_capacity_bytes(last);
 }
 

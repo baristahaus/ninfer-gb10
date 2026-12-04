@@ -4,7 +4,7 @@
 
 namespace ninfer::ops::detail::linear_split {
 namespace {
-using Output = LinearBf16SegmentedOutput<512,512,512,128>;
+using Output = LinearBf16SegmentedOutput<512, 512, 512, 128>;
 using Routes = Q8A16OutputLaunch<Output>;
 
 template <int Columns>
@@ -25,8 +25,9 @@ constexpr auto kExact = exact_launchers(std::make_index_sequence<31>{});
 
 void launch_split(const Tensor& x, Weights weights, std::span<const Tensor> out, MemoryArena*,
                   cudaStream_t stream) {
-    const Output output{static_cast<__nv_bfloat16*>(out[0].data),
-                        static_cast<__nv_bfloat16*>(out[1].data)};
+    const Output output{
+        static_cast<__nv_bfloat16*>(out[0].data), static_cast<__nv_bfloat16*>(out[1].data),
+        static_cast<__nv_bfloat16*>(out[2].data), static_cast<__nv_bfloat16*>(out[3].data)};
     const Routes routes{q8_linear_operands(x, weights.first), output, stream};
     const int t = x.ne[1];
     if (t == 1) return routes.template gemv<Q8A16GemvSchedule<8, 1, 2, 2048>>();
@@ -43,5 +44,5 @@ void launch_split(const Tensor& x, Weights weights, std::span<const Tensor> out,
 }
 } // namespace
 
-const SplitShape kQ8SplitN1664K2048{1664, 2048, kSplitRows<512,512,512,128>, launch_split};
+const SplitShape kQ8SplitN1664K2048{1664, 2048, kSplitRows<512, 512, 512, 128>, launch_split};
 } // namespace ninfer::ops::detail::linear_split

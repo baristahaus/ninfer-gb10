@@ -25,7 +25,7 @@ can supply its own geometry implementation.
 - [x] GDN: `flash_next_gdn`, replay-record and batch-update paths.
 - [x] PLE: `flash_next_ple`, `ple_batch_update`, `ple_replay_record`.
 - [x] 125B package implements each hook with the existing op (no behavior change).
-- [x] 125B build and smoke green.
+- [x] 125B build green (smoke deferred: the 125B artifact needs the GB10/two-GPU lane).
 
 ## M2 — 35B leaves
 

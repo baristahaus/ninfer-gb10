@@ -36,7 +36,10 @@ void until(F ready) {
 
 void run() {
     DeviceContext context;
-    UploadSlots uploads(context, 6, 2);
+    // The qwen4_exp PLE embedding is 16 heads x 160 FP8-decoded BF16 elements (5120 bytes).
+    constexpr std::uint32_t kEmbeddingElements = 2560;
+    constexpr std::size_t kEmbeddingBytes      = kEmbeddingElements * sizeof(std::uint16_t);
+    UploadSlots uploads(context, kEmbeddingElements, 6, 2);
     DeviceBuffer copied(context.device(), 6 * kEmbeddingBytes);
     std::vector<std::uint16_t> actual(6 * kEmbeddingElements);
     auto input = [&](Ticket ticket, std::uint32_t tokens, std::uint32_t batch) {

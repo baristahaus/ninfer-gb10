@@ -294,7 +294,8 @@ private:
 
 void gpu(const disk::Table& source, const Input& input) {
     DeviceContext context;
-    UploadSlots uploads(context, input.tokens * input.batch, 2);
+    // qwen4_exp PLE embedding geometry: 16 x 160 BF16 elements per token (5120 bytes).
+    UploadSlots uploads(context, 2560, input.tokens * input.batch, 2);
     disk::PrepareService service(
         source, input.eos,
         {.max_positions = input.tokens * input.batch, .io_depth = 4, .cache_bytes = 512},

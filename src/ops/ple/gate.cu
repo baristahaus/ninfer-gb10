@@ -17,7 +17,7 @@ struct GateArguments {
 
 template <int Block, int Width>
 __global__ void ple_gate_kernel(const __grid_constant__ GateArguments a) {
-    constexpr int kMaxItems = (2560 + 255) / 256;
+    constexpr int kMaxItems = (kMaximumFeatures + Block * Width - 1) / (Block * Width);
     const int items = (a.features + Block * Width - 1) / (Block * Width);
     constexpr int warps = Block / common::kWarpSize;
     __shared__ float sums[3][warps];
@@ -148,8 +148,14 @@ GateLaunch select_gate(const GateArguments& a, bool paired) {
     for (auto stride :
          {a.key_token, a.key_batch, a.value_token, a.value_batch, a.record_token, a.record_batch})
         wide &= stride % 8 == 0;
-    // A stream fits exactly one 16-byte vector per thread in the aligned route.
-    return wide ? launch_gate<320, 8> : launch_gate<256, 2>;
+    if (!wide) return launch_gate<256, 2>;
+    // A stream fits exactly one 16-byte vector per thread in the aligned route:
+    // 16 x 160 (Flash-Next 125B) uses 320 lanes, 16 x 128 (Qwen4-35B) uses 256.
+    switch (a.features) {
+    case 2560: return launch_gate<320, 8>;
+    case 2048: return launch_gate<256, 8>;
+    default: return launch_gate<256, 2>;
+    }
 }
 
 } // namespace

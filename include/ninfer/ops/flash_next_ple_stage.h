@@ -11,6 +11,17 @@ namespace ninfer::ops {
 inline constexpr std::int32_t kFlashNextPleStageHeads     = 16;
 inline constexpr std::int32_t kFlashNextPleStageMaxTokens = 64;
 
+// One package's PLE n-gram hash constants. The published IDs follow these moduli exactly;
+// each package supplies its own values (the Flash-Next 125B bakes them into its package
+// configuration, the Qwen4-35B reads them from its artifact's frontend/ple_hash_controls
+// resource), because the per-head vocab sizes and offsets differ between the tables.
+// This is a device-passable POD: the publish Op passes it to its kernel by value.
+struct FlashNextPleHashControls {
+    std::int64_t multipliers[3]      = {};
+    std::int64_t vocab_sizes[kFlashNextPleStageHeads] = {};
+    std::int64_t offsets[kFlashNextPleStageHeads]     = {};
+};
+
 // Host/device handshake for one in-graph PLE gather, in pinned (device-mapped) host memory.
 // The device owns request_sequence and late; the host owns answer_sequence. Each field sits on
 // its own cache line so neither side's writes share a line with the other's.
@@ -35,8 +46,9 @@ struct FlashNextPleStageMailbox {
  *     bigram  = (i64(t_j) * M0) ^ (i64(s1) * M1),  trigram = bigram ^ (i64(s2) * M2)  (mod 2^64);
  *     ids[(b*W + j)*16 + h] = offset[h] + (bigram  as i64) mod+ size[h]   for h < 8,
  *                             offset[h] + (trigram as i64) mod+ size[h]   for h >= 8,
- *   with the Flash-Next PLE multipliers, table sizes and offsets, and mod+ the non-negative
- *   remainder. This equals the file-backed reference (compute_ple_ids) over the whole sequence.
+ *   with controls.multipliers, controls.vocab_sizes and controls.offsets (the calling
+ *   package's PLE hash constants), and mod+ the non-negative remainder. This equals the
+ *   file-backed reference (compute_ple_ids) over the whole sequence for the same controls.
  *
  * Shapes / effects:
  *   tokens is contiguous I32 [W,B] with W*B <= kFlashNextPleStageMaxTokens; history is
@@ -44,7 +56,8 @@ struct FlashNextPleStageMailbox {
  *   mailbox->tokens = W*B, then publishes request_sequence + 1 with a system-scope release.
  */
 void flash_next_ple_publish_ids(const Tensor& tokens, const Tensor& history,
-                                FlashNextPleStageMailbox* mailbox, cudaStream_t stream);
+                                FlashNextPleStageMailbox* mailbox,
+                                const FlashNextPleHashControls& controls, cudaStream_t stream);
 
 /**
  * Op: flash_next_ple_wait_staged

@@ -1,7 +1,5 @@
 #include "models/qwen3_8_flash_next/impl/ple_stage.h"
 
-#include "models/qwen3_8_flash_next/impl/ple_table.h"
-
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -23,11 +21,35 @@ std::uint32_t load_acquire(std::uint32_t& value) noexcept {
 
 } // namespace
 
-PleGatherStage::PleGatherStage(const artifact::MappedRange& table)
-    : table_(table), mailbox_(sizeof(ops::FlashNextPleStageMailbox)),
-      staging_(static_cast<std::size_t>(ops::kFlashNextPleStageMaxTokens) * kPleEmbeddingDim) {
+PleGatherStage::PleGatherStage(const artifact::MappedRange& table, PleTableGeometry geometry)
+    : table_(&table), geometry_(geometry),
+      bytes_per_token_(ple_stage_bytes_per_token(geometry.head_width)),
+      mailbox_(sizeof(ops::FlashNextPleStageMailbox)),
+      staging_(static_cast<std::size_t>(ops::kFlashNextPleStageMaxTokens) *
+               static_cast<std::size_t>(bytes_per_token_)) {
     *mailbox() = {};
     thread_    = std::jthread([this](std::stop_token stop) { run(stop); });
+}
+
+PleGatherStage::PleGatherStage(const PleNf4Table& table, PleTableGeometry geometry)
+    : table_(&table), geometry_(geometry),
+      bytes_per_token_(ple_stage_bytes_per_token(geometry.head_width)),
+      mailbox_(sizeof(ops::FlashNextPleStageMailbox)),
+      staging_(static_cast<std::size_t>(ops::kFlashNextPleStageMaxTokens) *
+               static_cast<std::size_t>(bytes_per_token_)) {
+    if (table.rows() != geometry.rows || table.head_width() != geometry.head_width) {
+        throw std::invalid_argument("PLE gather stage geometry differs from the table");
+    }
+    *mailbox() = {};
+    thread_    = std::jthread([this](std::stop_token stop) { run(stop); });
+}
+
+void PleGatherStage::gather(std::span<const PleIds> ids, std::span<std::byte> output) const {
+    if (const auto* fp8 = std::get_if<const artifact::MappedRange*>(&table_)) {
+        gather_ple_fp8(**fp8, ids, output, geometry_);
+    } else {
+        std::get<const PleNf4Table*>(table_)->gather(ids, output);
+    }
 }
 
 PleGatherStage::~PleGatherStage() {
@@ -89,9 +111,9 @@ void PleGatherStage::run(std::stop_token stop) {
             }
             const auto count = static_cast<std::size_t>(tokens);
             std::memcpy(ids.data(), box.ids, count * sizeof(PleIds));
-            gather_ple_fp8(table_, std::span<const PleIds>(ids.data(), count),
-                           std::span<std::byte>(static_cast<std::byte*>(staging_.data()),
-                                                count * kPleEmbeddingDim));
+            gather(std::span<const PleIds>(ids.data(), count),
+                   std::span<std::byte>(static_cast<std::byte*>(staging_.data()),
+                                        count * static_cast<std::size_t>(bytes_per_token_)));
         } catch (...) {
             const std::lock_guard lock(mutex_);
             failure_ = std::current_exception();

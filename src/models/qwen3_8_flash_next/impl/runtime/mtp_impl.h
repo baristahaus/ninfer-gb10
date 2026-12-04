@@ -194,7 +194,7 @@ auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std:
             // Publish the verify columns' PLE row IDs now; the host gathers them while the layers
             // before the first PLE consumer run.
             ops::flash_next_ple_publish_ids(verify_ids, ple_history, state.ple_stage_mailbox,
-                                            state.execution.device.stream());
+                                            *state.ple_hash, state.execution.device.stream());
             card.set_ple_stage(state.ple_stage_mailbox, state.ple_stage_staging);
         }
         {

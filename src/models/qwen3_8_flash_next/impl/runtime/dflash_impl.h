@@ -423,7 +423,7 @@ auto dflash_decode_batch_body(DFlashBatchContext& state, std::int32_t batch_size
         if (state.ple_stage_mailbox != nullptr) {
             Tensor ple_history = frame.ple_history.slice(1, 0, batch_size);
             ops::flash_next_ple_publish_ids(verify_ids, ple_history, state.ple_stage_mailbox,
-                                            state.execution.device.stream());
+                                            *state.ple_hash, state.execution.device.stream());
             card.set_ple_stage(state.ple_stage_mailbox, state.ple_stage_staging);
         }
         DFlashFeatureSink sink =

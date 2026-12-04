@@ -201,6 +201,7 @@ void launch_bf16_decode(const Tensor& x, const Weight& weight, Tensor& out, cuda
     NINFER_BF16_DECODE(2560, 640)
     NINFER_BF16_DECODE(2560, 2560)
     NINFER_BF16_DECODE(248320, 2560)
+    NINFER_BF16_DECODE(248320, 2048)
     NINFER_BF16_DECODE(117248, 2560)
 #undef NINFER_BF16_DECODE
     throw std::invalid_argument("bf16 linear decode: unsupported exact problem (n=" +

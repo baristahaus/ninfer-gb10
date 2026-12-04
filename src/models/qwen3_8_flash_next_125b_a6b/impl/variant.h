@@ -6,6 +6,10 @@
 #include "models/qwen3_8_flash_next_125b_a6b/impl/model.h"
 #include <ninfer/models/qwen3_8_flash_next_125b_a6b/package.h>
 #include <ninfer/models/qwen3_8_flash_next/runtime.h>
+#include <ninfer/ops/hyperconnection.h>
+#include <ninfer/ops/flash_next_ple.h>
+#include <ninfer/ops/flash_next_gdn.h>
+#include <ninfer/ops/flash_next_qsa.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -77,6 +81,48 @@ struct Variant {
                            CudaExecutionView execution);
     static void mtp_post_mixer(const Tensor&, const MtpPostMixerWeights&, Tensor&, MemoryArena&,
                                CudaExecutionView execution);
+
+    static void hyperconnection_repeat(const Tensor&, Tensor&, cudaStream_t);
+    static void hyperconnection_add_repeated(const Tensor&, Tensor&, cudaStream_t);
+    static void hyperconnection_mean(const Tensor&, Tensor&, cudaStream_t);
+    static void hyperconnection_mix(const Tensor&, const ops::HyperConnectionWeights&, Tensor&,
+                                    Tensor*, MemoryArena&, cudaStream_t,
+                                    ops::Bf16GemmContext* = nullptr);
+    static void hyperconnection_combine_mix(Tensor&, const Tensor&, const Tensor&,
+                                            const ops::HyperConnectionWeights&, Tensor&, Tensor*,
+                                            MemoryArena&, cudaStream_t,
+                                            ops::Bf16GemmContext* = nullptr);
+    static void hyperconnection_combine(Tensor&, const Tensor&, const Tensor&, cudaStream_t);
+
+    static void flash_next_qsa(const Tensor&, const Tensor&, const Tensor&, const Tensor&,
+                               const Tensor&, const FullAttentionProjectionWeights&,
+                               PagedKVBatchLayerView, ops::CausalAttentionExecutionEnvelope, Tensor&,
+                               MemoryArena&, cudaStream_t, ops::Bf16GemmContext* = nullptr,
+                               ops::FlashNextQsaIndexControl = {});
+    static void flash_next_gdn(const Tensor&, const GdnProjectionWeights&, const Tensor&, Tensor&,
+                               const Tensor&, Tensor&, Tensor&, MemoryArena&, CudaExecutionView,
+                               ops::Bf16GemmContext* = nullptr);
+    static void flash_next_gdn_batch_update(const Tensor&, const GdnProjectionWeights&, Tensor&,
+                                            Tensor&, const Tensor&, const Tensor&, Tensor&,
+                                            MemoryArena&, cudaStream_t);
+    static void flash_next_gdn_replay_record(const Tensor&, const GdnProjectionWeights&, Tensor&,
+                                             Tensor&, const Tensor&, const Tensor&,
+                                             GdnReplayRecordLayer, Tensor&, MemoryArena&,
+                                             cudaStream_t,
+                                             const ops::FlashNextGdnPendingFold* = nullptr);
+    static void flash_next_ple(const Tensor&, const Tensor&, const ops::FlashNextPleWeights&,
+                               const Tensor&, Tensor&, Tensor&, MemoryArena&, cudaStream_t,
+                               ops::Bf16GemmContext* = nullptr);
+    static void flash_next_ple_batch_update(const Tensor&, const Tensor&,
+                                            const ops::FlashNextPleWeights&, Tensor&, const Tensor&,
+                                            const Tensor&, const Tensor&, std::int32_t,
+                                            std::int32_t, Tensor&, MemoryArena&, cudaStream_t,
+                                            ops::Bf16GemmContext* = nullptr);
+    static void flash_next_ple_replay_record(const Tensor&, const Tensor&,
+                                             const ops::FlashNextPleWeights&, const Tensor&,
+                                             const Tensor&, const Tensor&, std::int32_t,
+                                             std::int32_t, Tensor&, Tensor&, MemoryArena&,
+                                             cudaStream_t, ops::Bf16GemmContext* = nullptr);
 
     static std::size_t mtp_attention_projection_workspace_capacity_bytes(std::int32_t,
                                                                          std::int32_t);

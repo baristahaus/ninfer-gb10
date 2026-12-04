@@ -2,6 +2,9 @@
 
 #include "core/device.h"
 #include "ninfer/ops/flash_next_qsa.h"
+#include "ninfer/ops/hyperconnection.h"
+#include "ninfer/ops/flash_next_ple.h"
+#include "ninfer/ops/flash_next_gdn.h"
 #include "ninfer/ops/gdn_gating.h"
 #include "ninfer/ops/linear.h"
 #include "ninfer/ops/residual_add.h"
@@ -281,6 +284,110 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile profile,
                                                                 last, ops::kSparseMoe125B);
     }
     return delta + ops::flash_next_moe_workspace_capacity_bytes(last);
+}
+
+void Variant::flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
+                             const Tensor& rope_positions, const Tensor& valid_columns,
+                             const Tensor& table_rows, const FullAttentionProjectionWeights& weights,
+                             PagedKVBatchLayerView cache, ops::CausalAttentionExecutionEnvelope envelope,
+                             Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
+                             ops::Bf16GemmContext* bf16_gemm, ops::FlashNextQsaIndexControl index_control) {
+    ops::flash_next_qsa(input, cache_positions, rope_positions, valid_columns, table_rows, weights,
+                        cache, envelope, destination, workspace, stream, bf16_gemm,
+                        index_control);
+}
+
+void Variant::flash_next_gdn(const Tensor& input, const GdnProjectionWeights& weights,
+                             const Tensor& convolution_state_in, Tensor& convolution_state_out,
+                             const Tensor& recurrent_state_in, Tensor& recurrent_state_out,
+                             Tensor& destination, MemoryArena& workspace,
+                             CudaExecutionView execution, ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_gdn(input, weights, convolution_state_in, convolution_state_out,
+                        recurrent_state_in, recurrent_state_out, destination, workspace, execution,
+                        bf16_gemm);
+}
+
+void Variant::flash_next_gdn_batch_update(const Tensor& input, const GdnProjectionWeights& weights,
+                                          Tensor& convolution_states, Tensor& recurrent_states,
+                                          const Tensor& source_slots,
+                                          const Tensor& destination_slots, Tensor& destination,
+                                          MemoryArena& workspace, cudaStream_t stream) {
+    ops::flash_next_gdn_batch_update(input, weights, convolution_states, recurrent_states,
+                                     source_slots, destination_slots, destination, workspace,
+                                     stream);
+}
+
+void Variant::flash_next_gdn_replay_record(const Tensor& input, const GdnProjectionWeights& weights,
+                                           Tensor& convolution_states, Tensor& recurrent_states,
+                                           const Tensor& valid_columns, const Tensor& source_slots,
+                                           GdnReplayRecordLayer records, Tensor& destination,
+                                           MemoryArena& workspace, cudaStream_t stream,
+                                           const ops::FlashNextGdnPendingFold* pending) {
+    ops::flash_next_gdn_replay_record(input, weights, convolution_states, recurrent_states,
+                                      valid_columns, source_slots, records, destination, workspace,
+                                      stream, pending);
+}
+
+void Variant::flash_next_ple(const Tensor& hyper, const Tensor& gathered,
+                             const ops::FlashNextPleWeights& weights, const Tensor& source_state,
+                             Tensor& destination_state, Tensor& destination, MemoryArena& workspace,
+                             cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_ple(hyper, gathered, weights, source_state, destination_state, destination,
+                        workspace, stream, bf16_gemm);
+}
+
+void Variant::flash_next_ple_batch_update(
+    const Tensor& hyper, const Tensor& gathered, const ops::FlashNextPleWeights& weights,
+    Tensor& states, const Tensor& valid_columns, const Tensor& source_slots,
+    const Tensor& destination_slots, std::int32_t width, std::int32_t batch, Tensor& destination,
+    MemoryArena& workspace, cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_ple_batch_update(hyper, gathered, weights, states, valid_columns, source_slots,
+                                     destination_slots, width, batch, destination, workspace,
+                                     stream, bf16_gemm);
+}
+
+void Variant::flash_next_ple_replay_record(
+    const Tensor& hyper, const Tensor& gathered, const ops::FlashNextPleWeights& weights,
+    const Tensor& states, const Tensor& valid_columns, const Tensor& source_slots,
+    std::int32_t width, std::int32_t batch, Tensor& records, Tensor& destination,
+    MemoryArena& workspace, cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_ple_replay_record(hyper, gathered, weights, states, valid_columns, source_slots,
+                                      width, batch, records, destination, workspace, stream,
+                                      bf16_gemm);
+}
+
+void Variant::hyperconnection_repeat(const Tensor& input, Tensor& hyper, cudaStream_t stream) {
+    ops::hyperconnection_repeat(input, hyper, stream);
+}
+
+void Variant::hyperconnection_add_repeated(const Tensor& embedding, Tensor& hyper,
+                                           cudaStream_t stream) {
+    ops::hyperconnection_add_repeated(embedding, hyper, stream);
+}
+
+void Variant::hyperconnection_mean(const Tensor& hyper, Tensor& out, cudaStream_t stream) {
+    ops::hyperconnection_mean(hyper, out, stream);
+}
+
+void Variant::hyperconnection_mix(const Tensor& hyper, const ops::HyperConnectionWeights& weights,
+                                  Tensor& block_input, Tensor* injection, MemoryArena& workspace,
+                                  cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+    ops::hyperconnection_mix(hyper, weights, block_input, injection, workspace, stream, bf16_gemm);
+}
+
+void Variant::hyperconnection_combine_mix(Tensor& hyper, const Tensor& previous_block_output,
+                                          const Tensor& previous_injection,
+                                          const ops::HyperConnectionWeights& weights,
+                                          Tensor& block_input, Tensor* injection,
+                                          MemoryArena& workspace, cudaStream_t stream,
+                                          ops::Bf16GemmContext* bf16_gemm) {
+    ops::hyperconnection_combine_mix(hyper, previous_block_output, previous_injection, weights,
+                                     block_input, injection, workspace, stream, bf16_gemm);
+}
+
+void Variant::hyperconnection_combine(Tensor& hyper, const Tensor& block_output,
+                                      const Tensor& injection, cudaStream_t stream) {
+    ops::hyperconnection_combine(hyper, block_output, injection, stream);
 }
 
 std::size_t Variant::mtp_post_mixer_workspace_capacity_bytes(std::int32_t first,

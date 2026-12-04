@@ -552,11 +552,11 @@ void TextContext::mtp_forward_flash_next(const Tensor& ids, const Tensor& hidden
     Tensor hyper_branches             = hyper.view({TextConfig::hidden, 4 * tokens});
     ops::linear(normalized_hidden_branches, mtp_.payload->hidden_projection, hyper_branches,
                 execution, bf16_gemm_);
-    ops::hyperconnection_add_repeated(projected_embedding, hyper, stream);
+    Variant::hyperconnection_add_repeated(projected_embedding, hyper, stream);
     Tensor block_input  = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor block_output = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor injection    = work_.alloc(DType::BF16, {4, tokens});
-    ops::hyperconnection_mix(hyper, mtp_.payload->attention_hc, block_input, &injection, work_,
+    Variant::hyperconnection_mix(hyper, mtp_.payload->attention_hc, block_input, &injection, work_,
                              stream);
 
     Tensor cache_positions = positions.view({width, batch});
@@ -589,15 +589,15 @@ void TextContext::mtp_forward_flash_next(const Tensor& ids, const Tensor& hidden
     const auto cache   = active_sequence_batch_ == 0
                              ? single_row_paged_kv_batch_view(mtp_kv_.layer_view(0))
                              : batch_mtp_kv_->batch_layer_view(0);
-    ops::flash_next_qsa(
+    Variant::flash_next_qsa(
         block_input, cache_positions, mrope_positions, valid, rows, mtp_.payload->attention, cache,
         envelope, block_output, work_, stream, bf16_gemm_,
         {.selected_indices = selected_qsa_indices, .reused_indices = reused_qsa_indices});
-    ops::hyperconnection_combine_mix(hyper, block_output, injection, mtp_.payload->mlp_hc,
+    Variant::hyperconnection_combine_mix(hyper, block_output, injection, mtp_.payload->mlp_hc,
                                      block_input, &injection, work_, stream);
     post_mixer_moe(block_input, mtp_.payload->post_mixer, block_output, work_, execution);
 
-    ops::hyperconnection_combine(hyper, block_output, injection, stream);
+    Variant::hyperconnection_combine(hyper, block_output, injection, stream);
     CUDA_CHECK(cudaMemcpyAsync(predictor_hidden.data, hyper.data, hyper.bytes(),
                                cudaMemcpyDeviceToDevice, stream));
 
@@ -606,7 +606,7 @@ void TextContext::mtp_forward_flash_next(const Tensor& ids, const Tensor& hidden
         .down = mtp_.payload->final_hc.down,
         .up   = mtp_.payload->final_hc.up,
     };
-    ops::hyperconnection_mix(hyper, final_weights, sample_hidden, nullptr, work_, stream);
+    Variant::hyperconnection_mix(hyper, final_weights, sample_hidden, nullptr, work_, stream);
     (void)envelope;
 #endif
 }
@@ -1350,7 +1350,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
     Tensor block_input          = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor block_output         = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor injection            = work_.alloc(DType::BF16, {4, tokens});
-    ops::hyperconnection_repeat(x, hyper, stream);
+    Variant::hyperconnection_repeat(x, hyper, stream);
 
     Tensor positions = active_cache_positions_->view({width, batch});
     Tensor rope_positions;
@@ -1382,7 +1382,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
     const auto execute_layer = [&](const auto& source, int layer) {
         if (source.has_ple) {
             if (pending) {
-                ops::hyperconnection_combine(hyper, block_output, injection, stream);
+                Variant::hyperconnection_combine(hyper, block_output, injection, stream);
                 pending = false;
             }
             if (active_ple_embeddings_ == nullptr) {
@@ -1412,12 +1412,12 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                         throw std::logic_error("Flash-Next PLE replay records are unavailable");
                     }
                     Tensor records = ple_replay_records_->slice(2, 0, batch).slice(1, 0, width);
-                    ops::flash_next_ple_replay_record(hyper, gathered, source.ple, *ple_state_,
+                    Variant::flash_next_ple_replay_record(hyper, gathered, source.ple, *ple_state_,
                                                       valid, *active_linear_state_source_slots_,
                                                       width, batch, records, ple_output, work_,
                                                       stream, bf16_gemm_);
                 } else {
-                    ops::flash_next_ple_batch_update(hyper, gathered, source.ple, *ple_state_,
+                    Variant::flash_next_ple_batch_update(hyper, gathered, source.ple, *ple_state_,
                                                      valid, *active_linear_state_source_slots_,
                                                      *active_linear_state_destination_slots_, width,
                                                      batch, ple_output, work_, stream, bf16_gemm_);
@@ -1429,7 +1429,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                     ple_state_->slice(2, linear_state_source_slot_, 1).view({TextConfig::residual_width, 9});
                 Tensor ple_destination =
                     ple_state_->slice(2, linear_state_destination_slot_, 1).view({TextConfig::residual_width, 9});
-                ops::flash_next_ple(hyper, gathered, source.ple, ple_source, ple_destination,
+                Variant::flash_next_ple(hyper, gathered, source.ple, ple_source, ple_destination,
                                     ple_output, work_, stream, bf16_gemm_);
             }
             ops::residual_add(ple_output, hyper, execution);
@@ -1437,10 +1437,10 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
 
         const ops::HyperConnectionWeights& attention_hc = source.attention_hc;
         if (pending) {
-            ops::hyperconnection_combine_mix(hyper, block_output, injection, attention_hc,
+            Variant::hyperconnection_combine_mix(hyper, block_output, injection, attention_hc,
                                              block_input, &injection, work_, stream);
         } else {
-            ops::hyperconnection_mix(hyper, attention_hc, block_input, &injection, work_, stream);
+            Variant::hyperconnection_mix(hyper, attention_hc, block_input, &injection, work_, stream);
         }
         // block_input now carries the completed previous layer (residual, attention, and MLP);
         // that is the target hidden state the masked-draft feature projection consumes.
@@ -1454,7 +1454,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                 // four hyper-connection streams (dflash2 capture patch), not the mixed input.
                 auto mean_scope    = work_.scope();
                 Tensor mean_hidden = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
-                ops::hyperconnection_mean(hyper, mean_hidden, stream);
+                Variant::hyperconnection_mean(hyper, mean_hidden, stream);
                 tap.capture_layer(layer - 1, mean_hidden, stream);
             }
         }
@@ -1465,7 +1465,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                     ? single_row_paged_kv_batch_view(
                           kv_.layer_view(static_cast<std::uint32_t>(full_index)))
                     : batch_text_kv_->batch_layer_view(static_cast<std::uint32_t>(full_index));
-            ops::flash_next_qsa(block_input, positions, rope_positions, valid, table_rows,
+            Variant::flash_next_qsa(block_input, positions, rope_positions, valid, table_rows,
                                 source.projection, cache, *active_causal_attention_envelope_,
                                 block_output, work_, stream, bf16_gemm_);
             ++full_index;
@@ -1483,7 +1483,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                             pending_records_->layer(static_cast<std::int32_t>(gdn_index),
                                                     pending_fold_rows_->ne[1])});
                     }
-                    ops::flash_next_gdn_replay_record(
+                    Variant::flash_next_gdn_replay_record(
                         block_input, source.projection, layer_state.conv, layer_state.recurrent,
                         valid, *active_linear_state_source_slots_,
                         replay_records_->layer(static_cast<std::int32_t>(gdn_index), batch),
@@ -1493,7 +1493,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                         throw std::logic_error(
                             "Flash-Next direct multi-token state update is unavailable");
                     }
-                    ops::flash_next_gdn_batch_update(
+                    Variant::flash_next_gdn_batch_update(
                         block_input, source.projection, layer_state.conv, layer_state.recurrent,
                         *active_linear_state_source_slots_, *active_linear_state_destination_slots_,
                         block_output, work_, stream);
@@ -1507,13 +1507,13 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                                                              linear_state_source_slot_);
                 Tensor recurrent_out = state_.recurrent_slot(static_cast<std::uint32_t>(gdn_index),
                                                              linear_state_destination_slot_);
-                ops::flash_next_gdn(block_input, source.projection, conv_in, conv_out, recurrent_in,
+                Variant::flash_next_gdn(block_input, source.projection, conv_in, conv_out, recurrent_in,
                                     recurrent_out, block_output, work_, execution, bf16_gemm_);
             }
             ++gdn_index;
         }
 
-        ops::hyperconnection_combine_mix(hyper, block_output, injection, source.mlp_hc, block_input,
+        Variant::hyperconnection_combine_mix(hyper, block_output, injection, source.mlp_hc, block_input,
                                          &injection, work_, stream);
         post_mixer_moe(block_input, source.post_mixer, block_output, work_, execution);
 
@@ -1526,7 +1526,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
             execute_layer(weights_.gdn_layers.at(gdn_index), layer);
         }
     }
-    if (pending) { ops::hyperconnection_combine(hyper, block_output, injection, stream); }
+    if (pending) { Variant::hyperconnection_combine(hyper, block_output, injection, stream); }
     if (flash_predictor_hidden_output_ != nullptr) {
         Tensor output = flash_predictor_hidden_output_->view({TextConfig::residual_width, tokens});
         CUDA_CHECK(cudaMemcpyAsync(output.data, hyper.data, hyper.bytes(), cudaMemcpyDeviceToDevice,
@@ -1541,7 +1541,7 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
         .down = weights_.final_hc.down,
         .up   = weights_.final_hc.up,
     };
-    ops::hyperconnection_mix(hyper, final_weights, x, nullptr, work_, stream);
+    Variant::hyperconnection_mix(hyper, final_weights, x, nullptr, work_, stream);
 #endif
 }
 

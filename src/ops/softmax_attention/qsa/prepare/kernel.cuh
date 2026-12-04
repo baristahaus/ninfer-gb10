@@ -44,11 +44,12 @@ __device__ __forceinline__ void prepare_raw(const PrepareArguments& a, int t, in
     for (int j = 0; j < 4; ++j) out[lane + 32 * j] = __float2bfloat16_rn(pooled[j]);
 }
 
-template <int KvHeads, bool Queries>
+template <int QueryHeads, int KvHeads>
 struct PrepareGeometry {
+    static constexpr bool queries    = QueryHeads > 0;
     static constexpr int warps       = 4;
-    static constexpr int query_heads = Queries ? 12 * KvHeads : 0;
-    static constexpr int key_task    = Queries ? query_heads + 4 : 0;
+    static constexpr int query_heads = QueryHeads;
+    static constexpr int key_task    = queries ? QueryHeads + 4 : 0;
     static constexpr int raw_task    = key_task + KvHeads;
     static constexpr int groups      = (raw_task + 1 + warps - 1) / warps;
 };
@@ -57,9 +58,9 @@ struct PrepareGeometry {
 // Compression reads immutable projections/tail, never records.
 // A carried block retains its first token's three axes even when current coordinates use A=1.
 template <KvCacheStorage Storage, bool BoundedPhase, bool VectorWeights, bool TokenMajor,
-          int KvHeads, bool Queries>
+          int QueryHeads, int KvHeads>
 __global__ __launch_bounds__(128) void prepare_kernel(const __grid_constant__ PrepareArguments a) {
-    using Geometry = PrepareGeometry<KvHeads, Queries>;
+    using Geometry = PrepareGeometry<QueryHeads, KvHeads>;
     const int t    = TokenMajor ? blockIdx.x / Geometry::groups : blockIdx.x;
     const int b = blockIdx.y, lane = threadIdx.x % 32;
     const int group = TokenMajor ? blockIdx.x % Geometry::groups : blockIdx.z;
@@ -71,7 +72,7 @@ __global__ __launch_bounds__(128) void prepare_kernel(const __grid_constant__ Pr
         coefficients[lane] =
             prepare_sincos<BoundedPhase>(a.frequency[lane], coordinate(a, t, b, lane % 3));
     __syncthreads();
-    if constexpr (Queries) {
+    if constexpr (Geometry::queries) {
         if (task < Geometry::query_heads) {
             const auto offset = (m * Geometry::query_heads + task) * 256;
             vector_head<256, VectorWeights>(a.q + offset, a.wq, a.out_q + offset, a.epsilon,

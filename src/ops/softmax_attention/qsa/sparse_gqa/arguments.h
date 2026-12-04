@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ops/softmax_attention/qsa/geometry.h"
+
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 #include <cstdint>
@@ -40,9 +42,10 @@ struct SparseGqaArguments {
 };
 
 // Head geometry stays constant through the contraction and output address calculations.
-template <int KvHeads>
+template <class Geometry>
 struct SparseGqaKernelArguments : SparseGqaArguments {
-    static constexpr int kv_heads = KvHeads, query_heads = 12 * KvHeads;
+    static constexpr int kv_heads = Geometry::kv_heads, query_heads = Geometry::query_heads,
+                         ratio = Geometry::ratio;
 
     __device__ static unsigned group_query(unsigned x) { return x / kv_heads; }
 

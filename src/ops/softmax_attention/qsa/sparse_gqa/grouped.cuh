@@ -5,12 +5,13 @@
 
 namespace ninfer::ops::detail::qsa {
 template <KvCacheStorage Storage, int N, int Parts, int Queries, bool Vector, SparseGqaLoad Load,
-          int KvHeads>
-__global__ __launch_bounds__(Queries * Parts * 24) void sparse_gqa_grouped_kernel(
-    const __grid_constant__ SparseGqaKernelArguments<KvHeads> a) {
+          class Geometry>
+__global__ __launch_bounds__(Queries * Parts * Geometry::ratio * 2) void sparse_gqa_grouped_kernel(
+    const __grid_constant__ SparseGqaKernelArguments<Geometry> a) {
     static_assert(Queries % 4 == 0 && N % 16 == 0 && 256 % (Parts * 8) == 0);
-    // Twelve heads per query occupy consecutive MMA rows, without per-query padding.
-    constexpr int Rows = Queries * 12, Warps = Rows / 16 * Parts, Columns = 256 / Parts / 8;
+    // Ratio query heads per KV group occupy consecutive MMA rows, without per-query padding.
+    constexpr int Ratio = Geometry::ratio;
+    constexpr int Rows = Queries * Ratio, Warps = Rows / 16 * Parts, Columns = 256 / Parts / 8;
     extern __shared__ __align__(16) unsigned char packed_smem[];
     using Tile = SparseGqaStorage<Storage, N, Warps, Load, SparseGqaWarpSplit::Output>;
     auto& s    = *reinterpret_cast<Tile*>(packed_smem);
@@ -24,14 +25,14 @@ __global__ __launch_bounds__(Queries * Parts * 24) void sparse_gqa_grouped_kerne
     const int end   = last > first ? a.positions[last - 1] + 1 : 0;
     if constexpr (kSparseQuantized<Storage>) {
         for (int row = warp; row < Rows; row += Warps) {
-            const auto q = first + row / 12;
-            const int h  = row % 12;
+            const auto q = first + row / Ratio;
+            const int h  = row % Ratio;
             float values[8]{};
             if (q < last) {
 #pragma unroll
                 for (int i = 0; i < 8; ++i)
                     values[i] = __bfloat162float(
-                        a.query[(q * a.query_heads + head * 12 + h) * 256 + lane + 32 * i]);
+                        a.query[(q * a.query_heads + head * Ratio + h) * 256 + lane + 32 * i]);
                 kv::normalized_hadamard_d256_inplace(values, lane);
             }
 #pragma unroll
@@ -43,10 +44,10 @@ __global__ __launch_bounds__(Queries * Parts * 24) void sparse_gqa_grouped_kerne
         for (int i = tid; i < Rows * 32; i += Warps * 32) {
             const int row = i / 32, d = i % 32 * 8;
             auto* dst    = qs + row * 256 + common::swizzle_xor_64(row, d);
-            const auto q = first + row / 12;
+            const auto q = first + row / Ratio;
             if (q < last)
-                common::cp_async<16>(dst, a.query +
-                                              (q * a.query_heads + head * 12 + row % 12) * 256 + d);
+                common::cp_async<16>(
+                    dst, a.query + (q * a.query_heads + head * Ratio + row % Ratio) * 256 + d);
             else
                 common::store_vec(dst, make_int4(0, 0, 0, 0));
         }
@@ -58,7 +59,7 @@ __global__ __launch_bounds__(Queries * Parts * 24) void sparse_gqa_grouped_kerne
     int positions[2];
 #pragma unroll
     for (int j = 0; j < 2; ++j) {
-        const auto q = first + (rowbase + gid + 8 * j) / 12;
+        const auto q = first + (rowbase + gid + 8 * j) / Ratio;
         positions[j] = q < last ? a.positions[q] : -1;
     }
     auto* ks = s.kv;
@@ -151,8 +152,8 @@ __global__ __launch_bounds__(Queries * Parts * 24) void sparse_gqa_grouped_kerne
     auto* result = reinterpret_cast<float*>(packed_smem);
 #pragma unroll
     for (int j = 0; j < 2; ++j) {
-        const int row = rowbase + gid + j * 8, h = row % 12;
-        const auto q = first + row / 12;
+        const int row = rowbase + gid + j * 8, h = row % Ratio;
+        const auto q = first + row / Ratio;
         if (q >= total) continue;
         const bool live = q < last;
         const float inv = live ? __frcp_rn(state[j].sum) : 0;
@@ -164,22 +165,22 @@ __global__ __launch_bounds__(Queries * Parts * 24) void sparse_gqa_grouped_kerne
                     *reinterpret_cast<float2*>(result + row * 256 + d) =
                         make_float2(acc[n][2 * j] * inv, acc[n][2 * j + 1] * inv);
                 else
-                    sparse_gqa_store(a, q, head * 12 + h, d, acc[n][2 * j] * inv,
+                    sparse_gqa_store(a, q, head * Ratio + h, d, acc[n][2 * j] * inv,
                                      acc[n][2 * j + 1] * inv);
             } else
-                *reinterpret_cast<unsigned*>(a.out + (q * a.query_heads + head * 12 + h) * 256 +
+                *reinterpret_cast<unsigned*>(a.out + (q * a.query_heads + head * Ratio + h) * 256 +
                                              d) = 0;
         }
     }
     if constexpr (kSparseRotatedValue<Storage>) {
         __syncthreads();
         for (int row = warp; row < Rows; row += Warps) {
-            const auto q = first + row / 12;
+            const auto q = first + row / Ratio;
             if (q >= last) continue;
             float values[8];
 #pragma unroll
             for (int i = 0; i < 8; ++i) values[i] = result[row * 256 + lane + 32 * i];
-            sparse_gqa_inverse_gate(a, q, head * 12 + row % 12, values);
+            sparse_gqa_inverse_gate(a, q, head * Ratio + row % Ratio, values);
         }
     }
 }

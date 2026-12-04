@@ -6,8 +6,8 @@
 
 namespace ninfer::ops::detail::qsa {
 
-template <int KvHeads>
-__device__ __forceinline__ void sparse_gqa_store(const SparseGqaKernelArguments<KvHeads>& a,
+template <class Geometry>
+__device__ __forceinline__ void sparse_gqa_store(const SparseGqaKernelArguments<Geometry>& a,
                                                  std::int64_t q, int h, int d, float x, float y) {
     const auto offset = (q * a.query_heads + h) * 256 + d;
     const float2 gate =
@@ -19,8 +19,8 @@ __device__ __forceinline__ void sparse_gqa_store(const SparseGqaKernelArguments<
 
 // A warp holds a complete FP32 value row. Basis inversion precedes the elementwise gate;
 // only the final public output crosses BF16 storage.
-template <int KvHeads>
-__device__ __forceinline__ void sparse_gqa_inverse_gate(const SparseGqaKernelArguments<KvHeads>& a,
+template <class Geometry>
+__device__ __forceinline__ void sparse_gqa_inverse_gate(const SparseGqaKernelArguments<Geometry>& a,
                                                         std::int64_t q, int h, float (&values)[8]) {
     const int lane = threadIdx.x % 32;
     kv::normalized_hadamard_d256_inplace(values, lane);
@@ -33,19 +33,20 @@ __device__ __forceinline__ void sparse_gqa_inverse_gate(const SparseGqaKernelArg
     }
 }
 
-template <int Warps, int Queries, int KvHeads>
-__device__ void sparse_gqa_inverse_rows(const SparseGqaKernelArguments<KvHeads>& a,
+template <int Warps, int Queries, class Geometry>
+__device__ void sparse_gqa_inverse_rows(const SparseGqaKernelArguments<Geometry>& a,
                                         std::int64_t first, std::int64_t last, int head,
                                         const float* rows) {
+    constexpr int Ratio = Geometry::ratio;
     const int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
-    for (int i = warp; i < Queries * 12; i += Warps) {
-        const auto q = first + i / 12;
-        const int h  = i % 12;
+    for (int i = warp; i < Queries * Ratio; i += Warps) {
+        const auto q = first + i / Ratio;
+        const int h  = i % Ratio;
         if (q >= last) continue;
         float values[8];
 #pragma unroll
-        for (int d = 0; d < 8; ++d) values[d] = rows[(i / 12 * 16 + h) * 256 + lane + 32 * d];
-        sparse_gqa_inverse_gate(a, q, head * 12 + h, values);
+        for (int d = 0; d < 8; ++d) values[d] = rows[(i / Ratio * 16 + h) * 256 + lane + 32 * d];
+        sparse_gqa_inverse_gate(a, q, head * Ratio + h, values);
     }
 }
 

@@ -29,20 +29,37 @@ struct FlashNextGdnWeights {
     Weight output;
 };
 
-[[nodiscard]] std::size_t flash_next_gdn_workspace_capacity_bytes(std::int32_t tokens);
+// The registered Flash-Next GDN head geometries. Each is one tuned instantiation of the block;
+// every route below selects the instantiation from the exact operand shapes and rejects anything
+// outside this set. A package supplies its own geometry by passing its own operand shapes.
+enum class FlashNextGdnGeometry : std::uint8_t {
+    // hidden 2560, 16 key / 48 value heads of 128, 10240 convolution channels (Flash-Next 125B).
+    Flash2560_16x48,
+    // hidden 2048, 16 key / 32 value heads of 128,  8192 convolution channels (Qwen4-35B-A3B).
+    Flash2048_16x32,
+};
 
-// Exact single-sequence Flash-Next Gated DeltaNet block. The input is the 2560-row HC block
-// stream. The width-three BF16 convolution state and [128,128,48] FP32 recurrence state are
-// transitioned from the supplied source to destination; exact alias is allowed for each pair.
-// The BF16 [2560,T] destination is overwritten with the projected block result. `execution`
-// supplies the stream and the physical SM count the chunked recurrence decomposes over.
+// Peak scratch for one call at `tokens` tokens. The tagged form is one geometry's exact
+// requirement; the token-only form is the maximum over the registered geometries, for a caller
+// that sizes an arena from a token envelope before the operands of a particular call exist.
+[[nodiscard]] std::size_t flash_next_gdn_workspace_capacity_bytes(std::int32_t tokens);
+[[nodiscard]] std::size_t flash_next_gdn_workspace_capacity_bytes(FlashNextGdnGeometry geometry,
+                                                                  std::int32_t tokens);
+
+// Exact single-sequence Flash-Next Gated DeltaNet block. The input is the hidden-row HC block
+// stream (2560 rows on Flash2560_16x48, 2048 on Flash2048_16x32). The width-three BF16 convolution
+// state and the [128,128,value heads] FP32 recurrence state are transitioned from the supplied
+// source to destination; exact alias is allowed for each pair. The BF16 [hidden,T] destination is
+// overwritten with the projected block result. `execution` supplies the stream and the physical SM
+// count the chunked recurrence decomposes over.
 void flash_next_gdn(const Tensor& input, const FlashNextGdnWeights& weights,
                     const Tensor& convolution_state_in, Tensor& convolution_state_out,
                     const Tensor& recurrent_state_in, Tensor& recurrent_state_out,
                     Tensor& destination, MemoryArena& workspace, CudaExecutionView execution,
                     Bf16GemmContext* bf16_gemm = nullptr);
 
-// One-token exact-B selected-slot transition used by ordinary decode.
+// One-token exact-B selected-slot transition used by ordinary decode. The convolution-state and
+// recurrent-state pools carry the selected geometry's channel and value-head counts.
 void flash_next_gdn_batch_update(const Tensor& input, const FlashNextGdnWeights& weights,
                                  Tensor& convolution_states, Tensor& recurrent_states,
                                  const Tensor& source_slots, const Tensor& destination_slots,

@@ -37,12 +37,28 @@ void store_bf16(DeviceBuffer& storage, std::size_t element, float value) {
     storage.copy_from_host(&bits, sizeof(bits), element * sizeof(bits));
 }
 
-int run() {
-    constexpr int hidden      = 2560;
-    constexpr int qk          = 2048;
-    constexpr int value       = 6144;
-    constexpr int convolution = 10240;
-    const auto matrix         = [](int rows, int columns) {
+// The two registered head geometries: the Flash-Next 125B block and its Qwen4-35B-A3B sibling.
+// Both keep 16 key heads of 128; they differ in value heads (48 vs 32) and therefore in the
+// convolution width (2*2048 + value_heads*128).
+struct GdnGeometry {
+    int hidden;
+    int value_heads;
+    int convolution;
+    int layers;
+    const char* label;
+};
+
+constexpr int kQkHeads = 16;
+constexpr int kHeadDim = 128;
+constexpr GdnGeometry kGeometry125B{2560, 48, 10240, 36, "Flash-Next 125B"};
+constexpr GdnGeometry kGeometry35B{2048, 32, 8192, 30, "Qwen4-35B"};
+
+int run(const GdnGeometry& geo) {
+    const int hidden      = geo.hidden;
+    constexpr int qk      = kQkHeads * kHeadDim;
+    const int value       = geo.value_heads * kHeadDim;
+    const int convolution = geo.convolution;
+    const auto matrix     = [](int rows, int columns) {
         DeviceBuffer result(ninfer::test::cuda_environment().context.device(),
                             static_cast<std::size_t>(rows) * columns * sizeof(std::uint16_t));
         result.fill();
@@ -52,8 +68,8 @@ int run() {
     std::vector<float> input(hidden, 0.0F);
     input[0]              = 1.0F;
     DeviceBuffer d_input  = to_device_bf16(input);
-    DeviceBuffer d_a      = matrix(48, hidden);
-    DeviceBuffer d_b      = matrix(48, hidden);
+    DeviceBuffer d_a      = matrix(geo.value_heads, hidden);
+    DeviceBuffer d_b      = matrix(geo.value_heads, hidden);
     DeviceBuffer d_qkv    = matrix(convolution, hidden);
     DeviceBuffer d_z      = matrix(value, hidden);
     DeviceBuffer d_output = matrix(hidden, value);
@@ -63,8 +79,10 @@ int run() {
     store_bf16(d_z, 0, 1.0F);
     store_bf16(d_output, 0, 1.0F);
 
-    DeviceBuffer d_a_log(ninfer::test::cuda_environment().context.device(), 48 * sizeof(float));
-    DeviceBuffer d_dt_bias(ninfer::test::cuda_environment().context.device(), 48 * sizeof(float));
+    DeviceBuffer d_a_log(ninfer::test::cuda_environment().context.device(),
+                         geo.value_heads * sizeof(float));
+    DeviceBuffer d_dt_bias(ninfer::test::cuda_environment().context.device(),
+                           geo.value_heads * sizeof(float));
     d_a_log.fill();
     d_dt_bias.fill();
     DeviceBuffer d_conv(ninfer::test::cuda_environment().context.device(),
@@ -81,20 +99,21 @@ int run() {
     DeviceBuffer d_conv_state(ninfer::test::cuda_environment().context.device(),
                               static_cast<std::size_t>(convolution) * 3 * sizeof(std::uint16_t));
     DeviceBuffer d_recurrent_state(ninfer::test::cuda_environment().context.device(),
-                                   static_cast<std::size_t>(128) * 128 * 48 * sizeof(float));
+                                   static_cast<std::size_t>(128) * 128 * geo.value_heads *
+                                       sizeof(float));
     d_conv_state.fill();
     d_recurrent_state.fill();
     GuardedDeviceBuffer d_destination(hidden * sizeof(std::uint16_t));
 
     ops::FlashNextGdnWeights weights{
         .a_log        = Tensor(d_a_log.data(), ninfer::test::cuda_environment().context.device(),
-                               DType::FP32, {48}),
+                               DType::FP32, {geo.value_heads}),
         .dt_bias      = Tensor(d_dt_bias.data(), ninfer::test::cuda_environment().context.device(),
-                               DType::FP32, {48}),
+                               DType::FP32, {geo.value_heads}),
         .convolution  = Tensor(d_conv.data(), ninfer::test::cuda_environment().context.device(),
                                DType::BF16, {convolution, 4}),
-        .a_projection = bf16_weight(d_a, 48, hidden),
-        .b_projection = bf16_weight(d_b, 48, hidden),
+        .a_projection = bf16_weight(d_a, geo.value_heads, hidden),
+        .b_projection = bf16_weight(d_b, geo.value_heads, hidden),
         .query_key_value = bf16_weight(d_qkv, convolution, hidden),
         .output_gate     = bf16_weight(d_z, value, hidden),
         .norm            = Tensor(d_norm.data(), ninfer::test::cuda_environment().context.device(),
@@ -107,7 +126,7 @@ int run() {
                       DType::BF16, {convolution, 3});
     Tensor recurrent_state(d_recurrent_state.data(),
                            ninfer::test::cuda_environment().context.device(), DType::FP32,
-                           {128, 128, 48});
+                           {128, 128, geo.value_heads});
     Tensor destination(d_destination.data(), ninfer::test::cuda_environment().context.device(),
                        DType::BF16, {hidden, 1});
     MemoryArena workspace(ops::flash_next_gdn_workspace_capacity_bytes(1));
@@ -172,22 +191,25 @@ struct PendingFoldCase {
 
 // The fused pending fold must be bitwise identical to folding the previous round's records with
 // gdn_replay_fold and then recording this round from the folded states.
-int run_pending_fold(const PendingFoldCase& test) {
-    constexpr int hidden                = 2560;
-    constexpr int value                 = 6144;
-    constexpr int convolution           = 10240;
-    constexpr std::int32_t layers       = 36;
+int run_pending_fold(const PendingFoldCase& test, const GdnGeometry& geo) {
+    const int hidden                    = geo.hidden;
+    const int value                     = geo.value_heads * kHeadDim;
+    const int convolution               = geo.convolution;
+    const std::int32_t layers           = geo.layers;
     constexpr std::int32_t tested_layer = 7;
     constexpr std::int32_t slot_count   = 6;
     const std::int32_t width            = test.width;
     const auto previous_rows            = static_cast<std::int32_t>(test.previous_slots.size());
     const auto batch                    = static_cast<std::int32_t>(test.sources.size());
     const std::int32_t capacity         = std::max(previous_rows, batch);
-    const std::string label = "Flash-Next GDN pending fold W=" + std::to_string(width) +
+    const std::string label = std::string(geo.label) +
+                              " GDN pending fold W=" + std::to_string(width) +
                               " R=" + std::to_string(previous_rows) + " B=" + std::to_string(batch);
 
-    DeviceBuffer d_a = bf16_pattern_buffer(static_cast<std::size_t>(48) * hidden, 11U, 0.02F);
-    DeviceBuffer d_b = bf16_pattern_buffer(static_cast<std::size_t>(48) * hidden, 13U, 0.02F);
+    DeviceBuffer d_a =
+        bf16_pattern_buffer(static_cast<std::size_t>(geo.value_heads) * hidden, 11U, 0.02F);
+    DeviceBuffer d_b =
+        bf16_pattern_buffer(static_cast<std::size_t>(geo.value_heads) * hidden, 13U, 0.02F);
     DeviceBuffer d_qkv =
         bf16_pattern_buffer(static_cast<std::size_t>(convolution) * hidden, 17U, 0.02F);
     DeviceBuffer d_z = bf16_pattern_buffer(static_cast<std::size_t>(value) * hidden, 19U, 0.02F);
@@ -195,8 +217,8 @@ int run_pending_fold(const PendingFoldCase& test) {
         bf16_pattern_buffer(static_cast<std::size_t>(hidden) * value, 23U, 0.02F);
     DeviceBuffer d_conv = bf16_pattern_buffer(static_cast<std::size_t>(convolution) * 4, 29U, 0.3F);
     DeviceBuffer d_norm = bf16_pattern_buffer(128, 31U, 0.2F, 1.0F);
-    std::vector<float> a_log(48), dt_bias(48);
-    for (int head = 0; head < 48; ++head) {
+    std::vector<float> a_log(geo.value_heads), dt_bias(geo.value_heads);
+    for (int head = 0; head < geo.value_heads; ++head) {
         a_log[head]   = 0.5F + pattern(37U + head, 0.5F);
         dt_bias[head] = pattern(41U + head, 0.5F);
     }
@@ -204,13 +226,13 @@ int run_pending_fold(const PendingFoldCase& test) {
     DeviceBuffer d_dt_bias = to_device(dt_bias);
     const ops::FlashNextGdnWeights weights{
         .a_log        = Tensor(d_a_log.data(), ninfer::test::cuda_environment().context.device(),
-                               DType::FP32, {48}),
+                               DType::FP32, {geo.value_heads}),
         .dt_bias      = Tensor(d_dt_bias.data(), ninfer::test::cuda_environment().context.device(),
-                               DType::FP32, {48}),
+                               DType::FP32, {geo.value_heads}),
         .convolution  = Tensor(d_conv.data(), ninfer::test::cuda_environment().context.device(),
                                DType::BF16, {convolution, 4}),
-        .a_projection = bf16_weight(d_a, 48, hidden),
-        .b_projection = bf16_weight(d_b, 48, hidden),
+        .a_projection = bf16_weight(d_a, geo.value_heads, hidden),
+        .b_projection = bf16_weight(d_b, geo.value_heads, hidden),
         .query_key_value = bf16_weight(d_qkv, convolution, hidden),
         .output_gate     = bf16_weight(d_z, value, hidden),
         .norm            = Tensor(d_norm.data(), ninfer::test::cuda_environment().context.device(),
@@ -222,8 +244,8 @@ int run_pending_fold(const PendingFoldCase& test) {
                                    .record_capacity = capacity,
                                    .width           = width,
                                    .conv_channels   = convolution,
-                                   .qk_heads        = 16,
-                                   .value_heads     = 48,
+                                   .qk_heads        = kQkHeads,
+                                   .value_heads     = geo.value_heads,
                                    .key_dim         = 128,
                                    .value_dim       = 128};
     LayoutBuilder record_builder;
@@ -244,7 +266,7 @@ int run_pending_fold(const PendingFoldCase& test) {
         state_builder, {.layers         = static_cast<std::uint32_t>(layers),
                         .conv_channels  = convolution,
                         .conv_width     = 3,
-                        .value_heads    = 48,
+                        .value_heads    = geo.value_heads,
                         .value_head_dim = 128,
                         .key_head_dim   = 128,
                         .slot_count     = slot_count,
@@ -393,6 +415,116 @@ int run_pending_fold(const PendingFoldCase& test) {
     return failures;
 }
 
+// The decode route: the packed one-token batch update must produce the same block result as the
+// prefill route at T=1 (identical inputs, zero initial states), writing the transitioned states
+// into the selected slots. This is the path that instantiates the packed kernel per geometry.
+int run_batch_update(const GdnGeometry& geo) {
+    const int hidden      = geo.hidden;
+    constexpr int qk      = kQkHeads * kHeadDim;
+    const int value       = geo.value_heads * kHeadDim;
+    const int convolution = geo.convolution;
+    const auto matrix     = [](int rows, int columns) {
+        DeviceBuffer result(ninfer::test::cuda_environment().context.device(),
+                            static_cast<std::size_t>(rows) * columns * sizeof(std::uint16_t));
+        result.fill();
+        return result;
+    };
+
+    std::vector<float> input(hidden, 0.0F);
+    input[0]              = 1.0F;
+    DeviceBuffer d_input  = to_device_bf16(input);
+    DeviceBuffer d_a      = matrix(geo.value_heads, hidden);
+    DeviceBuffer d_b      = matrix(geo.value_heads, hidden);
+    DeviceBuffer d_qkv    = matrix(convolution, hidden);
+    DeviceBuffer d_z      = matrix(value, hidden);
+    DeviceBuffer d_output = matrix(hidden, value);
+    store_bf16(d_qkv, 0, 1.0F);
+    store_bf16(d_qkv, static_cast<std::size_t>(qk) * hidden, 1.0F);
+    store_bf16(d_qkv, static_cast<std::size_t>(2 * qk) * hidden, 1.0F);
+    store_bf16(d_z, 0, 1.0F);
+    store_bf16(d_output, 0, 1.0F);
+
+    DeviceBuffer d_a_log(ninfer::test::cuda_environment().context.device(),
+                         geo.value_heads * sizeof(float));
+    DeviceBuffer d_dt_bias(ninfer::test::cuda_environment().context.device(),
+                           geo.value_heads * sizeof(float));
+    d_a_log.fill();
+    d_dt_bias.fill();
+    DeviceBuffer d_conv(ninfer::test::cuda_environment().context.device(),
+                        static_cast<std::size_t>(convolution) * 4 * sizeof(std::uint16_t));
+    d_conv.fill();
+    store_bf16(d_conv, static_cast<std::size_t>(3) * convolution, 1.0F);
+    store_bf16(d_conv, static_cast<std::size_t>(3) * convolution + qk, 1.0F);
+    store_bf16(d_conv, static_cast<std::size_t>(3) * convolution + 2 * qk, 1.0F);
+    DeviceBuffer d_norm(ninfer::test::cuda_environment().context.device(),
+                        128 * sizeof(std::uint16_t));
+    d_norm.fill();
+    store_bf16(d_norm, 0, 1.0F);
+
+    // One state slot, selected as both the source and the destination.
+    DeviceBuffer d_conv_state(ninfer::test::cuda_environment().context.device(),
+                              static_cast<std::size_t>(convolution) * 3 * sizeof(std::uint16_t));
+    DeviceBuffer d_recurrent_state(ninfer::test::cuda_environment().context.device(),
+                                   static_cast<std::size_t>(128) * 128 * geo.value_heads *
+                                       sizeof(float));
+    d_conv_state.fill();
+    d_recurrent_state.fill();
+    DeviceBuffer d_source_slots      = to_device(std::vector<std::int32_t>{0});
+    DeviceBuffer d_destination_slots = to_device(std::vector<std::int32_t>{0});
+    GuardedDeviceBuffer d_destination(hidden * sizeof(std::uint16_t));
+
+    const ops::FlashNextGdnWeights weights{
+        .a_log        = Tensor(d_a_log.data(), ninfer::test::cuda_environment().context.device(),
+                               DType::FP32, {geo.value_heads}),
+        .dt_bias      = Tensor(d_dt_bias.data(), ninfer::test::cuda_environment().context.device(),
+                               DType::FP32, {geo.value_heads}),
+        .convolution  = Tensor(d_conv.data(), ninfer::test::cuda_environment().context.device(),
+                               DType::BF16, {convolution, 4}),
+        .a_projection = bf16_weight(d_a, geo.value_heads, hidden),
+        .b_projection = bf16_weight(d_b, geo.value_heads, hidden),
+        .query_key_value = bf16_weight(d_qkv, convolution, hidden),
+        .output_gate     = bf16_weight(d_z, value, hidden),
+        .norm            = Tensor(d_norm.data(), ninfer::test::cuda_environment().context.device(),
+                                  DType::BF16, {128}),
+        .output          = bf16_weight(d_output, hidden, value),
+    };
+    Tensor input_tensor(d_input.data(), ninfer::test::cuda_environment().context.device(),
+                        DType::BF16, {hidden, 1});
+    Tensor convolution_states(d_conv_state.data(),
+                              ninfer::test::cuda_environment().context.device(), DType::BF16,
+                              {convolution, 3, 1});
+    Tensor recurrent_states(d_recurrent_state.data(),
+                            ninfer::test::cuda_environment().context.device(), DType::FP32,
+                            {128, 128, geo.value_heads, 1});
+    Tensor source_slots(d_source_slots.data(), ninfer::test::cuda_environment().context.device(),
+                        DType::I32, {1});
+    Tensor destination_slots(d_destination_slots.data(),
+                             ninfer::test::cuda_environment().context.device(), DType::I32, {1});
+    Tensor destination(d_destination.data(), ninfer::test::cuda_environment().context.device(),
+                       DType::BF16, {hidden, 1});
+    MemoryArena workspace(ops::flash_next_gdn_workspace_capacity_bytes(1));
+    ops::flash_next_gdn_batch_update(input_tensor, weights, convolution_states, recurrent_states,
+                                     source_slots, destination_slots, destination, workspace,
+                                     cuda_environment().context.stream());
+    cuda_synchronize();
+
+    const auto bf16 = [](double value) {
+        return static_cast<double>(bf16_to_f32(f32_to_bf16(static_cast<float>(value))));
+    };
+    const double silu_one      = bf16(1.0 / (1.0 + std::exp(-1.0)));
+    const double normalized_qk = silu_one / std::sqrt(silu_one * silu_one + 1.0e-6);
+    const double recurrent =
+        bf16((1.0 / std::sqrt(128.0)) * 0.5 * silu_one * normalized_qk * normalized_qk);
+    const double normalized = recurrent / std::sqrt(recurrent * recurrent / 128.0 + 1.0e-6);
+    std::vector<double> expected(hidden, 0.0);
+    expected[0]  = bf16(normalized * (1.0 / (1.0 + std::exp(-1.0))));
+    int failures = verify_pointwise(std::string(geo.label) + " GDN batch update",
+                                    from_device_bf16(d_destination.data(), hidden), expected,
+                                    {/*absolute*/ 2.0e-2, /*relative*/ 3.0e-3});
+    failures += d_destination.verify_guards("Flash-Next GDN batch-update destination");
+    return failures;
+}
+
 } // namespace
 
 int main() {
@@ -402,16 +534,26 @@ int main() {
         return 77;
     }
     try {
-        int failures = run();
+        int failures = 0;
+        // Both registered geometries: the complete block, the packed decode route, and the fused
+        // pending fold (which pins the 16/32 record path against fold-then-record).
+        for (const GdnGeometry* geo : {&kGeometry125B, &kGeometry35B}) {
+            failures += run(*geo);
+            failures += run_batch_update(*geo);
+        }
         // Pending entries in a different order from the verify rows; extents 2, 4, 0 and 1; a
         // verify row (slot 3) whose entry folds nothing and one (slot 4) with no entry.
-        failures += run_pending_fold({.width          = 4,
-                                      .previous_slots = {5, 0, 3, 1},
-                                      .commits        = {2, 4, 0, 1},
-                                      .sources        = {3, 0, 4, 5, 1},
-                                      .valid          = {4, 3, 4, 2, 4}});
-        failures += run_pending_fold(
-            {.width = 2, .previous_slots = {2}, .commits = {2}, .sources = {2}, .valid = {2}});
+        const PendingFoldCase mixed{.width          = 4,
+                                    .previous_slots = {5, 0, 3, 1},
+                                    .commits        = {2, 4, 0, 1},
+                                    .sources        = {3, 0, 4, 5, 1},
+                                    .valid          = {4, 3, 4, 2, 4}};
+        const PendingFoldCase single{
+            .width = 2, .previous_slots = {2}, .commits = {2}, .sources = {2}, .valid = {2}};
+        for (const GdnGeometry* geo : {&kGeometry125B, &kGeometry35B}) {
+            failures += run_pending_fold(mixed, *geo);
+            failures += run_pending_fold(single, *geo);
+        }
         std::cout << (failures == 0 ? "OK" : "FAIL") << " Flash-Next GDN\n";
         return failures == 0 ? 0 : 1;
     } catch (const std::exception& error) {

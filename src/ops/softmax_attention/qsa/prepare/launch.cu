@@ -142,7 +142,7 @@ void dispatch(const PrepareArguments& args, PreparePlan plan, int query_heads,
 
 template <bool Queries>
 void launch(const PrepareArguments& args, PreparePlan plan, KvCacheStorage storage,
-            CudaExecutionView execution, int query_heads = 0) {
+            CudaExecutionView execution, int query_heads) {
     switch (storage) {
     case KvCacheStorage::BFloat16:
         dispatch<KvCacheStorage::BFloat16, Queries>(args, plan, query_heads, execution.stream());
@@ -194,7 +194,9 @@ void launch_prepare_kv(const QsaKvProjectionView& projected,
                        CudaExecutionView execution) {
     const auto args =
         prepare_arguments(projected, parameters, batch, rope_positions, before, cache, records);
-    launch<false>(args, {true, parameters.rope_theta >= 1, false}, cache.main.storage, execution);
+    // The KV-only route has no query heads; geometry {0, kv_heads} selects the KV kernel.
+    launch<false>(args, {true, parameters.rope_theta >= 1, false}, cache.main.storage, execution,
+                  0);
 }
 
 } // namespace ninfer::ops::detail::qsa

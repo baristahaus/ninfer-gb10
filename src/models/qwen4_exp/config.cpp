@@ -133,6 +133,16 @@ TextConfig text_config(const Json& c) {
         (ple.embedding % ple.row_width ||
          std::uint64_t(ple.ngram_size - 1) * ple.heads_per_ngram != ple.embedding / ple.row_width))
         throw ArtifactError("PLE head geometry differs from its embedding width");
+    // The Flash Next 125B instance is the registered execution geometry. The 35B instance's
+    // HyperConnection (2048/256) and QSA (16/2) leaves are not ported yet; name the gap here
+    // instead of failing later inside an op's operand check.
+    if (out.hidden != 2560 || out.hc.lowrank != 320 || out.qsa.query_heads != 24 ||
+        out.qsa.kv_heads != 2)
+        throw ArtifactError(
+            "Qwen4Exp execution supports the Flash Next 125B instance (hidden 2560, HC lowrank "
+            "320, QSA 24/2); this artifact has hidden " + std::to_string(out.hidden) +
+            ", HC lowrank " + std::to_string(out.hc.lowrank) + ", QSA " +
+            std::to_string(out.qsa.query_heads) + "/" + std::to_string(out.qsa.kv_heads));
     return out;
 }
 

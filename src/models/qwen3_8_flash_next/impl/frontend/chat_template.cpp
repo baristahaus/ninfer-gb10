@@ -271,13 +271,17 @@ std::string tojson_text(const OrderedJson& value) {
         return rendered;
     }
     if (value.is_object()) {
+        // The artifact templates render tool JSON through HF's `tojson`, which sorts keys.
+        std::vector<std::string> keys;
+        keys.reserve(value.size());
+        for (auto it = value.begin(); it != value.end(); ++it) { keys.push_back(it.key()); }
+        std::sort(keys.begin(), keys.end());
         std::string rendered = "{";
-        std::size_t index    = 0;
-        for (auto it = value.begin(); it != value.end(); ++it, ++index) {
+        for (std::size_t index = 0; index < keys.size(); ++index) {
             if (index != 0) { rendered += ", "; }
-            rendered += OrderedJson(it.key()).dump();
+            rendered += OrderedJson(keys[index]).dump();
             rendered += ": ";
-            rendered += tojson_text(it.value());
+            rendered += tojson_text(value.at(keys[index]));
         }
         rendered += "}";
         return rendered;
@@ -651,10 +655,10 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
             const bool closes_group =
                 i + 1 == messages.size() || messages[i + 1].role != ChatRole::Tool;
             if (opens_group) { rendered.append_template("<|im_start|>user"); }
-            rendered.append_template("\n<tool_call>\n");
+            rendered.append_template("\n<tool_response>\n");
             resolve_part_boundaries(rendered.size());
             rendered.append(content);
-            rendered.append_template("\n</tool_call>");
+            rendered.append_template("\n</tool_response>");
             if (closes_group) { rendered.append_template("<|im_end|>\n"); }
             message_boundaries[i + 1U] = rendered.size();
             continue;
@@ -698,19 +702,17 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         rendered.append_template("<|im_start|>assistant\n");
         add_rewrite_execution_boundary();
         if (qwen4_template) {
-            // The Qwen4-35B template opens every assistant message with a bare `<tool_call>` and
-            // closes it with a bare `<tool_call>...</think>`; an off effort with no reasoning renders just the
+            // The Qwen4-35B template opens every assistant message with a bare `<think>` and
+            // closes it with a bare `</think>`; an off effort with no reasoning renders just the
             // open+close pair with nothing between.
-            rendered.append_template("<tool_call>");
+            rendered.append_template("<think>");
             if (!(qwen4_off && reasoning.text.empty())) {
                 rendered.append(reasoning);
-                rendered.append_template("<tool_call>...</think>");
-            } else {
-                rendered.append_template("<tool_call>...</think>");
             }
+            rendered.append_template("</think>");
             add_rewrite_execution_boundary();
         } else if (keep_thinking) {
-            rendered.append_template("<tool_call>\n");
+            rendered.append_template("<think>\n");
             add_rewrite_execution_boundary();
             rendered.append(reasoning);
             rendered.append_template(kCanonicalReasoningCloseSerialization);
@@ -754,19 +756,19 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         rendered.append_template("<|im_start|>assistant\n");
         add_rewrite_execution_boundary();
         if (qwen4_template) {
-            // The Qwen4-35B template always opens the generation turn with `<tool_call>`; an off
-            // effort immediately closes it so the model completes after `<tool_call>...</think>`.
-            rendered.append_template("<tool_call>");
+            // The Qwen4-35B template always opens the generation turn with `<think>`; an off
+            // effort immediately closes it so the model completes after `<think></think>`.
+            rendered.append_template("<think>");
             add_rewrite_execution_boundary();
             if (qwen4_off) {
-                rendered.append_template("<tool_call>...</think>");
+            rendered.append_template("</think>");
                 add_rewrite_execution_boundary();
             }
         } else if (options.enable_thinking) {
-            rendered.append_template("<tool_call>\n");
+            rendered.append_template("<think>\n");
             add_rewrite_execution_boundary();
         } else {
-            rendered.append_template("<tool_call>\n");
+            rendered.append_template("<think>\n");
             add_rewrite_execution_boundary();
             rendered.append_template(kCanonicalReasoningCloseSerialization);
             add_rewrite_execution_boundary();

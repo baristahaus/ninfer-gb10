@@ -1,5 +1,5 @@
 // Unit tests for the qwen3_8_flash_next compiled chat-template semantics: the
-// Qwen4-35B-A3B tokenizer-compat class (terse effort lines, unconditional `<tool_call>`
+// Qwen4-35B-A3B tokenizer-compat class (terse effort lines, unconditional `<think>`
 // assistant open, off-effort close, standalone tool blocks) and the unchanged
 // 125B reasoning-effort class beside it.
 #include "models/qwen3_8_flash_next/impl/frontend/chat_template.h"
@@ -30,12 +30,6 @@ const std::string& qwen4_35b_template_source() {
     return source;
 }
 
-const std::string& reasoning_effort_template_source() {
-    static const std::string source =
-        read_template_fixture(NINFER_SOURCE_DIR "/tools/chat_templates/qwen3_8.jinja");
-    return source;
-}
-
 fi::ChatMessage chat_message(ninfer::ChatRole role, std::string content) {
     fi::ChatMessage message;
     message.role = role;
@@ -58,12 +52,15 @@ int main() {
     const fi::ChatMessage user = chat_message(ninfer::ChatRole::User, "Hello");
     int failures               = 0;
     {
-        // Default: the terse high-effort line and the unconditional `<tool_call>` open.
+        // Default: the terse high-effort line and the unconditional `<think>` open.
         const auto rendered = compiled.render({user});
         failures += check(rendered.text ==
-                              "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n"
-                              "<|im_start|>user\nHello<|im_end|>\n"
-                              "<|im_start|>assistant\n<tool_call>",
+                              "<|im_start|>system\n"
+                              "Reasoning effort is set to high.<|im_end|>\n"
+                              "<|im_start|>user\n"
+                              "Hello<|im_end|>\n"
+                              "<|im_start|>assistant\n"
+                              "<think>",
                           "the Qwen4-35B template did not render its default effort prompt");
     }
     {
@@ -71,28 +68,33 @@ int main() {
         fi::ChatRenderOptions options;
         options.reasoning_effort = ninfer::ReasoningEffort::None;
         const auto rendered      = compiled.render({user}, options);
-        failures += check(rendered.text ==
-                              "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n"
-                              "<|im_start|>user\nHello<|im_end|>\n"
-                              "<|im_start|>assistant\n<tool_call><tool_call>...</think>",
+        failures += check(rendered.text == "<|im_start|>system\n"
+                              "Reasoning effort is set to off.<|im_end|>\n"
+                              "<|im_start|>user\n"
+                              "Hello<|im_end|>\n"
+                              "<|im_start|>assistant\n"
+                              "<think></think>",
                           "the Qwen4-35B off effort did not close the generation open");
     }
     {
         // Assistant history keeps the bare think tags; xhigh renders its own terse line.
-    {
         fi::ChatMessage assistant   = chat_message(ninfer::ChatRole::Assistant, "answer");
         assistant.reasoning_content = "why";
         fi::ChatRenderOptions options;
         options.reasoning_effort = ninfer::ReasoningEffort::XHigh;
         const auto rendered      = compiled.render({user, assistant}, options);
-        failures += check(rendered.text ==
-                              "<|im_start|>system\nReasoning effort is set to xhigh.<|im_end|>\n"
-                              "<|im_start|>user\nHello<|im_end|>\n"
-                              "<|im_start|>assistant\n<tool_call>why<tool_call>...</think>answer<|im_end|>\n"
-                              "<|im_start|>assistant\n<tool_call>",
+        failures += check(rendered.text == "<|im_start|>system\n"
+                              "Reasoning effort is set to xhigh.<|im_end|>\n"
+                              "<|im_start|>user\n"
+                              "Hello<|im_end|>\n"
+                              "<|im_start|>assistant\n"
+                              "<think>why</think>answer<|im_end|>\n"
+                              "<|im_start|>assistant\n"
+                              "<think>",
                           "the Qwen4-35B assistant history did not keep the bare think tags");
     }
-    // Tool results are their own `<|im_start|>tool` blocks, not grouped user turns.
+    {
+        // Tool results are their own `<|im_start|>tool` blocks, not grouped user turns.
         const auto rendered =
             compiled.render({user, chat_message(ninfer::ChatRole::Tool, "sunny")});
         failures += check(rendered.text.find("<|im_start|>tool\nsunny\n<|im_end|>\n") !=
@@ -103,11 +105,14 @@ int main() {
         // A leading system message stays its own block after the effort preamble.
         const auto rendered = compiled.render(
             {chat_message(ninfer::ChatRole::System, "be nice"), user});
-        failures += check(rendered.text ==
-                              "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n"
-                              "<|im_start|>system\nbe nice<|im_end|>\n"
-                              "<|im_start|>user\nHello<|im_end|>\n"
-                              "<|im_start|>assistant\n<tool_call>",
+        failures += check(rendered.text == "<|im_start|>system\n"
+                              "Reasoning effort is set to high.<|im_end|>\n"
+                              "<|im_start|>system\n"
+                              "be nice<|im_end|>\n"
+                              "<|im_start|>user\n"
+                              "Hello<|im_end|>\n"
+                              "<|im_start|>assistant\n"
+                              "<think>",
                           "the Qwen4-35B template did not keep the leading system block");
     }
     if (failures == 0) { std::cout << "OK chat template semantics\n"; }

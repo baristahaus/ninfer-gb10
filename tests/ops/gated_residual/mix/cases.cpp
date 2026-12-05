@@ -19,12 +19,13 @@ int run(Weights& weights, std::span<const float> catalog, std::span<const Column
     } else
         f.invoke(execution);
     ninfer::test::cuda_synchronize(execution.stream());
-    const auto label = std::string(name(weights.kind)) + " M=" + std::to_string(m) +
+    const auto label = std::string(name(weights.geometry)) + "/" + name(weights.kind) + " M=" +
+                       std::to_string(m) +
                        " pattern=" + std::to_string(int(weights.pattern)) +
                        " graph=" + std::to_string(captured);
     int failed       = verify(f, ref, label) + f.check(label);
     if (captured) {
-        const auto next     = input_catalog(weights.pattern, 1);
+        const auto next     = input_catalog(weights.geometry, weights.pattern, 1);
         const auto next_ref = reference(weights, next);
         f.upload(next, execution.stream());
         graph.launch(execution.stream());
@@ -45,6 +46,7 @@ void add_mix_cases(OpSuite& suite) {
         bool graph = false;
     };
 
+    for (Geometry geometry : {kHc2560, kHc2048})
     for (Kind kind : {Kind::Block, Kind::Final}) {
         for (auto pattern : {mix::Pattern::Dense, mix::Pattern::Zero, mix::Pattern::InjectionOnly,
                              mix::Pattern::RowMapping, mix::Pattern::Saturation}) {
@@ -55,9 +57,9 @@ void add_mix_cases(OpSuite& suite) {
                      {1,    2,    3,    4,    5,    16,   31,   32,   33,  63,   64,   65,   95,
                       96,   97,   127,  128,  129,  159,  160,  161,  191, 192,  193,  223,  224,
                       225,  255,  256,  257,  319,  320,  321,  383,  384, 385,  447,  448,  449,
-                      511,  512,  513,  671,  672,  673,  767,  768,  769, 1024, 1199, 1200, 1201,
-                      1359, 1360, 1361, 1536, 1631, 1632, 1633, 1792, 2048})
+                      511,  512,  513,  671, 672,  673,  767,  768,  769, 1024, 2048})
                     cases.push_back({m});
+                for (int m : boundaries(geometry, kind)) cases.push_back({m});
                 for (int m : {23, 24, 25, 575, 576, 577, 895, 896, 897, 1023, 1025, 1215, 1216,
                               1217, 2047, 2049, 4095, 4096, 4097})
                     cases.push_back({m});
@@ -73,14 +75,15 @@ void add_mix_cases(OpSuite& suite) {
             std::vector<OpCase> catalogue;
             for (auto c : cases)
                 catalogue.push_back(
-                    {std::string(mix::name(kind)) + "/pattern" + std::to_string(int(pattern)) +
+                    {std::string(mix::name(geometry)) + "/" + mix::name(kind) + "/pattern" +
+                         std::to_string(int(pattern)) +
                          "/m" + std::to_string(c.columns) + (c.graph ? "/graph" : "/eager"),
                      {{"execution", c.graph ? "graph" : "eager"}}});
             suite.add(std::move(catalogue), [=](auto selected) {
-                Weights weights(kind, pattern);
-                const auto input   = input_catalog(pattern);
+                Weights weights(geometry, kind, pattern);
+                const auto input   = input_catalog(geometry, pattern);
                 const auto catalog = std::span{input}.first(
-                    pattern == mix::Pattern::Dense ? input.size() : 3 * kTotal);
+                    pattern == mix::Pattern::Dense ? input.size() : std::size_t(3) * geometry.total());
                 const auto ref       = mix::reference(weights, catalog);
                 const auto execution = cuda_environment().context.execution_view();
                 int failures         = 0;

@@ -6,13 +6,14 @@
 #include <cuda_bf16.h>
 
 namespace ninfer::ops::detail::hc::mix::bf16 {
-template <Kind Form>
+template <class Geometry, Kind Form>
 struct DownOutput {
     __nv_bfloat16* activation;
     float* injection;
 
     // Public FP32 injection uses expf sigmoid; BF16 mixing uses the tanh approximation.
     __device__ __forceinline__ void store(int row, int token, float dot) const {
+        constexpr int kRank = Geometry::kRank, kStreams = Geometry::kStreams;
         if constexpr (Form == Kind::Block) {
             if (row >= kRank) {
                 injection[std::int64_t(token) * kStreams + row - kRank] =

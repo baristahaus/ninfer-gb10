@@ -17,12 +17,13 @@ struct Layout {
     std::size_t bytes;
 };
 
-inline Layout layout(Kind kind, std::int32_t columns, int splits) {
+inline Layout layout(Shape shape, Kind kind, std::int32_t columns, int splits) {
     LayoutBuilder b;
-    const auto u = b.add(common::operand::bytes(std::uint64_t(kRank) * columns, 2, "hc_mix"), 256,
-                         "HC low-rank activation");
-    const auto temporary_bytes =
-        splits == 1 ? 0 : std::uint64_t(down_rows(kind)) * columns * splits * 4;
+    const auto u = b.add(common::operand::bytes(std::uint64_t(shape.rank) * columns, 2, "hc_mix"),
+                         256, "HC low-rank activation");
+    const auto temporary_bytes = splits == 1
+                                     ? 0
+                                     : std::uint64_t(down_rows(shape, kind)) * columns * splits * 4;
     LayoutRegion temporary;
     if (temporary_bytes)
         temporary =

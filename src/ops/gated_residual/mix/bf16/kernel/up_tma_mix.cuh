@@ -6,9 +6,12 @@
 #include <type_traits>
 
 namespace ninfer::ops::detail::hc::mix::bf16 {
+template <class Geometry>
 struct StripedTmaWeightAccess {
     template <class Schedule>
     static CUtensorMap map(const Bf16A16Operands& p) {
+        constexpr int kWidth = Geometry::kWidth, kRank = Geometry::kRank,
+                      kResidualWidth = Geometry::kResidualWidth;
         if (p.rows != kResidualWidth || p.k != kRank)
             throw std::invalid_argument("hc_mix: invalid native striped Up geometry");
         CUtensorMap result{};
@@ -30,6 +33,7 @@ struct StripedTmaWeightAccess {
     template <class Schedule>
     __device__ __forceinline__ static void load(void* destination, const CUtensorMap* map,
                                                 int k_sector, int row, std::uint64_t* barrier) {
+        constexpr int kStreams = Geometry::kStreams;
         asm volatile("cp.async.bulk.tensor.4d.shared::cta.global.tile.mbarrier::complete_tx::bytes "
                      "[%0], [%1, {%2, %3, %4, %5}], [%6];"
                      :
@@ -39,6 +43,7 @@ struct StripedTmaWeightAccess {
     }
 };
 
+template <class Geometry>
 struct TmaMixEpilogue {
     static constexpr bool kTmaCollective = true;
     const __nv_bfloat16* normalized;
@@ -51,6 +56,8 @@ struct TmaMixEpilogue {
                                                 float (&accum)[S::kMmaRows][S::kMmaTokens][4],
                                                 int row_begin, int token_begin, int,
                                                 int tokens) const {
+        constexpr int kWidth = Geometry::kWidth, kStreams = Geometry::kStreams,
+                      kResidualWidth = Geometry::kResidualWidth;
         constexpr int Features = S::kBlockRows / kStreams, Tokens = S::kBlockTokens,
                       Rows = S::kBlockRows;
         const int tid = threadIdx.x - S::kProducerThreads, warp = tid / 32, lane = tid % 32;
@@ -110,6 +117,7 @@ struct TmaMixEpilogue {
     }
 };
 
+template <class Geometry>
 struct TmaPrefetchedMixEpilogue {
     static constexpr bool kTmaCollective = true;
     const __nv_bfloat16* normalized;
@@ -129,6 +137,8 @@ struct TmaPrefetchedMixEpilogue {
                                                 float (&accum)[S::kMmaRows][S::kMmaTokens][4],
                                                 int row_begin, int token_begin, int, int tokens,
                                                 const Prepared& saved = nullptr) const {
+        constexpr int kWidth = Geometry::kWidth, kStreams = Geometry::kStreams,
+                      kResidualWidth = Geometry::kResidualWidth;
         constexpr int Features = S::kBlockRows / kStreams, Tokens = S::kBlockTokens,
                       Rows = S::kBlockRows;
         const int tid = threadIdx.x - S::kProducerThreads, warp = tid / 32, lane = tid % 32;
@@ -214,10 +224,16 @@ struct TmaPrefetchedMixEpilogue {
     }
 };
 
-struct TmaEarlyMixEpilogue : TmaPrefetchedMixEpilogue {
+template <class Geometry>
+struct TmaEarlyMixEpilogue : TmaPrefetchedMixEpilogue<Geometry> {
+    using Base = TmaPrefetchedMixEpilogue<Geometry>;
+    template <class S>
+    using PreparedInputs = typename Base::template PreparedInputs<S>;
     template <class S, bool FullTokens>
     __device__ __forceinline__ PreparedInputs<S> prepare_tile(int row_begin, int token_begin, int,
                                                               int tokens) const {
+        constexpr int kWidth = Geometry::kWidth, kStreams = Geometry::kStreams,
+                      kResidualWidth = Geometry::kResidualWidth;
         constexpr int Features = S::kBlockRows / kStreams, Rows = S::kBlockRows,
                       Tokens = S::kBlockTokens;
         PreparedInputs<S> result{};
@@ -229,7 +245,7 @@ struct TmaEarlyMixEpilogue : TmaPrefetchedMixEpilogue {
                 if (FullTokens || token_begin + t < tokens) {
                     const int stream = r / Features, feature = row_begin / kStreams + r % Features;
                     result.words[i] = common::load_vec<uint4>(
-                        normalized + std::int64_t(token_begin + t) * kResidualWidth +
+                        this->normalized + std::int64_t(token_begin + t) * kResidualWidth +
                         stream * kWidth + feature);
                 }
             }

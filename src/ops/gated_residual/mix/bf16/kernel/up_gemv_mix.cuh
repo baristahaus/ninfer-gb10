@@ -6,10 +6,13 @@
 
 namespace ninfer::ops::detail::hc::mix::bf16 {
 
-// Eight lanes cover one native 320-element row without a padded tensor-core tile.
+// Eight lanes cover one native low-rank row without a padded tensor-core tile.
 // Each group finishes all four streams locally, including the final mean.
+template <class Geometry>
 __global__ __launch_bounds__(128) void up_gemv_mix_kernel(Operands o,
                                                           const __nv_bfloat16* activation) {
+    constexpr int kRank = Geometry::kRank, kWidth = Geometry::kWidth,
+                  kStreams = Geometry::kStreams;
     constexpr int Group = 8, Features = 16;
     const int d    = int(blockIdx.x) * Features + int(threadIdx.x) / Group;
     const int lane = threadIdx.x % Group;

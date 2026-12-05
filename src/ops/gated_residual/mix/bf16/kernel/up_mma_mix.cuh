@@ -5,17 +5,19 @@
 #include "ops/linear/kernels/bf16/bf16_mma_common.cuh"
 
 namespace ninfer::ops::detail::hc::mix::bf16 {
-template <int Features, int Tokens>
+template <class Geometry, int Features, int Tokens>
 using FoldedUpSchedule =
-    Bf16A16MmaSchedule<kStreams * Features, Tokens, 64, 16, 8, 3, 1, Cache::cg, Cache::cg,
-                       Bf16MmaFragmentPipeline::PingPong, Bf16MmaRaster::TokenFast>;
+    Bf16A16MmaSchedule<Geometry::kStreams * Features, Tokens, 64, 16, 8, 3, 1, Cache::cg,
+                       Cache::cg, Bf16MmaFragmentPipeline::PingPong, Bf16MmaRaster::TokenFast>;
 
 // Native rows s*H+d are gathered into four shared tiles. One CTA owns the complete four-stream
 // projection/mixing result. No weight repacking, global logits, contributions, or atomics.
-template <int Features, int Tokens>
-__launch_bounds__(FoldedUpSchedule<Features, Tokens>::kThreads) __global__
+template <class Geometry, int Features, int Tokens>
+__launch_bounds__(FoldedUpSchedule<Geometry, Features, Tokens>::kThreads) __global__
     void up_mma_mix_kernel(Operands o, const __nv_bfloat16* activation, int token_offset) {
-    using S          = FoldedUpSchedule<Features, Tokens>;
+    constexpr int kWidth = Geometry::kWidth, kRank = Geometry::kRank,
+                  kStreams = Geometry::kStreams, kResidualWidth = Geometry::kResidualWidth;
+    using S          = FoldedUpSchedule<Geometry, Features, Tokens>;
     constexpr int BK = S::kBlockK, Rows = kStreams * Features, Stages = S::kStages;
     static_assert(kWidth % Features == 0 && S::kMmaRows == 1 && S::kMmaTokens == 1);
     const int feature_tiles = kWidth / Features;

@@ -20,42 +20,48 @@ inline Weight bf16_weight(const DeviceBuffer& buffer, int n, int k) {
 
 // The represented weights remain resident while M varies, as they do in a Program.
 struct MixWeights {
-    explicit MixWeights(Op form)
-        : op(form),
-          down(make_bf16(
-              std::size_t(kRank + (op == Op::BlockMix ? kStreams : 0)) * kWidth * kStreams, 6203,
-              -std::sqrt(3.F / (kWidth * kStreams)), std::sqrt(3.F / (kWidth * kStreams)))),
-          up(make_bf16(std::size_t(kWidth) * kStreams * kRank, 6207, -4.F * std::sqrt(3.F / kRank),
-                       4.F * std::sqrt(3.F / kRank))),
-          wd(bf16_weight(down, kRank + (op == Op::BlockMix ? kStreams : 0), kWidth * kStreams)),
-          wu(bf16_weight(up, kWidth * kStreams, kRank)) {}
+    MixWeights(Op form, Geometry g)
+        : op(form), geometry(g),
+          down(make_bf16(std::size_t(geometry.rank + (op == Op::BlockMix ? kStreams : 0)) *
+                             geometry.width * kStreams,
+                         6203, -std::sqrt(3.F / (geometry.width * kStreams)),
+                         std::sqrt(3.F / (geometry.width * kStreams)))),
+          up(make_bf16(std::size_t(geometry.width) * kStreams * geometry.rank, 6207,
+                       -4.F * std::sqrt(3.F / geometry.rank), 4.F * std::sqrt(3.F / geometry.rank))),
+          wd(bf16_weight(down, geometry.rank + (op == Op::BlockMix ? kStreams : 0),
+                         geometry.width * kStreams)),
+          wu(bf16_weight(up, geometry.width * kStreams, geometry.rank)) {}
 
     Op op;
+    Geometry geometry;
     DeviceBuffer down, up;
     Weight wd, wu;
 };
 
 struct MixFixture {
     MixFixture(const Options& options, int tokens, const MixWeights& resident)
-        : weights(resident), op(options.op), m(columns(tokens, options.batch)),
-          input(make_bf16(std::size_t(kWidth) * kStreams * m, 6201, -1.F, 1.F)),
-          output(make_zeros(std::size_t(kWidth) * m * sizeof(__nv_bfloat16))),
+        : weights(resident), op(options.op), geometry(resident.geometry),
+          m(columns(tokens, options.batch)),
+          input(make_bf16(std::size_t(geometry.width) * kStreams * m, 6201, -1.F, 1.F)),
+          output(make_zeros(std::size_t(geometry.width) * m * sizeof(__nv_bfloat16))),
           injection(op == Op::BlockMix ? make_zeros(std::size_t(kStreams) * m * sizeof(float))
                                        : DeviceBuffer{}),
-          z(input.span(), DType::BF16, {kWidth, kStreams, m}),
-          x(output.span(), DType::BF16, {kWidth, m}),
+          z(input.span(), DType::BF16, {geometry.width, kStreams, m}),
+          x(output.span(), DType::BF16, {geometry.width, m}),
           j(injection.size() ? Tensor(injection.span(), DType::FP32, {kStreams, m}) : Tensor{}),
-          capacity(op == Op::BlockMix ? ops::hc_mix_workspace_capacity_bytes(
-                                            ops::HcMixWeights{weights.wd, weights.wu}, m, m)
-                                      : ops::hc_mix_workspace_capacity_bytes(
-                                            ops::HcFinalMixWeights{weights.wd, weights.wu}, m, m)),
+          capacity(op == Op::BlockMix
+                       ? ops::hc_mix_workspace_capacity_bytes(
+                             ops::HcBf16MixWeights{weights.wd, weights.wu}, m, m)
+                       : ops::hc_mix_workspace_capacity_bytes(
+                             ops::HcBf16FinalMixWeights{weights.wd, weights.wu}, m, m)),
           arena_storage(make_buffer(capacity)), arena(arena_storage.span()) {}
 
     void launch(CudaExecutionView execution) {
         if (op == Op::BlockMix)
-            ops::hc_mix(z, ops::HcMixWeights{weights.wd, weights.wu}, arena, x, j, execution);
+            ops::hc_mix(z, ops::HcBf16MixWeights{weights.wd, weights.wu}, arena, x, j, execution);
         else
-            ops::hc_mix(z, ops::HcFinalMixWeights{weights.wd, weights.wu}, arena, x, execution);
+            ops::hc_mix(z, ops::HcBf16FinalMixWeights{weights.wd, weights.wu}, arena, x,
+                        execution);
     }
 
     void restore(CudaExecutionView) {}
@@ -66,6 +72,7 @@ struct MixFixture {
 
     const MixWeights& weights;
     Op op;
+    Geometry geometry;
     int m;
     DeviceBuffer input;
     DeviceBuffer output;

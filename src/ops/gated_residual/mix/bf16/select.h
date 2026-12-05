@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ops/gated_residual/mix/bf16/operands.h"
+#include "ops/gated_residual/mix/bf16/workspace.h"
 
 namespace ninfer::ops::detail::hc::mix::bf16 {
 enum class Down {
@@ -50,5 +51,23 @@ constexpr int split_factor(Down down) {
     }
 }
 
-Plan select_plan(Kind kind, std::int32_t columns);
+// One geometry's instantiation in this target: its route table and its compiled kernels.
+struct Implementation {
+    Shape shape;
+    Plan (*select)(Kind, std::int32_t columns);
+    void (*launch)(Kind, Operands, Plan, Scratch, CudaExecutionView);
+};
+
+// The geometries this target instantiates. A shape with no entry throws rather than
+// falling back to another geometry's routes or kernels.
+const Implementation& implementation(Shape shape);
+
+inline const Implementation& implementation(Weights weights) {
+    return implementation(resolve(weights));
+}
+
+// Production route for one geometry and token extent.
+inline Plan select_plan(Shape shape, Kind kind, std::int32_t columns) {
+    return implementation(shape).select(kind, columns);
+}
 } // namespace ninfer::ops::detail::hc::mix::bf16

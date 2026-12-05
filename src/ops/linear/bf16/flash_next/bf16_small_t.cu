@@ -47,6 +47,9 @@ constexpr auto make_flash_launchers() {
     using NAME##Geometry              = Bf16GemvGeometry<(N), (K)>;                                \
     constexpr auto k##NAME##Launchers = make_flash_launchers<NAME##Geometry>();
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(HcDown, 320, 10240)
+// The Qwen4-35B-A3B HyperConnection pair: [rank, hidden*kStreams] and its transpose.
+NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(HcDown2048, 256, 8192)
+NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(HcUp2048, 8192, 256)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(HcUp, 10240, 320)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(PleProjection, 10240, 2048)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(QsaQueryGate, 12288, 2560)
@@ -73,6 +76,7 @@ NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(LmHeadK2048, 248320, 2048)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(ProposalTail, 117248, 2560)
 #undef NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS
 
+template <class Geometry>
 struct HcDownSiluOutput {
     __nv_bfloat16* data;
 
@@ -80,32 +84,36 @@ struct HcDownSiluOutput {
         // Preserve the explicit BF16 projection boundary owned by HyperConnection before
         // applying its scaled SiLU activation.
         const float represented = __bfloat162float(__float2bfloat16_rn(value)) * 0.25F;
-        data[static_cast<std::int64_t>(token) * HcDownGeometry::kOutputRows + row] =
+        data[static_cast<std::int64_t>(token) * Geometry::kOutputRows + row] =
             __float2bfloat16_rn(represented / (1.0F + expf(-represented)));
     }
 };
 
-template <int ActiveTokens>
+template <class Geometry, int ActiveTokens>
 void launch_hc_down_silu_exact(const Tensor& x, const Weight& weight, Tensor& out,
                                cudaStream_t stream) {
     using Schedule =
-        typename Bf16LinearSmallTProductionSchedule<HcDownGeometry, ActiveTokens>::Type;
-    constexpr int kBlocks = HcDownGeometry::kOutputRows / Schedule::kRowsPerCta;
-    bf16_small_t_inner_kernel<HcDownGeometry, ActiveTokens, Schedule>
+        typename Bf16LinearSmallTProductionSchedule<Geometry, ActiveTokens>::Type;
+    constexpr int kBlocks = Geometry::kOutputRows / Schedule::kRowsPerCta;
+    bf16_small_t_inner_kernel<Geometry, ActiveTokens, Schedule>
         <<<kBlocks, Schedule::kThreads, 0, stream>>>(
             static_cast<const __nv_bfloat16*>(x.data),
             static_cast<const __nv_bfloat16*>(weight.qdata),
-            HcDownSiluOutput{static_cast<__nv_bfloat16*>(out.data)});
+            HcDownSiluOutput<Geometry>{static_cast<__nv_bfloat16*>(out.data)});
     CUDA_CHECK(cudaGetLastError());
 }
 
-template <std::size_t... Offsets>
+template <class Geometry, std::size_t... Offsets>
 constexpr auto make_hc_down_silu_launchers(std::index_sequence<Offsets...>) {
     return std::array<Bf16Launch, sizeof...(Offsets)>{
-        &launch_hc_down_silu_exact<kBf16SmallTMinTokens + static_cast<int>(Offsets)>...};
+        &launch_hc_down_silu_exact<Geometry, kBf16SmallTMinTokens + static_cast<int>(Offsets)>...};
 }
 
-constexpr auto kHcDownSiluLaunchers = make_hc_down_silu_launchers(
+// The fused down+SiLU family follows the state geometry, so each instantiated HyperConnection
+// down projection has its own T=1..16 table.
+constexpr auto kHcDownSiluLaunchers = make_hc_down_silu_launchers<HcDownGeometry>(
+    std::make_index_sequence<kFlashNextSmallTMax - kBf16SmallTMinTokens + 1>{});
+constexpr auto kHcDown2048SiluLaunchers = make_hc_down_silu_launchers<HcDown2048Geometry>(
     std::make_index_sequence<kFlashNextSmallTMax - kBf16SmallTMinTokens + 1>{});
 
 template <int ActiveTokens>
@@ -169,6 +177,8 @@ void launch_bf16_small_t(const Tensor& x, const Weight& weight, Tensor& out, cud
         return;                                                                                    \
     }
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(HcDown)
+    NINFER_FLASH_NEXT_SMALL_T_DISPATCH(HcDown2048)
+    NINFER_FLASH_NEXT_SMALL_T_DISPATCH(HcUp2048)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(HcUp)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(PleProjection)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(QsaQueryGate)
@@ -197,12 +207,21 @@ void launch_bf16_small_t(const Tensor& x, const Weight& weight, Tensor& out, cud
 
 void launch_bf16_hc_down_silu_small_t(const Tensor& x, const Weight& weight, Tensor& out,
                                       cudaStream_t stream) {
-    if (x.ne[1] < kBf16SmallTMinTokens || x.ne[1] > kFlashNextSmallTMax ||
-        weight.n != HcDownGeometry::kOutputRows || weight.k != HcDownGeometry::kInputRows) {
+    if (x.ne[1] < kBf16SmallTMinTokens || x.ne[1] > kFlashNextSmallTMax) {
         throw std::invalid_argument("BF16 HyperConnection down-SiLU: unsupported exact problem");
     }
     const std::size_t index = static_cast<std::size_t>(x.ne[1] - kBf16SmallTMinTokens);
-    kHcDownSiluLaunchers[index](x, weight, out, stream);
+    if (weight.n == HcDownGeometry::kOutputRows && weight.k == HcDownGeometry::kInputRows) {
+        return kHcDownSiluLaunchers[index](x, weight, out, stream);
+    }
+    if (weight.n == HcDown2048Geometry::kOutputRows &&
+        weight.k == HcDown2048Geometry::kInputRows) {
+        return kHcDown2048SiluLaunchers[index](x, weight, out, stream);
+    }
+    throw std::invalid_argument(
+        "BF16 HyperConnection down-SiLU: unsupported exact problem (n=" +
+        std::to_string(weight.n) + ", k=" + std::to_string(weight.k) +
+        "); this route has (320, 10240) and (256, 8192)");
 }
 
 } // namespace ninfer::ops::detail::flash_next

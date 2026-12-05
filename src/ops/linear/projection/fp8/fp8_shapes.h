@@ -25,6 +25,7 @@ extern const Fp8LinearShape kFp8N248320K2560;
 extern const Fp8LinearShape kFp8N248320K2048;
 extern const Fp8LinearShape kFp8ProjN12288K2560;
 extern const Fp8LinearShape kFp8ProjN10240K320;
+extern const Fp8LinearShape kFp8ProjN8192K256;  // Qwen4-35B-A3B HyperConnection up
 extern const Fp8LinearShape kFp8ProjN2560K640;
 
 // The sharded shapes of the 27B's FP8 parameters at tensor-parallel width 2, one per fused op view.

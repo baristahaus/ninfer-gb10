@@ -27,6 +27,8 @@ struct TextConfig {
     static constexpr int output_rows              = 248320;
     static constexpr int token_domain             = 248320;
     static constexpr int residual_width           = hidden * 4;
+    // HyperConnection low-rank width: the Down matrix has this many rows.
+    static constexpr int hc_rank                  = 256;
     static constexpr int ple_width                = 128;
     static constexpr int ple_rows                 = 160003584;
     static constexpr int ple_shards               = 128;

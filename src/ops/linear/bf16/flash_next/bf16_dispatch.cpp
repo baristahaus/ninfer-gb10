@@ -12,6 +12,8 @@ namespace ninfer::ops::detail::flash_next {
 Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t) {
     const bool flash_next_problem =
         (n == 320 && k == 10240) || (n == 48 && k == 2560) || (n == 10240 && k == 320) ||
+        // The Qwen4-35B-A3B HyperConnection down/up pair on the same routes.
+        (n == 256 && k == 8192) || (n == 8192 && k == 256) ||
         (n == 12288 && k == 2560) || (n == 512 && k == 2560) || (n == 128 && k == 2560) ||
         (n == 256 && k == 2560) || (n == 1024 && k == 2560) || (n == 2560 && k == 12800) ||
 (n == 10240 && k == 2048) ||

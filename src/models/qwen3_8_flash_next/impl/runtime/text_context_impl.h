@@ -1613,7 +1613,7 @@ TextContext::prefill_impl(std::span<const int> ids, const TextPrefill* text_pref
         std::vector<std::int32_t> represented(extent);
         std::copy_n(complete_ids.data(), extent, represented.data());
         ple_ids.resize(extent);
-        qwen3_8_flash_next::compute_ple_ids(represented, ple_ids);
+        qwen3_8_flash_next::compute_ple_ids(represented, ple_ids, weights_.ple_hash);
     }
     const bool prepare_mtp_prompt = mtp_enabled() && io_.mtp.has_value();
     if (prepare_mtp_prompt &&
@@ -1700,12 +1700,18 @@ TextContext::prefill_impl(std::span<const int> ids, const TextPrefill* text_pref
             }
             if constexpr (Tap::enabled) { tap.begin(x); }
 #ifdef NINFER_QWEN38_FLASH_NEXT
-            std::vector<std::byte> gathered(static_cast<std::size_t>(len) * TextConfig::hidden);
-            qwen3_8_flash_next::gather_ple_fp8(
+            constexpr auto ple_stage_bytes = static_cast<std::size_t>(
+                qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width));
+            std::vector<std::byte> gathered(static_cast<std::size_t>(len) * ple_stage_bytes);
+            qwen3_8_flash_next::gather_ple(
                 *weights_.ple_table,
                 std::span<const qwen3_8_flash_next::PleIds>(ple_ids).subspan(prompt_t0, len),
-                gathered);
-            Tensor gathered_device = work_.alloc(DType::FP8_E4M3FN, {TextConfig::hidden, len});
+                gathered,
+                qwen3_8_flash_next::PleTableGeometry{
+                    static_cast<std::uint64_t>(TextConfig::ple_rows), TextConfig::ple_width});
+            Tensor gathered_device = work_.alloc(
+                qwen3_8_flash_next::ple_stage_dtype(TextConfig::ple_width),
+                {TextConfig::hidden, len});
             CUDA_CHECK(cudaMemcpyAsync(gathered_device.data, gathered.data(), gathered.size(),
                                        cudaMemcpyHostToDevice, s));
             ScopedPositions scoped_ple(active_ple_embeddings_, gathered_device);

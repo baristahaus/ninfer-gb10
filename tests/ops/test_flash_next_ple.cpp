@@ -212,7 +212,7 @@ int run(bool fork) {
         .embedding_scale = Tensor(d_scale.data(), ninfer::test::cuda_environment().context.device(),
                                   DType::BF16, {1}),
     };
-    MemoryArena workspace(ops::flash_next_ple_workspace_capacity_bytes(kTokens));
+    MemoryArena workspace(ops::flash_next_ple_workspace_capacity_bytes(kTokens, kHidden));
     ops::flash_next_ple(hyper_tensor, gathered_tensor, weights, state_tensor,
                         destination_state_tensor, output_tensor, workspace, nullptr);
     cuda_synchronize();

@@ -90,17 +90,21 @@ bool mtp_frame_matches(const qwen3_8_flash_next::MtpDecodeIngress& host,
 }
 
 void bind_ple_stage(const std::optional<qwen3_8_flash_next::PleGatherStage>& stage,
+                    const qwen3_8_flash_next::PleHashControls& controls,
                     schedule::MtpBatchContext& state) noexcept {
     if (!stage) { return; }
     state.ple_stage_mailbox = stage->mailbox();
     state.ple_stage_staging = stage->staging();
+    state.ple_hash          = &controls;
 }
 
 void bind_ple_stage(const std::optional<qwen3_8_flash_next::PleGatherStage>& stage,
+                    const qwen3_8_flash_next::PleHashControls& controls,
                     schedule::DFlashBatchContext& state) noexcept {
     if (!stage) { return; }
     state.ple_stage_mailbox = stage->mailbox();
     state.ple_stage_staging = stage->staging();
+    state.ple_hash          = &controls;
 }
 
 std::uint32_t kv_pages_for_frontier(std::uint32_t frontier) noexcept {
@@ -1116,7 +1120,10 @@ ProgramImplCore::ProgramImplCore(const LoadedModelData& model_in, const Sequence
         if (model.ple_table == nullptr) {
             throw std::logic_error("Flash-Next MTP rounds require the PLE table");
         }
-        ple_gather_stage.emplace(*model.ple_table);
+        ple_gather_stage.emplace(
+            *model.ple_table,
+            qwen3_8_flash_next::PleTableGeometry{static_cast<std::uint64_t>(TextConfig::ple_rows),
+                                                 TextConfig::ple_width});
     }
 #endif
     if (plan.persistent.flash_ple_records) {
@@ -11727,7 +11734,7 @@ void ProgramImplCore::prepare_graphs() {
                                             *mtp_host_egress,
                                             state_images->continuation_hidden_store(),
                                             flash_decode_ple ? &*flash_decode_ple : nullptr};
-        bind_ple_stage(ple_gather_stage, mtp_state);
+        bind_ple_stage(ple_gather_stage, model.ple_hash, mtp_state);
         const GraphExecutionProfile code_warm = planned_profiles.front();
         prepare_representative(code_warm.min, 1);
         device.synchronize();
@@ -11776,7 +11783,7 @@ void ProgramImplCore::prepare_graphs() {
                                                       state_images->continuation_hidden_store(),
                                                       flash_decode_ple ? &*flash_decode_ple
                                                                        : nullptr};
-            bind_ple_stage(ple_gather_stage, dflash_state);
+            bind_ple_stage(ple_gather_stage, model.ple_hash, dflash_state);
             const GraphExecutionProfile code_warm = batch_one_profiles.front();
             const ops::CausalAttentionExecutionEnvelope code_warm_target{
                 1, static_cast<std::uint32_t>(std::min<std::uint64_t>(
@@ -12506,19 +12513,28 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             std::copy(sequence.ledger.end() - static_cast<std::ptrdiff_t>(suffix_size),
                       sequence.ledger.end(), suffix.begin());
             std::vector<qwen3_8_flash_next::PleIds> ids(suffix_size);
-            qwen3_8_flash_next::compute_ple_ids(suffix, ids);
-            auto* ple_bytes = static_cast<std::byte*>(flash_ple_host->data()) + row * TextConfig::hidden;
-            qwen3_8_flash_next::gather_ple_fp8(
+            qwen3_8_flash_next::compute_ple_ids(suffix, ids, model.ple_hash);
+            auto* ple_bytes = static_cast<std::byte*>(flash_ple_host->data()) +
+                              row * qwen3_8_flash_next::ple_stage_bytes_per_token(
+                                        TextConfig::ple_width);
+            qwen3_8_flash_next::gather_ple(
                 *model.ple_table,
                 std::span<const qwen3_8_flash_next::PleIds>(ids).subspan(suffix_size - 1U, 1U),
-                std::span<std::byte>(ple_bytes, TextConfig::hidden));
+                std::span<std::byte>(
+                    ple_bytes,
+                    qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width)),
+                qwen3_8_flash_next::PleTableGeometry{
+                    static_cast<std::uint64_t>(TextConfig::ple_rows), TextConfig::ple_width});
 #endif
             materialize_sequence_kv(sequence, frontier + 1, 0);
         }
 
 #ifdef NINFER_QWEN38_FLASH_NEXT
         CUDA_CHECK(cudaMemcpyAsync(flash_decode_ple->data, flash_ple_host->data(),
-                                   lanes.size() * TextConfig::hidden, cudaMemcpyHostToDevice, device.stream()));
+                                   lanes.size() *
+                                       qwen3_8_flash_next::ple_stage_bytes_per_token(
+                                           TextConfig::ple_width),
+                                   cudaMemcpyHostToDevice, device.stream()));
 #endif
 
         schedule::OrdinaryBatchContext schedule_state{
@@ -12891,7 +12907,7 @@ ProgramImplCore::decode_mtp_batch(std::span<const std::uint32_t> lanes,
         schedule_state.pending_snapshot = &*replay_snapshot;
         schedule_state.pending_fold_rows =
             any_deferred ? static_cast<std::int32_t>(lanes.size()) : 0;
-        bind_ple_stage(ple_gather_stage, schedule_state);
+        bind_ple_stage(ple_gather_stage, model.ple_hash, schedule_state);
         mark_workspace_usage(workspace_plan.mtp_round);
         if (ple_gather_stage) { ple_gather_stage->begin_round(); }
         schedule::mtp_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),
@@ -13118,7 +13134,7 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
             *dflash_host_egress,
             state_images->continuation_hidden_store(),
             flash_decode_ple ? &*flash_decode_ple : nullptr};
-        bind_ple_stage(ple_gather_stage, schedule_state);
+        bind_ple_stage(ple_gather_stage, model.ple_hash, schedule_state);
 
         mark_workspace_usage(workspace_plan.dflash_round);
         schedule::dflash_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),

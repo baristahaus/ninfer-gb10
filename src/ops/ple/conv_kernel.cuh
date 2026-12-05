@@ -131,7 +131,7 @@ __global__ void conv_add_tiled_kernel(const __grid_constant__ ConvArguments a) {
 // same words are written to updated and retained in registers for the reduction.
 template <int Block, int Width, bool WithConv>
 __global__ void conv_norm_kernel(const __grid_constant__ ConvArguments a) {
-    constexpr int kMaxItems = (2560 + 255) / 256;
+    constexpr int kMaxItems = (kMaximumFeatures + Block * Width - 1) / (Block * Width);
     const int items = (a.features + Block * Width - 1) / (Block * Width);
     __shared__ float sums[Block / 32];
     __shared__ float inverse;

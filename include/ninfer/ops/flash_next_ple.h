@@ -24,22 +24,29 @@ struct FlashNextPleWeights {
     Tensor embedding_scale;
 };
 
-[[nodiscard]] std::size_t flash_next_ple_workspace_capacity_bytes(std::int32_t tokens);
+[[nodiscard]] std::size_t flash_next_ple_workspace_capacity_bytes(std::int32_t tokens,
+                                                                  std::int32_t hidden);
 
-// Exact Qwen3.8 Flash-Next PLE transform. `gathered` (BF16, values without the embedding scale)
-// contains the 16 selected
-// 160-element table rows flattened to [2560,T]. The table itself remains file-backed.
-// The convolution history is BF16 [10240,9], oldest to newest: the transform reads
-// `source_state` and writes the history after the last token to `destination_state`. The two
-// may be the same tensor (in-place continuation); distinct tensors must not overlap, and
-// `source_state` is then left unchanged (a StateImage fork continuing from a checkpoint).
+// Exact Flash-Next-family PLE transform, instantiated for the two supported table
+// geometries and dispatched on the hyper-state width: the Qwen3.8 Flash-Next 125B
+// geometry (16 selected 160-element rows flattened to [2560,T], hyper [10240,*]) and the
+// Qwen4-35B geometry (16 selected 128-element rows flattened to [2048,T], hyper
+// [8192,*]). The table itself remains file-backed; `gathered` carries the package's
+// staged row representation: FP8_E4M3FN codes dequantized here with
+// `weights.embedding_scale` (FP8/NVFP4 tables), or final BF16 words already decoded
+// through the NF4 disk table's per-shard LUT, in which case `weights.embedding_scale`
+// is null. The convolution history is BF16 [4*hidden,9], oldest to newest: the transform
+// reads `source_state` and writes the history after the last token to `destination_state`.
+// The two may be the same tensor (in-place continuation); distinct tensors must not
+// overlap, and `source_state` is then left unchanged (a StateImage fork continuing from
+// a checkpoint).
 void flash_next_ple(const Tensor& hyper, const Tensor& gathered, const FlashNextPleWeights& weights,
                     const Tensor& source_state, Tensor& destination_state, Tensor& destination,
                     MemoryArena& workspace, cudaStream_t stream,
                     Bf16GemmContext* bf16_gemm = nullptr);
 
 // Exact-B selected-slot transition. Inputs and output are flattened [rows,W,B]; state is
-// [10240,9,Slots]. Each row reads source_slots[b] and publishes its final valid state to
+// [4*hidden,9,Slots]. Each row reads source_slots[b] and publishes its final valid state to
 // destination_slots[b].
 void flash_next_ple_batch_update(const Tensor& hyper, const Tensor& gathered,
                                  const FlashNextPleWeights& weights, Tensor& states,

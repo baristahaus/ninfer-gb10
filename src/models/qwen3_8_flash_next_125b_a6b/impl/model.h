@@ -1,5 +1,7 @@
 #pragma once
 
+#include "models/qwen3_8_flash_next/impl/ple_table.h"
+
 #include "artifact/materializer.h"
 #include "ninfer/ops/flash_next_moe.h"
 #include "ninfer/ops/sparse_moe.h"
@@ -110,6 +112,10 @@ struct RuntimeModelView {
     std::optional<DFlash2Weights> dflash2;
     std::optional<qwen3_8_flash_next::VisionWeights> vision;
     const artifact::MappedRange* ple_table = nullptr;
+    // The package's PLE n-gram hash constants. The 125B bakes kPleHashControls125B; a
+    // resource-driven package (Qwen4-35B) overwrites this with its parsed
+    // frontend/ple_hash_controls at view construction.
+    qwen3_8_flash_next::PleHashControls ple_hash = qwen3_8_flash_next::kPleHashControls125B;
 };
 
 class LoadedModelData {

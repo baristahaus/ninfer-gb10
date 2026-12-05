@@ -409,7 +409,8 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
             matrix(layout, DType::BF16, TextConfig::residual_width, last);
             matrix(layout, DType::BF16, TextConfig::hidden, last);
             matrix(layout, DType::BF16, 4, last);
-            scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(last, true));
+            scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(
+                {TextConfig::hidden, TextConfig::hc_rank}, last, true));
             {
                 auto ple = layout.scope();
                 matrix(layout, DType::BF16, TextConfig::residual_width, last);
@@ -452,7 +453,8 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
             matrix(layout, DType::I32, 1, 1);                            // valid columns
             {
                 auto nested = layout.scope();
-                scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(tokens, true));
+                scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(
+                    {TextConfig::hidden, TextConfig::hc_rank}, tokens, true));
             }
             {
                 auto nested = layout.scope();

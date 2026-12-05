@@ -211,7 +211,7 @@ int main(int argc, char** argv) {
             Tensor low_rank_t(low_rank.p, DType::BF16, {kRank, tokens});
             Tensor partials_t(partials.p, DType::FP32, {kStreams * kStreams, tokens});
             WorkspaceArena workspace(
-                ops::hyperconnection_mix_workspace_capacity_bytes(tokens, true));
+                ops::hyperconnection_mix_workspace_capacity_bytes({kHidden, kRank}, tokens, true));
 
             const double op =
                 report(tokens, "combine_mix (whole op)", projection_bytes, [&](cudaStream_t s) {

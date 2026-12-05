@@ -57,14 +57,14 @@ __global__ void gate_mix_kernel(const float* logits, const std::uint16_t* normal
                                 std::uint16_t* block_input, int tokens) {
     const int position =
         static_cast<int>(blockIdx.x) * static_cast<int>(blockDim.x) + static_cast<int>(threadIdx.x);
-    if (position >= hc::kHidden) { return; }
+    if (position >= hc::Hc2560::kHidden) { return; }
     for (int token = 0; token < tokens; ++token) {
         float stream_logits[hc::kStreams];
         for (int stream = 0; stream < hc::kStreams; ++stream) {
-            stream_logits[stream] = logits[static_cast<std::int64_t>(token) * hc::kHyper +
-                                           stream * hc::kHidden + position];
+            stream_logits[stream] = logits[static_cast<std::int64_t>(token) * hc::Hc2560::kHyper +
+                                           stream * hc::Hc2560::kHidden + position];
         }
-        hc::gate_mix_position(stream_logits, reinterpret_cast<const __nv_bfloat16*>(normalized),
+        hc::gate_mix_position<hc::Hc2560>(stream_logits, reinterpret_cast<const __nv_bfloat16*>(normalized),
                               reinterpret_cast<__nv_bfloat16*>(block_input), position, token);
     }
 }
@@ -81,12 +81,12 @@ __global__ void injection_kernel(const float* partials, std::uint16_t* injection
 // Deterministic values that exercise the sigmoid's interesting range and both signs, and that are
 // exactly representable so the oracle and the kernel start from the same inputs.
 std::vector<float> make_logits(int tokens) {
-    std::vector<float> logits(static_cast<std::size_t>(tokens) * hc::kHyper);
+    std::vector<float> logits(static_cast<std::size_t>(tokens) * hc::Hc2560::kHyper);
     for (int token = 0; token < tokens; ++token) {
         for (int stream = 0; stream < hc::kStreams; ++stream) {
-            for (int position = 0; position < hc::kHidden; ++position) {
+            for (int position = 0; position < hc::Hc2560::kHidden; ++position) {
                 const int step   = (position * 7 + stream * 13 + token * 29) % 33;
-                logits[static_cast<std::size_t>(token) * hc::kHyper + stream * hc::kHidden +
+                logits[static_cast<std::size_t>(token) * hc::Hc2560::kHyper + stream * hc::Hc2560::kHidden +
                        position] = static_cast<float>(step) * 0.25F - 4.0F;
             }
         }
@@ -95,14 +95,14 @@ std::vector<float> make_logits(int tokens) {
 }
 
 std::vector<std::uint16_t> make_normalized(int tokens) {
-    std::vector<std::uint16_t> normalized(static_cast<std::size_t>(hc::kHidden) * hc::kStreams *
+    std::vector<std::uint16_t> normalized(static_cast<std::size_t>(hc::Hc2560::kHidden) * hc::kStreams *
                                           tokens);
     for (int token = 0; token < tokens; ++token) {
         for (int stream = 0; stream < hc::kStreams; ++stream) {
-            for (int position = 0; position < hc::kHidden; ++position) {
+            for (int position = 0; position < hc::Hc2560::kHidden; ++position) {
                 const int step = (position * 5 + stream * 3 + token * 11) % 17;
                 normalized[static_cast<std::size_t>(position) +
-                           static_cast<std::size_t>(hc::kHidden) *
+                           static_cast<std::size_t>(hc::Hc2560::kHidden) *
                                (stream + hc::kStreams * token)] =
                     to_bf16_bits(static_cast<float>(step) * 0.5F - 4.0F);
             }
@@ -128,24 +128,24 @@ int run_gate_mix(int tokens) {
 
     // Oracle: FP64, from the represented bf16 inputs, no fmaf and no intermediate rounding except
     // the two the contract names (the gate logit's bf16 boundary and the result's bf16 store).
-    std::vector<float> expected(static_cast<std::size_t>(hc::kHidden) * tokens);
+    std::vector<float> expected(static_cast<std::size_t>(hc::Hc2560::kHidden) * tokens);
     for (int token = 0; token < tokens; ++token) {
-        for (int position = 0; position < hc::kHidden; ++position) {
+        for (int position = 0; position < hc::Hc2560::kHidden; ++position) {
             double sum = 0.0;
             for (int stream = 0; stream < hc::kStreams; ++stream) {
                 const double logit = static_cast<double>(
-                    bf16_round(logits[static_cast<std::size_t>(token) * hc::kHyper +
-                                      stream * hc::kHidden + position]));
+                    bf16_round(logits[static_cast<std::size_t>(token) * hc::Hc2560::kHyper +
+                                      stream * hc::Hc2560::kHidden + position]));
                 const double gate        = 1.0 / (1.0 + std::exp(-logit));
                 const std::uint16_t bits = normalized[static_cast<std::size_t>(position) +
-                                                      static_cast<std::size_t>(hc::kHidden) *
+                                                      static_cast<std::size_t>(hc::Hc2560::kHidden) *
                                                           (stream + hc::kStreams * token)];
                 __nv_bfloat16 value;
                 std::memcpy(&value, &bits, sizeof(value));
                 sum += gate * static_cast<double>(__bfloat162float(value));
             }
             expected[static_cast<std::size_t>(position) +
-                     static_cast<std::size_t>(hc::kHidden) * token] =
+                     static_cast<std::size_t>(hc::Hc2560::kHidden) * token] =
                 static_cast<float>(sum * 0.25);
         }
     }
@@ -158,7 +158,7 @@ int run_gate_mix(int tokens) {
     device_block_input.fill(0xcd);
 
     constexpr int kBlock = 256;
-    gate_mix_kernel<<<(hc::kHidden + kBlock - 1) / kBlock, kBlock, 0, nullptr>>>(
+    gate_mix_kernel<<<(hc::Hc2560::kHidden + kBlock - 1) / kBlock, kBlock, 0, nullptr>>>(
         static_cast<const float*>(device_logits.data()),
         static_cast<const std::uint16_t*>(device_normalized.data()),
         static_cast<std::uint16_t*>(device_block_input.data()), tokens);
@@ -259,8 +259,8 @@ std::vector<std::uint8_t> make_codes(std::int32_t n, std::int32_t k) {
 
 int run_up_mix_route(int tokens) {
     constexpr std::int32_t kStreams = hc::kStreams;
-    constexpr std::int32_t kHidden  = hc::kHidden;
-    constexpr std::int32_t kRank    = hc::kRank;
+    constexpr std::int32_t kHidden  = hc::Hc2560::kHidden;
+    constexpr std::int32_t kRank    = hc::Hc2560::kRank;
     constexpr std::int32_t kRows    = kStreams * kHidden;
 
     const auto codes = make_codes(kRows, kRank);
@@ -407,7 +407,7 @@ int run_up_mix_route(int tokens) {
     Tensor injection_tensor(device_injection.span(), DType::BF16, {kStreams, tokens});
 
     try {
-        ninfer::ops::detail::flash_next::launch_fp8_hc_up_mix(
+        ninfer::ops::detail::flash_next::launch_fp8_hc_up_mix<hc::Hc2560>(
             low_rank_tensor, weight, normalized_tensor, &partials_tensor, block_input_tensor,
             &injection_tensor, nullptr);
     } catch (const std::exception& error) {

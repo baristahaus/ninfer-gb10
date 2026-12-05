@@ -14,8 +14,13 @@
 namespace ninfer::ops::detail::flash_next {
 namespace {
 
-using HcDownGeometry    = Fp8Geometry<320, 10240>;
-using HcUpGeometry      = Fp8Geometry<10240, 320>;
+// The HyperConnection projections of one geometry: [rank, hidden*kStreams] down and
+// [hidden*kStreams, rank] up. The schedules are the geometry-independent ones tuned on the
+// 125B leaf; the shapes, epilogue row policy and shared-memory tiles come from the geometry.
+template <class Hc>
+using HcDownGeometry = Fp8Geometry<Hc::kRank, Hc::kHyper>;
+template <class Hc>
+using HcUpGeometry = Fp8Geometry<Hc::kHyper, Hc::kRank>;
 using HcDownGemv        = Fp8A16GemvSchedule<4, 1, 16, 4, Fp8CodeCache::Streaming, 4, 4>;
 using QueryGateGeometry = Fp8Geometry<12288, 2560>;
 using QueryGateGemv     = Fp8A16GemvSchedule<8, 2, 16, 4, Fp8CodeCache::Default, 1, 2>;
@@ -54,6 +59,7 @@ struct Fp8QueryGateOutput {
 // normalization's partials.
 struct Fp8NoOutput {};
 
+template <class Hc>
 struct Fp8HcUpMixEpilogue {
     const __nv_bfloat16* normalized;
     __nv_bfloat16* block_input;
@@ -62,7 +68,7 @@ struct Fp8HcUpMixEpilogue {
 
     __device__ __forceinline__ void mix_streams(int position, int token,
                                                 const float* logits) const {
-        hyperconnection::gate_mix_position(logits, normalized, block_input, position, token);
+        hyperconnection::gate_mix_position<Hc>(logits, normalized, block_input, position, token);
     }
 
     __device__ __forceinline__ void finish_cta(int token_begin, int live_columns, int tid) const {
@@ -87,43 +93,46 @@ void validate_input(const Tensor& x, const Weight& weight, const char* label) {
 
 } // namespace
 
+template <class Hc>
 void launch_fp8_hc_down_silu(const Tensor& x, const Weight& weight, Tensor& out,
                              cudaStream_t stream) {
-    validate_input<HcDownGeometry>(x, weight, "FP8 HyperConnection down-SiLU");
+    using Down = HcDownGeometry<Hc>;
+    validate_input<Down>(x, weight, "FP8 HyperConnection down-SiLU");
     if (out.dtype != DType::BF16 || !out.is_contiguous() ||
-        out.numel() != static_cast<std::int64_t>(HcDownGeometry::kOutputRows) * x.ne[1]) {
+        out.numel() != static_cast<std::int64_t>(Down::kOutputRows) * x.ne[1]) {
         throw std::invalid_argument("FP8 HyperConnection down-SiLU: invalid output");
     }
-    launch_fp8_dense_a16<HcDownGeometry, HcDownGemv>(
-        x, weight,
-        LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), HcDownGeometry::kOutputRows},
+    launch_fp8_dense_a16<Down, HcDownGemv>(
+        x, weight, LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), Down::kOutputRows},
         Fp8HcDownSiluEpilogue{}, stream);
 }
 
+template <class Hc>
 void launch_fp8_hc_up_mix(const Tensor& low_rank, const Weight& weight, const Tensor& normalized,
                           const Tensor* injection_partials, Tensor& block_input, Tensor* injection,
                           cudaStream_t stream) {
-    validate_input<HcUpGeometry>(low_rank, weight, "FP8 HyperConnection up-mix");
+    using Up = HcUpGeometry<Hc>;
+    validate_input<Up>(low_rank, weight, "FP8 HyperConnection up-mix");
     const int tokens = low_rank.ne[1];
     if (tokens < 2 || tokens > 64 || normalized.dtype != DType::BF16 ||
         !normalized.is_contiguous() ||
-        normalized.numel() != static_cast<std::int64_t>(hyperconnection::kHyper) * tokens ||
+        normalized.numel() != static_cast<std::int64_t>(Hc::kHyper) * tokens ||
         block_input.dtype != DType::BF16 || !block_input.is_contiguous() ||
-        block_input.numel() != static_cast<std::int64_t>(hyperconnection::kHidden) * tokens ||
+        block_input.numel() != static_cast<std::int64_t>(Hc::kHidden) * tokens ||
         (injection != nullptr) != (injection_partials != nullptr) ||
         (injection != nullptr &&
          (injection->dtype != DType::BF16 || !injection->is_contiguous() ||
-          injection->numel() != static_cast<std::int64_t>(hyperconnection::kStreams) * tokens ||
+          injection->numel() != static_cast<std::int64_t>(Hc::kStreams) * tokens ||
           injection_partials->dtype != DType::FP32 || !injection_partials->is_contiguous() ||
           injection_partials->numel() !=
               static_cast<std::int64_t>(hyperconnection::kInjectionPartialsPerToken) * tokens))) {
         throw std::invalid_argument("FP8 HyperConnection up-mix: invalid operands");
     }
-    constexpr int K       = HcUpGeometry::kInputRows;
+    constexpr int K       = Up::kInputRows;
     constexpr int kWide   = sliced_k_warps<K, 8>();
     constexpr int kNarrow = sliced_k_warps<K, 4>();
-    using Rows            = Fp8StreamQuadRows<hyperconnection::kHidden>;
-    const Fp8HcUpMixEpilogue epilogue{
+    using Rows            = Fp8StreamQuadRows<Hc::kHidden>;
+    const Fp8HcUpMixEpilogue<Hc> epilogue{
         static_cast<const __nv_bfloat16*>(normalized.data),
         static_cast<__nv_bfloat16*>(block_input.data),
         injection_partials != nullptr ? static_cast<const float*>(injection_partials->data)
@@ -147,6 +156,19 @@ void launch_fp8_hc_up_mix(const Tensor& low_rank, const Weight& weight, const Te
     launch_fp8_a16_sliced_k_mma<Fp8ScheduleInstance<Fp8SlicedInstance<32, kNarrow, 1>, K>>(
         operands, Fp8NoOutput{}, epilogue, stream, Rows{});
 }
+
+// The instantiated HyperConnection geometries. A new model shape adds its Geometry here,
+// the matching launch instantiation in the launcher and the workspace sizing at its call site.
+template void launch_fp8_hc_down_silu<hyperconnection::Hc2560>(const Tensor&, const Weight&,
+                                                               Tensor&, cudaStream_t);
+template void launch_fp8_hc_down_silu<hyperconnection::Hc2048>(const Tensor&, const Weight&,
+                                                               Tensor&, cudaStream_t);
+template void launch_fp8_hc_up_mix<hyperconnection::Hc2560>(const Tensor&, const Weight&,
+                                                            const Tensor&, const Tensor*, Tensor&,
+                                                            Tensor*, cudaStream_t);
+template void launch_fp8_hc_up_mix<hyperconnection::Hc2048>(const Tensor&, const Weight&,
+                                                            const Tensor&, const Tensor*, Tensor&,
+                                                            Tensor*, cudaStream_t);
 
 void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
                                   Tensor& gate, cudaStream_t stream) {

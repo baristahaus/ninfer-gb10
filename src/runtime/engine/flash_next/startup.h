@@ -1,7 +1,8 @@
 #pragma once
 
-// The Flash-Next startup adapter: loads the registered 125B-A6B package through the artifact
-// binder, sizes the KV cache against the family capacity curve, and builds the Program.
+// The Flash-Next startup adapter: resolves the artifact's geometry to a registered contract
+// (Flash-Next 125B-A6B or Qwen4-35B-A3B) and loads it through the artifact binder, sizes the
+// KV cache against the family capacity curve, and builds the Program.
 
 #include "runtime/engine/flash_next/instance.h"
 #include "runtime/engine/startup.h"

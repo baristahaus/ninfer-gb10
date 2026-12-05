@@ -1,4 +1,5 @@
 #include "ops/softmax_attention/qsa/prepare/launch.h"
+#include "ops/softmax_attention/qsa/geometry.h"
 #include "ops/softmax_attention/qsa/prepare/kernel.cuh"
 
 #include "ops/common/host/operands.h"
@@ -89,67 +90,77 @@ PreparePlan select_prepare_plan(const PrepareArguments& args, float theta) {
             common::operand::aligned(args.wq, 16) && common::operand::aligned(args.wiq, 8)};
 }
 
-template <KvCacheStorage Storage, bool BoundedPhase, bool VectorWeights, int KvHeads, bool Queries>
+template <KvCacheStorage Storage, bool BoundedPhase, bool VectorWeights, int QueryHeads,
+          int KvHeads>
 void submit(const PrepareArguments& args, PreparePlan plan, cudaStream_t stream) {
-    constexpr int groups = PrepareGeometry<KvHeads, Queries>::groups;
-    if constexpr (!Queries) {
-        prepare_kernel<Storage, BoundedPhase, false, true, KvHeads, false>
+    constexpr int groups = PrepareGeometry<QueryHeads, KvHeads>::groups;
+    if constexpr (QueryHeads == 0) {
+        prepare_kernel<Storage, BoundedPhase, false, true, QueryHeads, KvHeads>
             <<<dim3(args.tokens, args.batch), 128, 0, stream>>>(args);
     } else if (plan.token_major)
-        prepare_kernel<Storage, BoundedPhase, VectorWeights, true, KvHeads, true>
+        prepare_kernel<Storage, BoundedPhase, VectorWeights, true, QueryHeads, KvHeads>
             <<<dim3(args.tokens * groups, args.batch), 128, 0, stream>>>(args);
     else
-        prepare_kernel<Storage, BoundedPhase, VectorWeights, false, KvHeads, true>
+        prepare_kernel<Storage, BoundedPhase, VectorWeights, false, QueryHeads, KvHeads>
             <<<dim3(args.tokens, args.batch, groups), 128, 0, stream>>>(args);
 }
 
-template <KvCacheStorage Storage, int KvHeads, bool Queries>
+template <KvCacheStorage Storage, int QueryHeads, int KvHeads>
 void dispatch_geometry(const PrepareArguments& args, PreparePlan plan, cudaStream_t stream) {
     // For theta>=1 every phase is bounded by the nonnegative-I32 coordinate domain.
-    if constexpr (!Queries) {
+    if constexpr (QueryHeads == 0) {
         if (plan.bounded_phase)
-            submit<Storage, true, false, KvHeads, false>(args, plan, stream);
+            submit<Storage, true, false, QueryHeads, KvHeads>(args, plan, stream);
         else
-            submit<Storage, false, false, KvHeads, false>(args, plan, stream);
+            submit<Storage, false, false, QueryHeads, KvHeads>(args, plan, stream);
     } else if (plan.bounded_phase) {
         if (plan.vector_weights)
-            submit<Storage, true, true, KvHeads, true>(args, plan, stream);
+            submit<Storage, true, true, QueryHeads, KvHeads>(args, plan, stream);
         else
-            submit<Storage, true, false, KvHeads, true>(args, plan, stream);
+            submit<Storage, true, false, QueryHeads, KvHeads>(args, plan, stream);
     } else {
         if (plan.vector_weights)
-            submit<Storage, false, true, KvHeads, true>(args, plan, stream);
+            submit<Storage, false, true, QueryHeads, KvHeads>(args, plan, stream);
         else
-            submit<Storage, false, false, KvHeads, true>(args, plan, stream);
+            submit<Storage, false, false, QueryHeads, KvHeads>(args, plan, stream);
     }
 }
 
 template <KvCacheStorage Storage, bool Queries>
-void dispatch(const PrepareArguments& args, PreparePlan plan, cudaStream_t stream) {
-    if (args.kv_heads == 1)
-        dispatch_geometry<Storage, 1, Queries>(args, plan, stream);
+void dispatch(const PrepareArguments& args, PreparePlan plan, int query_heads,
+              cudaStream_t stream) {
+    if constexpr (Queries) {
+        dispatch_head_geometry({query_heads, args.kv_heads}, [&]<class Geometry> {
+            dispatch_geometry<Storage, Geometry::query_heads, Geometry::kv_heads>(args, plan,
+                                                                                  stream);
+        });
+    } else if (args.kv_heads == 1)
+        dispatch_geometry<Storage, 0, 1>(args, plan, stream);
     else
-        dispatch_geometry<Storage, 2, Queries>(args, plan, stream);
+        dispatch_geometry<Storage, 0, 2>(args, plan, stream);
 }
 
 template <bool Queries>
 void launch(const PrepareArguments& args, PreparePlan plan, KvCacheStorage storage,
-            CudaExecutionView execution) {
+            CudaExecutionView execution, int query_heads) {
     switch (storage) {
     case KvCacheStorage::BFloat16:
-        dispatch<KvCacheStorage::BFloat16, Queries>(args, plan, execution.stream());
+        dispatch<KvCacheStorage::BFloat16, Queries>(args, plan, query_heads, execution.stream());
         break;
     case KvCacheStorage::Int8Group64:
-        dispatch<KvCacheStorage::Int8Group64, Queries>(args, plan, execution.stream());
+        dispatch<KvCacheStorage::Int8Group64, Queries>(args, plan, query_heads, execution.stream());
         break;
     case KvCacheStorage::Fp8E4M3Row256:
-        dispatch<KvCacheStorage::Fp8E4M3Row256, Queries>(args, plan, execution.stream());
+        dispatch<KvCacheStorage::Fp8E4M3Row256, Queries>(args, plan, query_heads,
+                                                         execution.stream());
         break;
     case KvCacheStorage::Nvfp4Group16:
-        dispatch<KvCacheStorage::Nvfp4Group16, Queries>(args, plan, execution.stream());
+        dispatch<KvCacheStorage::Nvfp4Group16, Queries>(args, plan, query_heads,
+                                                        execution.stream());
         break;
     case KvCacheStorage::Fp8KeyNvfp4Value:
-        dispatch<KvCacheStorage::Fp8KeyNvfp4Value, Queries>(args, plan, execution.stream());
+        dispatch<KvCacheStorage::Fp8KeyNvfp4Value, Queries>(args, plan, query_heads,
+                                                            execution.stream());
         break;
     default:
         throw std::invalid_argument("qsa_prepare: unsupported KV storage");
@@ -173,7 +184,7 @@ void launch_prepare(const QsaProjectionView& projected, const QsaPrepareParamete
     args.out_q  = static_cast<__nv_bfloat16*>(query.data);
     args.out_iq = static_cast<__nv_bfloat16*>(index_query.data);
     launch<true>(args, select_prepare_plan(args, parameters.kv.rope_theta), cache.main.storage,
-                 execution);
+                 execution, projected.query.ne[1]);
 }
 
 void launch_prepare_kv(const QsaKvProjectionView& projected,
@@ -183,7 +194,9 @@ void launch_prepare_kv(const QsaKvProjectionView& projected,
                        CudaExecutionView execution) {
     const auto args =
         prepare_arguments(projected, parameters, batch, rope_positions, before, cache, records);
-    launch<false>(args, {true, parameters.rope_theta >= 1, false}, cache.main.storage, execution);
+    // The KV-only route has no query heads; geometry {0, kv_heads} selects the KV kernel.
+    launch<false>(args, {true, parameters.rope_theta >= 1, false}, cache.main.storage, execution,
+                  0);
 }
 
 } // namespace ninfer::ops::detail::qsa

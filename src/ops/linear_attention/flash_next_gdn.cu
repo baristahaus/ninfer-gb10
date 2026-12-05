@@ -16,8 +16,10 @@
 
 #include <cuda_bf16.h>
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace ninfer::ops {
 namespace {
@@ -25,22 +27,56 @@ using detail::WeightFormats;
 using detail::fp8_row_weight;
 using detail::require_weight;
 
-constexpr int kHidden      = 2560;
-constexpr int kHeads       = 48;
-constexpr int kQkHeads     = 16;
-constexpr int kDim         = 128;
-constexpr int kQk          = kQkHeads * kDim;
-constexpr int kValue       = kHeads * kDim;
-constexpr int kConvolution = 2 * kQk + kValue;
+// One registered Flash-Next GDN head geometry. Every route in this file (prefill, decode batch
+// update, replay record, and their workspace capacities) is compiled once per instantiation and
+// selected from the exact operand shapes, so a sibling package adds a geometry by adding an
+// instantiation here rather than by duplicating the block or branching inside the model package.
+template <int Hidden, int QkHeads, int ValueHeads, int HeadDim = 128>
+struct GdnShape {
+    static constexpr int kHidden      = Hidden;
+    static constexpr int kQkHeads     = QkHeads;
+    static constexpr int kHeads       = ValueHeads;
+    static constexpr int kDim         = HeadDim;
+    static constexpr int kQk          = QkHeads * HeadDim;
+    static constexpr int kValue       = ValueHeads * HeadDim;
+    static constexpr int kConvolution = 2 * kQk + kValue;
+};
 
+// The Flash-Next 125B-A6B instance and the Qwen4-35B-A3B sibling (hidden 2048, 16 key /
+// 32 value heads, 8192 convolution channels).
+using Gdn125B = GdnShape<2560, 16, 48>;
+using Gdn35B  = GdnShape<2048, 16, 32>;
+
+// The registered set is closed: operand shapes outside it are a geometry error, not a request to
+// fall back to another instantiation. validate<Shape> then checks the full exact operand geometry
+// against the selected instantiation.
+FlashNextGdnGeometry select_geometry(const Tensor& input, const Tensor& convolution_states,
+                                     const Tensor& recurrent_states) {
+    if (input.ne[0] == Gdn125B::kHidden && convolution_states.ne[0] == Gdn125B::kConvolution &&
+        recurrent_states.ne[2] == Gdn125B::kHeads) {
+        return FlashNextGdnGeometry::Flash2560_16x48;
+    }
+    if (input.ne[0] == Gdn35B::kHidden && convolution_states.ne[0] == Gdn35B::kConvolution &&
+        recurrent_states.ne[2] == Gdn35B::kHeads) {
+        return FlashNextGdnGeometry::Flash2048_16x32;
+    }
+    throw std::invalid_argument("flash_next_gdn: unregistered head geometry (hidden " +
+                                std::to_string(input.ne[0]) + ", convolution channels " +
+                                std::to_string(convolution_states.ne[0]) + ", value heads " +
+                                std::to_string(recurrent_states.ne[2]) + ")");
+}
+
+template <class Shape>
 __global__ void project_control_gating_kernel(const __nv_bfloat16* input,
                                               const __nv_bfloat16* a_weight,
                                               const __nv_bfloat16* b_weight, const float* a_log,
                                               const float* dt_bias, float* g, float* beta) {
-    const int row   = static_cast<int>(blockIdx.x);
-    const int token = static_cast<int>(blockIdx.y);
-    float av        = 0.0F;
-    float bv        = 0.0F;
+    constexpr int kHidden = Shape::kHidden;
+    constexpr int kHeads  = Shape::kHeads;
+    const int row         = static_cast<int>(blockIdx.x);
+    const int token       = static_cast<int>(blockIdx.y);
+    float av              = 0.0F;
+    float bv              = 0.0F;
     for (int k = static_cast<int>(threadIdx.x); k < kHidden; k += blockDim.x) {
         const float x = __bfloat162float(input[k + static_cast<std::int64_t>(kHidden) * token]);
         av = fmaf(__bfloat162float(a_weight[k + static_cast<std::int64_t>(kHidden) * row]), x, av);
@@ -86,16 +122,20 @@ struct PendingConvFold {
     int width;
 };
 
+template <class Shape>
 __global__ void conv_replay_record_kernel(const __nv_bfloat16* input, const __nv_bfloat16* weight,
                                           __nv_bfloat16* states, const std::int32_t* valid_columns,
                                           const std::int32_t* source_slots, __nv_bfloat16* records,
                                           __nv_bfloat16* q, __nv_bfloat16* k, __nv_bfloat16* v,
                                           int width, int batch, std::int64_t slot_stride,
                                           PendingConvFold pending) {
-    const int lane  = static_cast<int>(blockIdx.y);
-    const int slot  = source_slots[lane];
-    int pending_row = -1;
-    int committed   = 0;
+    constexpr int kQk          = Shape::kQk;
+    constexpr int kValue       = Shape::kValue;
+    constexpr int kConvolution = Shape::kConvolution;
+    const int lane             = static_cast<int>(blockIdx.y);
+    const int slot             = source_slots[lane];
+    int pending_row            = -1;
+    int committed              = 0;
     for (int entry = 0; pending.rows != nullptr && entry < pending.count; ++entry) {
         if (pending.rows[4 * entry + 2] > 0 && pending.rows[4 * entry] == slot &&
             pending.rows[4 * entry + 1] == slot) {
@@ -180,21 +220,24 @@ __global__ void conv_replay_record_kernel(const __nv_bfloat16* input, const __nv
 // The control-gating projection for the decode-specialized paths. The fused kernel reads the
 // a/b projections as raw BF16 rows; a non-BF16 storage (the native MXFP8 recipe) routes through
 // the generic linear dispatch, which decodes the stored format exactly.
+template <class Shape>
 void project_control_gating(const Tensor& input, const FlashNextGdnWeights& weights, Tensor& g,
                             Tensor& beta, int rows, MemoryArena& workspace, cudaStream_t stream,
                             Bf16GemmContext* bf16_gemm) {
+    constexpr int kHidden = Shape::kHidden;
+    constexpr int kHeads  = Shape::kHeads;
     if (weights.a_projection.qtype == QType::BF16 &&
         weights.a_projection.layout == QuantLayout::Contiguous &&
         weights.b_projection.qtype == QType::BF16 &&
         weights.b_projection.layout == QuantLayout::Contiguous) {
-        project_control_gating_kernel<<<dim3(kHeads, static_cast<unsigned int>(rows)), 256, 0,
-                                        stream>>>(
-            static_cast<const __nv_bfloat16*>(input.data),
-            static_cast<const __nv_bfloat16*>(weights.a_projection.qdata),
-            static_cast<const __nv_bfloat16*>(weights.b_projection.qdata),
-            static_cast<const float*>(weights.a_log.data),
-            static_cast<const float*>(weights.dt_bias.data), static_cast<float*>(g.data),
-            static_cast<float*>(beta.data));
+        project_control_gating_kernel<Shape>
+            <<<dim3(kHeads, static_cast<unsigned int>(rows)), 256, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(input.data),
+                static_cast<const __nv_bfloat16*>(weights.a_projection.qdata),
+                static_cast<const __nv_bfloat16*>(weights.b_projection.qdata),
+                static_cast<const float*>(weights.a_log.data),
+                static_cast<const float*>(weights.dt_bias.data), static_cast<float*>(g.data),
+                static_cast<float*>(beta.data));
         CUDA_CHECK(cudaGetLastError());
         return;
     }
@@ -206,10 +249,17 @@ void project_control_gating(const Tensor& input, const FlashNextGdnWeights& weig
     gdn_gating(a, b, weights.a_log, weights.dt_bias, g, beta, stream);
 }
 
+template <class Shape>
 void validate(const Tensor& input, const FlashNextGdnWeights& weights, const Tensor& conv_in,
               const Tensor& conv_out, const Tensor& recurrent_in, const Tensor& recurrent_out,
               const Tensor& destination) {
-    const int tokens = input.ne[1];
+    constexpr int kHidden      = Shape::kHidden;
+    constexpr int kHeads       = Shape::kHeads;
+    constexpr int kQkHeads     = Shape::kQkHeads;
+    constexpr int kDim         = Shape::kDim;
+    constexpr int kValue       = Shape::kValue;
+    constexpr int kConvolution = Shape::kConvolution;
+    const int tokens           = input.ne[1];
     if (tokens <= 0 || input.dtype != DType::BF16 || !input.is_contiguous() ||
         input.ne[0] != kHidden || input.ne[2] != 1 || input.ne[3] != 1 ||
         destination.dtype != DType::BF16 || !destination.is_contiguous() ||
@@ -241,10 +291,18 @@ void validate(const Tensor& input, const FlashNextGdnWeights& weights, const Ten
                    WeightFormats::Bf16Fp8OrMxfp8);
 }
 
-} // namespace
+static_assert(Gdn35B::kConvolution == 8192 && Gdn125B::kConvolution == 10240,
+              "the registered convolution widths are the conv op's registered split geometries");
 
-std::size_t flash_next_gdn_workspace_capacity_bytes(std::int32_t tokens) {
+// Peak scratch one call needs at `tokens` tokens for one registered geometry.
+template <class Shape>
+std::size_t workspace_capacity_bytes(std::int32_t tokens) {
     if (tokens <= 0) { throw std::invalid_argument("Flash-Next GDN tokens must be positive"); }
+    constexpr int kHeads       = Shape::kHeads;
+    constexpr int kQkHeads     = Shape::kQkHeads;
+    constexpr int kQk          = Shape::kQk;
+    constexpr int kValue       = Shape::kValue;
+    constexpr int kConvolution = Shape::kConvolution;
     WorkspaceLayoutBuilder layout;
     (void)layout.alloc(DType::BF16, {kHeads, tokens});
     (void)layout.alloc(DType::BF16, {kHeads, tokens});
@@ -262,23 +320,30 @@ std::size_t flash_next_gdn_workspace_capacity_bytes(std::int32_t tokens) {
     return layout.peak_bytes(1);
 }
 
-void flash_next_gdn(const Tensor& input, const FlashNextGdnWeights& weights,
-                    const Tensor& convolution_state_in, Tensor& convolution_state_out,
-                    const Tensor& recurrent_state_in, Tensor& recurrent_state_out,
-                    Tensor& destination, MemoryArena& workspace, CudaExecutionView execution,
-                    Bf16GemmContext* bf16_gemm) {
-    const cudaStream_t stream = execution.stream();
+template <class Shape>
+void flash_next_gdn_impl(const Tensor& input, const FlashNextGdnWeights& weights,
+                         const Tensor& convolution_state_in, Tensor& convolution_state_out,
+                         const Tensor& recurrent_state_in, Tensor& recurrent_state_out,
+                         Tensor& destination, MemoryArena& workspace, CudaExecutionView execution,
+                         Bf16GemmContext* bf16_gemm) {
+    constexpr int kHeads       = Shape::kHeads;
+    constexpr int kQkHeads     = Shape::kQkHeads;
+    constexpr int kDim         = Shape::kDim;
+    constexpr int kQk          = Shape::kQk;
+    constexpr int kValue       = Shape::kValue;
+    constexpr int kConvolution = Shape::kConvolution;
+    const cudaStream_t stream  = execution.stream();
     NINFER_PERF_SCOPE(
         "gdn.prefill", input.ne[1], 1, 0,
         flash_next_work::gdn(input.ne[1], 1, false, true, fp8_row_weight(weights.query_key_value)));
 
-    validate(input, weights, convolution_state_in, convolution_state_out, recurrent_state_in,
-             recurrent_state_out, destination);
+    validate<Shape>(input, weights, convolution_state_in, convolution_state_out, recurrent_state_in,
+                    recurrent_state_out, destination);
     const int tokens = input.ne[1];
     auto scope       = workspace.scope();
     Tensor g         = workspace.alloc(DType::FP32, {kHeads, tokens});
     Tensor beta      = workspace.alloc(DType::FP32, {kHeads, tokens});
-    project_control_gating(input, weights, g, beta, tokens, workspace, stream, bf16_gemm);
+    project_control_gating<Shape>(input, weights, g, beta, tokens, workspace, stream, bf16_gemm);
 
     Tensor projected = workspace.alloc(DType::BF16, {kConvolution, tokens});
     Tensor z         = workspace.alloc(DType::BF16, {kValue, tokens});
@@ -306,10 +371,19 @@ void flash_next_gdn(const Tensor& input, const FlashNextGdnWeights& weights,
     linear(normalized, weights.output, destination, stream, bf16_gemm);
 }
 
-void flash_next_gdn_batch_update(const Tensor& input, const FlashNextGdnWeights& weights,
-                                 Tensor& convolution_states, Tensor& recurrent_states,
-                                 const Tensor& source_slots, const Tensor& destination_slots,
-                                 Tensor& destination, MemoryArena& workspace, cudaStream_t stream) {
+template <class Shape>
+void flash_next_gdn_batch_update_impl(const Tensor& input, const FlashNextGdnWeights& weights,
+                                      Tensor& convolution_states, Tensor& recurrent_states,
+                                      const Tensor& source_slots, const Tensor& destination_slots,
+                                      Tensor& destination, MemoryArena& workspace,
+                                      cudaStream_t stream) {
+    constexpr int kHidden      = Shape::kHidden;
+    constexpr int kHeads       = Shape::kHeads;
+    constexpr int kQkHeads     = Shape::kQkHeads;
+    constexpr int kQk          = Shape::kQk;
+    constexpr int kValue       = Shape::kValue;
+    constexpr int kDim         = Shape::kDim;
+    constexpr int kConvolution = Shape::kConvolution;
     NINFER_PERF_SCOPE("gdn.update", input.ne[1], input.ne[1], 0,
                       flash_next_work::gdn(input.ne[1], input.ne[1], false, false,
                                            fp8_row_weight(weights.query_key_value)));
@@ -327,15 +401,15 @@ void flash_next_gdn_batch_update(const Tensor& input, const FlashNextGdnWeights&
         source_slots.ne[0] != batch || destination_slots.ne[0] != batch) {
         throw std::invalid_argument("flash_next_gdn_batch_update: invalid exact geometry");
     }
-    validate(input, weights, convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
-             convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
-             recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}),
-             recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}), destination);
+    validate<Shape>(input, weights, convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
+                    convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
+                    recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}),
+                    recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}), destination);
 
     auto scope  = workspace.scope();
     Tensor g    = workspace.alloc(DType::FP32, {kHeads, batch});
     Tensor beta = workspace.alloc(DType::FP32, {kHeads, batch});
-    project_control_gating(input, weights, g, beta, batch, workspace, stream, nullptr);
+    project_control_gating<Shape>(input, weights, g, beta, batch, workspace, stream, nullptr);
 
     Tensor projected = workspace.alloc(DType::BF16, {kConvolution, batch});
     Tensor z         = workspace.alloc(DType::BF16, {kValue, batch});
@@ -363,12 +437,20 @@ void flash_next_gdn_batch_update(const Tensor& input, const FlashNextGdnWeights&
     linear(normalized, weights.output, destination, stream);
 }
 
-void flash_next_gdn_replay_record(const Tensor& input, const FlashNextGdnWeights& weights,
-                                  Tensor& convolution_states, Tensor& recurrent_states,
-                                  const Tensor& valid_columns, const Tensor& source_slots,
-                                  GdnReplayRecordLayer records, Tensor& destination,
-                                  MemoryArena& workspace, cudaStream_t stream,
-                                  const FlashNextGdnPendingFold* pending) {
+template <class Shape>
+void flash_next_gdn_replay_record_impl(const Tensor& input, const FlashNextGdnWeights& weights,
+                                       Tensor& convolution_states, Tensor& recurrent_states,
+                                       const Tensor& valid_columns, const Tensor& source_slots,
+                                       GdnReplayRecordLayer records, Tensor& destination,
+                                       MemoryArena& workspace, cudaStream_t stream,
+                                       const FlashNextGdnPendingFold* pending) {
+    constexpr int kHidden      = Shape::kHidden;
+    constexpr int kHeads       = Shape::kHeads;
+    constexpr int kQkHeads     = Shape::kQkHeads;
+    constexpr int kQk          = Shape::kQk;
+    constexpr int kDim         = Shape::kDim;
+    constexpr int kValue       = Shape::kValue;
+    constexpr int kConvolution = Shape::kConvolution;
     NINFER_PERF_SCOPE("gdn.record", input.ne[1], records.conv.ne[2], 0,
                       flash_next_work::gdn(input.ne[1], records.conv.ne[2], true, false,
                                            fp8_row_weight(weights.query_key_value)));
@@ -413,15 +495,15 @@ void flash_next_gdn_replay_record(const Tensor& input, const FlashNextGdnWeights
         pending_conv = {static_cast<const std::int32_t*>(pending->rows.data), pending_rows,
                         static_cast<const __nv_bfloat16*>(previous.conv.data), width};
     }
-    validate(input, weights, convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
-             convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
-             recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}),
-             recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}), destination);
+    validate<Shape>(input, weights, convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
+                    convolution_states.slice(2, 0, 1).view({kConvolution, 3}),
+                    recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}),
+                    recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}), destination);
 
     auto scope  = workspace.scope();
     Tensor g    = workspace.alloc(DType::FP32, {kHeads, tokens});
     Tensor beta = workspace.alloc(DType::FP32, {kHeads, tokens});
-    project_control_gating(input, weights, g, beta, tokens, workspace, stream, nullptr);
+    project_control_gating<Shape>(input, weights, g, beta, tokens, workspace, stream, nullptr);
     Tensor projected = workspace.alloc(DType::BF16, {kConvolution, tokens});
     Tensor z         = workspace.alloc(DType::BF16, {kValue, tokens});
     linear(input, weights.query_key_value, projected, stream);
@@ -429,8 +511,9 @@ void flash_next_gdn_replay_record(const Tensor& input, const FlashNextGdnWeights
     Tensor q = workspace.alloc(DType::BF16, {kQk, tokens});
     Tensor k = workspace.alloc(DType::BF16, {kQk, tokens});
     Tensor v = workspace.alloc(DType::BF16, {kValue, tokens});
-    const dim3 conv_grid(40, static_cast<unsigned int>(batch));
-    conv_replay_record_kernel<<<conv_grid, 256, 0, stream>>>(
+    // One block column per 256 channels: the convolution width of the selected geometry.
+    const dim3 conv_grid(Shape::kConvolution / 256, static_cast<unsigned int>(batch));
+    conv_replay_record_kernel<Shape><<<conv_grid, 256, 0, stream>>>(
         static_cast<const __nv_bfloat16*>(projected.data),
         static_cast<const __nv_bfloat16*>(weights.convolution.data),
         static_cast<__nv_bfloat16*>(convolution_states.data),
@@ -469,6 +552,81 @@ void flash_next_gdn_replay_record(const Tensor& input, const FlashNextGdnWeights
     sigmoid_gated_rmsnorm(recurrent_heads, weights.norm, z_heads, 1.0e-6F, normalized_heads,
                           stream);
     linear(normalized, weights.output, destination, stream);
+}
+
+} // namespace
+
+std::size_t flash_next_gdn_workspace_capacity_bytes(FlashNextGdnGeometry geometry,
+                                                    std::int32_t tokens) {
+    switch (geometry) {
+    case FlashNextGdnGeometry::Flash2560_16x48:
+        return workspace_capacity_bytes<Gdn125B>(tokens);
+    case FlashNextGdnGeometry::Flash2048_16x32:
+        return workspace_capacity_bytes<Gdn35B>(tokens);
+    }
+    throw std::logic_error("flash_next_gdn: unhandled geometry");
+}
+
+// The family runtime sizes the block's arena from the token envelope alone, before a particular
+// call's operands exist, so this form is the peak over the registered geometries. A caller that
+// knows its geometry uses the tagged overload above for its exact requirement.
+std::size_t flash_next_gdn_workspace_capacity_bytes(std::int32_t tokens) {
+    return std::max(workspace_capacity_bytes<Gdn125B>(tokens),
+                    workspace_capacity_bytes<Gdn35B>(tokens));
+}
+
+void flash_next_gdn(const Tensor& input, const FlashNextGdnWeights& weights,
+                    const Tensor& convolution_state_in, Tensor& convolution_state_out,
+                    const Tensor& recurrent_state_in, Tensor& recurrent_state_out,
+                    Tensor& destination, MemoryArena& workspace, CudaExecutionView execution,
+                    Bf16GemmContext* bf16_gemm) {
+    switch (select_geometry(input, convolution_state_in, recurrent_state_in)) {
+    case FlashNextGdnGeometry::Flash2560_16x48:
+        return flash_next_gdn_impl<Gdn125B>(
+            input, weights, convolution_state_in, convolution_state_out, recurrent_state_in,
+            recurrent_state_out, destination, workspace, execution, bf16_gemm);
+    case FlashNextGdnGeometry::Flash2048_16x32:
+        return flash_next_gdn_impl<Gdn35B>(
+            input, weights, convolution_state_in, convolution_state_out, recurrent_state_in,
+            recurrent_state_out, destination, workspace, execution, bf16_gemm);
+    }
+    throw std::logic_error("flash_next_gdn: unhandled geometry");
+}
+
+void flash_next_gdn_batch_update(const Tensor& input, const FlashNextGdnWeights& weights,
+                                 Tensor& convolution_states, Tensor& recurrent_states,
+                                 const Tensor& source_slots, const Tensor& destination_slots,
+                                 Tensor& destination, MemoryArena& workspace, cudaStream_t stream) {
+    switch (select_geometry(input, convolution_states, recurrent_states)) {
+    case FlashNextGdnGeometry::Flash2560_16x48:
+        return flash_next_gdn_batch_update_impl<Gdn125B>(
+            input, weights, convolution_states, recurrent_states, source_slots, destination_slots,
+            destination, workspace, stream);
+    case FlashNextGdnGeometry::Flash2048_16x32:
+        return flash_next_gdn_batch_update_impl<Gdn35B>(
+            input, weights, convolution_states, recurrent_states, source_slots, destination_slots,
+            destination, workspace, stream);
+    }
+    throw std::logic_error("flash_next_gdn: unhandled geometry");
+}
+
+void flash_next_gdn_replay_record(const Tensor& input, const FlashNextGdnWeights& weights,
+                                  Tensor& convolution_states, Tensor& recurrent_states,
+                                  const Tensor& valid_columns, const Tensor& source_slots,
+                                  GdnReplayRecordLayer records, Tensor& destination,
+                                  MemoryArena& workspace, cudaStream_t stream,
+                                  const FlashNextGdnPendingFold* pending) {
+    switch (select_geometry(input, convolution_states, recurrent_states)) {
+    case FlashNextGdnGeometry::Flash2560_16x48:
+        return flash_next_gdn_replay_record_impl<Gdn125B>(
+            input, weights, convolution_states, recurrent_states, valid_columns, source_slots,
+            records, destination, workspace, stream, pending);
+    case FlashNextGdnGeometry::Flash2048_16x32:
+        return flash_next_gdn_replay_record_impl<Gdn35B>(
+            input, weights, convolution_states, recurrent_states, valid_columns, source_slots,
+            records, destination, workspace, stream, pending);
+    }
+    throw std::logic_error("flash_next_gdn: unhandled geometry");
 }
 
 } // namespace ninfer::ops

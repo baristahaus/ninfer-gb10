@@ -15,11 +15,28 @@ namespace {
 using namespace ninfer;
 using namespace ninfer::test;
 
-constexpr int kHidden     = 2560;
 constexpr int kHeadDim    = 256;
-constexpr int kQueryRows  = 6144;
-constexpr int kKvRows     = 512;
 constexpr int kCachePages = 33;
+
+// One fused-route instance under test: the Flash-Next 125B-A6B geometry and the
+// Qwen4-35B-A3B sibling (hidden 2048, QSA 16/2, ratio 8). The head width, the indexer
+// (4x128 query slots, 512 top groups, 4:1 compression) and the 2051-token budget are
+// shared; only hidden and the head counts differ.
+struct QsaTestGeometry {
+    const char* name;
+    int hidden;
+    int query_heads;
+    int kv_heads;
+
+    int query_rows() const { return query_heads * kHeadDim; }
+
+    int kv_rows() const { return kv_heads * kHeadDim; }
+
+    int packed_rows() const { return 2 * query_rows(); }
+};
+
+constexpr QsaTestGeometry kQsa125B{"24x2-h2560", 2560, 24, 2};
+constexpr QsaTestGeometry kQsa35B{"16x2-h2048", 2048, 16, 2};
 
 Weight bf16_weight(const DeviceBuffer& storage, int rows, int columns) {
     Weight out{};
@@ -48,11 +65,11 @@ void poison_workspace(MemoryArena& workspace) {
 // The inactive final column's projected output is exactly zero on every route: its attention
 // output is zero, never the workspace's previous contents.
 int verify_inactive_column(const std::string& label, const GuardedDeviceBuffer& destination,
-                           int column) {
+                           int column, int hidden) {
     const auto values =
-        from_device_bf16(destination.data(), static_cast<std::size_t>(kHidden) * (column + 1));
-    for (int row = 0; row < kHidden; ++row) {
-        const double value = values[static_cast<std::size_t>(column) * kHidden + row];
+        from_device_bf16(destination.data(), static_cast<std::size_t>(hidden) * (column + 1));
+    for (int row = 0; row < hidden; ++row) {
+        const double value = values[static_cast<std::size_t>(column) * hidden + row];
         if (value != 0.0) {
             std::cerr << label << ": inactive column row " << row << " is " << value
                       << ", expected 0\n";
@@ -62,11 +79,22 @@ int verify_inactive_column(const std::string& label, const GuardedDeviceBuffer& 
     return 0;
 }
 
-int run(int kPrefillTokens) {
+int run(const QsaTestGeometry& geometry, int kPrefillTokens) {
+    const int kHidden                                  = geometry.hidden;
+    const int kQueryRows                               = geometry.query_rows();
+    const int kKvRows                                  = geometry.kv_rows();
+    const std::string geo                              = std::string("[") + geometry.name + "] ";
     constexpr std::size_t kFullContextPrefillWorkspace = 2909048832ULL;
-    if (ops::flash_next_qsa_workspace_capacity_bytes(8192, 262144) !=
-        kFullContextPrefillWorkspace) {
-        std::cerr << "Flash-Next QSA full-context prefill workspace regressed\n";
+    // The geometry-neutral capacity is the maximum over the registered instances and is
+    // the historical 125B value; the tagged 35B requirement is strictly smaller.
+    const auto tagged125 = ops::flash_next_qsa_workspace_capacity_bytes(
+        ops::FlashNextQsaGeometry::Flash2560_24x2, 8192, 262144);
+    const auto tagged35 = ops::flash_next_qsa_workspace_capacity_bytes(
+        ops::FlashNextQsaGeometry::Flash2048_16x2, 8192, 262144);
+    if (tagged125 != kFullContextPrefillWorkspace ||
+        ops::flash_next_qsa_workspace_capacity_bytes(8192, 262144) != tagged125 ||
+        !(tagged35 < tagged125)) {
+        std::cerr << geo + "Flash-Next QSA full-context prefill workspace regressed\n";
         return 1;
     }
     std::vector<float> input(kHidden, 0.0F);
@@ -79,7 +107,7 @@ int run(int kPrefillTokens) {
         return DeviceBuffer(ninfer::test::cuda_environment().context.device(),
                             static_cast<std::size_t>(rows) * columns * sizeof(std::uint16_t));
     };
-    DeviceBuffer d_query_gate    = matrix(2 * kQueryRows, kHidden);
+    DeviceBuffer d_query_gate    = matrix(geometry.packed_rows(), kHidden);
     DeviceBuffer d_key           = matrix(kKvRows, kHidden);
     DeviceBuffer d_value         = matrix(kKvRows, kHidden);
     DeviceBuffer d_output_weight = matrix(kHidden, kQueryRows);
@@ -111,11 +139,11 @@ int run(int kPrefillTokens) {
     d_index_key_norm.fill();
 
     DeviceBuffer d_k_pages(ninfer::test::cuda_environment().context.device(),
-                           static_cast<std::size_t>(kHeadDim) * 64 * 2 * kCachePages *
-                               sizeof(std::uint16_t));
+                           static_cast<std::size_t>(kHeadDim) * 64 * geometry.kv_heads *
+                               kCachePages * sizeof(std::uint16_t));
     DeviceBuffer d_v_pages(ninfer::test::cuda_environment().context.device(),
-                           static_cast<std::size_t>(kHeadDim) * 64 * 2 * kCachePages *
-                               sizeof(std::uint16_t));
+                           static_cast<std::size_t>(kHeadDim) * 64 * geometry.kv_heads *
+                               kCachePages * sizeof(std::uint16_t));
     DeviceBuffer d_raw_pages(ninfer::test::cuda_environment().context.device(),
                              static_cast<std::size_t>(128) * 64 * kCachePages *
                                  sizeof(std::uint16_t));
@@ -131,13 +159,13 @@ int run(int kPrefillTokens) {
     d_position_pages.fill();
     PagedKVBatchLayerView cache{
         .k_pages      = Tensor(d_k_pages.data(), ninfer::test::cuda_environment().context.device(),
-                               DType::BF16, {kHeadDim, 64, 2, kCachePages}),
+                               DType::BF16, {kHeadDim, 64, geometry.kv_heads, kCachePages}),
         .v_pages      = Tensor(d_v_pages.data(), ninfer::test::cuda_environment().context.device(),
-                               DType::BF16, {kHeadDim, 64, 2, kCachePages}),
+                               DType::BF16, {kHeadDim, 64, geometry.kv_heads, kCachePages}),
         .block_tables = Tensor(d_table.data(), ninfer::test::cuda_environment().context.device(),
                                DType::I32, {kCachePages, 1}),
         .head_dim     = kHeadDim,
-        .num_kv_heads = 2,
+        .num_kv_heads = geometry.kv_heads,
         .storage      = KvCacheStorage::BFloat16KeyValue,
         .auxiliary_pages =
             {
@@ -158,7 +186,7 @@ int run(int kPrefillTokens) {
     Tensor destination(d_destination.data(), ninfer::test::cuda_environment().context.device(),
                        DType::BF16, {kHidden, 1});
     ops::FlashNextQsaWeights weights{
-        .query_gate = bf16_weight(d_query_gate, 2 * kQueryRows, kHidden),
+        .query_gate = bf16_weight(d_query_gate, geometry.packed_rows(), kHidden),
         .key        = bf16_weight(d_key, kKvRows, kHidden),
         .value      = bf16_weight(d_value, kKvRows, kHidden),
         .output     = bf16_weight(d_output_weight, kHidden, kQueryRows),
@@ -190,14 +218,14 @@ int run(int kPrefillTokens) {
 
     std::vector<double> expected(kHidden, 0.0);
     expected[0]  = 0.5 / (1.0 + std::exp(-1.0));
-    int failures = verify_pointwise("Flash-Next QSA one-token attention",
+    int failures = verify_pointwise(geo + "Flash-Next QSA one-token attention",
                                     from_device_bf16(d_destination.data(), kHidden), expected,
                                     {/*absolute*/ 4.0e-3, /*relative*/ 2.0e-2});
-    failures += d_destination.verify_guards("Flash-Next QSA destination");
+    failures += d_destination.verify_guards(geo + "Flash-Next QSA destination");
     std::uint16_t cached_value = 0;
     d_v_pages.copy_to_host(&cached_value, sizeof(cached_value));
     if (cached_value != 0x3f00U) {
-        std::cerr << "Flash-Next QSA did not commit its projected value to the cache\n";
+        std::cerr << geo + "Flash-Next QSA did not commit its projected value to the cache\n";
         ++failures;
     }
 
@@ -205,14 +233,16 @@ int run(int kPrefillTokens) {
     // attention result is independent of the represented K value and the projected V=0.5 is
     // exactly representable by the row-scaled E4M3 codec.
     DeviceBuffer d_fp8_k_pages(ninfer::test::cuda_environment().context.device(),
-                               static_cast<std::size_t>(kHeadDim) * 64 * 2 * kCachePages);
+                               static_cast<std::size_t>(kHeadDim) * 64 * geometry.kv_heads *
+                                   kCachePages);
     DeviceBuffer d_fp8_v_pages(ninfer::test::cuda_environment().context.device(),
-                               static_cast<std::size_t>(kHeadDim) * 64 * 2 * kCachePages);
+                               static_cast<std::size_t>(kHeadDim) * 64 * geometry.kv_heads *
+                                   kCachePages);
     DeviceBuffer d_fp8_k_scales(ninfer::test::cuda_environment().context.device(),
-                                static_cast<std::size_t>(64) * 2 * kCachePages *
+                                static_cast<std::size_t>(64) * geometry.kv_heads * kCachePages *
                                     sizeof(std::uint16_t));
     DeviceBuffer d_fp8_v_scales(ninfer::test::cuda_environment().context.device(),
-                                static_cast<std::size_t>(64) * 2 * kCachePages *
+                                static_cast<std::size_t>(64) * geometry.kv_heads * kCachePages *
                                     sizeof(std::uint16_t));
     d_fp8_k_pages.fill();
     d_fp8_v_pages.fill();
@@ -220,19 +250,19 @@ int run(int kPrefillTokens) {
     d_fp8_v_scales.fill();
     PagedKVBatchLayerView fp8_cache{
         .k_pages = Tensor(d_fp8_k_pages.data(), ninfer::test::cuda_environment().context.device(),
-                          DType::FP8_E4M3FN, {kHeadDim, 64, 2, kCachePages}),
+                          DType::FP8_E4M3FN, {kHeadDim, 64, geometry.kv_heads, kCachePages}),
         .v_pages = Tensor(d_fp8_v_pages.data(), ninfer::test::cuda_environment().context.device(),
-                          DType::FP8_E4M3FN, {kHeadDim, 64, 2, kCachePages}),
+                          DType::FP8_E4M3FN, {kHeadDim, 64, geometry.kv_heads, kCachePages}),
         .k_scale_pages =
             Tensor(d_fp8_k_scales.data(), ninfer::test::cuda_environment().context.device(),
-                   DType::FP16, {1, 64, 2, kCachePages}),
+                   DType::FP16, {1, 64, geometry.kv_heads, kCachePages}),
         .v_scale_pages =
             Tensor(d_fp8_v_scales.data(), ninfer::test::cuda_environment().context.device(),
-                   DType::FP16, {1, 64, 2, kCachePages}),
+                   DType::FP16, {1, 64, geometry.kv_heads, kCachePages}),
         .block_tables = Tensor(d_table.data(), ninfer::test::cuda_environment().context.device(),
                                DType::I32, {kCachePages, 1}),
         .head_dim     = kHeadDim,
-        .num_kv_heads = 2,
+        .num_kv_heads = geometry.kv_heads,
         .storage      = KvCacheStorage::Fp8E4M3Row256,
         .auxiliary_pages =
             {
@@ -255,16 +285,16 @@ int run(int kPrefillTokens) {
         weights, fp8_cache, {.min_visible_keys = 1, .max_visible_keys = 1}, destination, workspace,
         nullptr);
     cuda_synchronize();
-    failures += verify_pointwise("Flash-Next QSA FP8 one-token attention",
+    failures += verify_pointwise(geo + "Flash-Next QSA FP8 one-token attention",
                                  from_device_bf16(d_destination.data(), kHidden), expected,
                                  {/*absolute*/ 4.0e-3, /*relative*/ 2.0e-2});
-    failures += d_destination.verify_guards("Flash-Next QSA FP8 destination");
+    failures += d_destination.verify_guards(geo + "Flash-Next QSA FP8 destination");
     std::uint8_t cached_fp8_value  = 0;
     std::uint16_t cached_fp8_scale = 0;
     d_fp8_v_pages.copy_to_host(&cached_fp8_value, sizeof(cached_fp8_value));
     d_fp8_v_scales.copy_to_host(&cached_fp8_scale, sizeof(cached_fp8_scale));
     if (cached_fp8_value == 0 || cached_fp8_scale == 0) {
-        std::cerr << "Flash-Next QSA did not commit its projected value to the FP8 cache\n";
+        std::cerr << geo + "Flash-Next QSA did not commit its projected value to the FP8 cache\n";
         ++failures;
     }
 
@@ -293,7 +323,7 @@ int run(int kPrefillTokens) {
     const std::uint16_t expected_compressed =
         f32_to_bf16(1.0F / std::sqrt(1.0F / 128.0F + 1.0e-6F));
     if (compressed_value != expected_compressed) {
-        std::cerr << "Flash-Next QSA compressed-key boundary mismatch\n";
+        std::cerr << geo + "Flash-Next QSA compressed-key boundary mismatch\n";
         ++failures;
     }
 
@@ -306,7 +336,7 @@ int run(int kPrefillTokens) {
         const int page        = position / 64;
         const int page_offset = position % 64;
         const std::size_t value_offset =
-            static_cast<std::size_t>(kHeadDim) * (page_offset + 64 * (2 * page));
+            static_cast<std::size_t>(kHeadDim) * (page_offset + 64 * (geometry.kv_heads * page));
         store_bf16(d_v_pages, value_offset, 1.0F);
     }
     const int compressed_position = 2051;
@@ -332,10 +362,10 @@ int run(int kPrefillTokens) {
     cuda_synchronize();
     std::fill(expected.begin(), expected.end(), 0.0);
     expected[0] = (4.0 + 0.5) / 2049.0 / (1.0 + std::exp(-1.0));
-    failures += verify_pointwise("Flash-Next QSA selected-group attention",
+    failures += verify_pointwise(geo + "Flash-Next QSA selected-group attention",
                                  from_device_bf16(d_destination.data(), kHidden), expected,
                                  {/*absolute*/ 4.0e-4, /*relative*/ 4.0e-2});
-    failures += d_destination.verify_guards("Flash-Next QSA selected destination");
+    failures += d_destination.verify_guards(geo + "Flash-Next QSA selected destination");
 
     // Exercise the tensor-core prefill scorer over the same selected-group boundary. New cache
     // values are zero, while the uniquely positive old group retains four unit values. Main Q is
@@ -386,10 +416,10 @@ int run(int kPrefillTokens) {
             4.0 / (2048.0 + tail) / (1.0 + std::exp(-1.0));
     }
     failures +=
-        verify_pointwise("Flash-Next QSA tensor-core prefill selection",
+        verify_pointwise(geo + "Flash-Next QSA tensor-core prefill selection",
                          from_device_bf16(d_prefill_destination.data(), prefill_expected.size()),
                          prefill_expected, {/*absolute*/ 4.0e-4, /*relative*/ 4.0e-2});
-    failures += d_prefill_destination.verify_guards("Flash-Next QSA prefill destination");
+    failures += d_prefill_destination.verify_guards(geo + "Flash-Next QSA prefill destination");
     // Neighboring queries reuse overlapping, partly overlapping, and disjoint rows.
     // Keep nonuniform represented K/V and an independent FP64 softmax oracle. Holes
     // occupy complete tiles and the final valid entry sits after those holes.
@@ -398,8 +428,8 @@ int run(int kPrefillTokens) {
     store_bf16(d_query_gate, static_cast<std::size_t>(255) * kHidden, 2.0F);
     store_bf16(d_query_norm, 255, 0.0F); // QSA RMSNorm uses (1 + weight).
     for (int position = 0; position < 256; ++position) {
-        const auto base =
-            static_cast<std::size_t>(kHeadDim) * (position % 64 + 64 * 2 * (position / 64));
+        const auto base = static_cast<std::size_t>(kHeadDim) *
+                          (position % 64 + 64 * geometry.kv_heads * (position / 64));
         store_bf16(d_k_pages, base + 255, 0.125F * (position % 7 - 3));
         store_bf16(d_v_pages, base, 0.125F * (position % 11 - 5));
     }
@@ -456,14 +486,14 @@ int run(int kPrefillTokens) {
             prefill_destination, prefill_workspace, nullptr, nullptr,
             {.reused_indices = &selected_tensor});
         cuda_synchronize();
-        failures +=
-            verify_inactive_column("QSA neighboring selections", d_prefill_destination, active);
+        failures += verify_inactive_column(geo + "QSA neighboring selections",
+                                           d_prefill_destination, active, kHidden);
         auto actual = from_device_bf16(d_prefill_destination.data(), oracle.size());
         actual.resize(static_cast<std::size_t>(active) * kHidden);
         oracle.resize(actual.size());
-        failures += verify_pointwise("QSA neighboring selections", actual, oracle,
+        failures += verify_pointwise(geo + "QSA neighboring selections", actual, oracle,
                                      {/*absolute*/ 4.0e-3, /*relative*/ 2.0e-2});
-        failures += d_prefill_destination.verify_guards("QSA neighboring output");
+        failures += d_prefill_destination.verify_guards(geo + "QSA neighboring output");
         if (from_device<int>(d_selected, selected.size()) != selected) {
             std::cerr << "QSA modified reused selections\n";
             ++failures;
@@ -500,7 +530,8 @@ int run(int kPrefillTokens) {
         prefill_destination, prefill_workspace, nullptr, nullptr,
         {.selected_indices = &dense_selected});
     cuda_synchronize();
-    failures += verify_inactive_column("QSA dense wide route", d_prefill_destination, active);
+    failures += verify_inactive_column(geo + "QSA dense wide route", d_prefill_destination, active,
+                                       kHidden);
     std::vector<int> dense_expected(2051 * kPrefillTokens, -1);
     for (int token = 0; token < active; ++token) {
         for (int index = 0; index <= dense_positions[token]; ++index) {
@@ -573,10 +604,10 @@ int run(int kPrefillTokens) {
         split_oracle[static_cast<std::size_t>(token) * kHidden] =
             numerator / denominator / (1.0 + std::exp(-2.0 * query_input(token)));
     }
-    failures += verify_pointwise("QSA dense split decode",
+    failures += verify_pointwise(geo + "QSA dense split decode",
                                  from_device_bf16(d_split_destination.data(), split_oracle.size()),
                                  split_oracle, {/*absolute*/ 4.0e-3, /*relative*/ 2.0e-2});
-    failures += d_split_destination.verify_guards("QSA dense split decode output");
+    failures += d_split_destination.verify_guards(geo + "QSA dense split decode output");
     if (from_device<int>(d_split_selected, split_expected.size()) != split_expected) {
         std::cerr << "QSA dense split decode published an incomplete selection\n";
         ++failures;
@@ -587,12 +618,14 @@ int run(int kPrefillTokens) {
 // Packed query/gate projection: rows alternate one 256-wide query head and its gate head. The FP64
 // reference evaluates the represented weight rows; T=1 takes the fused decode routes and T=3 the
 // linear projection plus split.
-int run_query_gate(bool fp8, int tokens) {
-    constexpr int kPackedRows = 2 * kQueryRows;
-    const std::string label   = std::string("Flash-Next query/gate ") + (fp8 ? "FP8" : "BF16") +
-                                " T=" + std::to_string(tokens);
-    const auto fp8_weight     = quantized_weight::make_patterned_weight(QType::FP8_E4M3FN_ROW_BF16,
-                                                                        kPackedRows, kHidden, 941U);
+int run_query_gate(const QsaTestGeometry& geometry, bool fp8, int tokens) {
+    const int kHidden       = geometry.hidden;
+    const int kQueryRows    = geometry.query_rows();
+    const int kPackedRows   = geometry.packed_rows();
+    const std::string label = std::string("[") + geometry.name + "] Flash-Next query/gate " +
+                              (fp8 ? "FP8" : "BF16") + " T=" + std::to_string(tokens);
+    const auto fp8_weight   = quantized_weight::make_patterned_weight(QType::FP8_E4M3FN_ROW_BF16,
+                                                                      kPackedRows, kHidden, 941U);
     std::vector<float> weight(static_cast<std::size_t>(kPackedRows) * kHidden);
     if (fp8) {
         std::vector<std::int32_t> rows(kPackedRows);
@@ -663,10 +696,12 @@ int main() {
         return 77;
     }
     try {
-        int failures = run(17) + run(18);
+        int failures = run(kQsa125B, 17) + run(kQsa125B, 18) + run(kQsa35B, 17) + run(kQsa35B, 18);
+        // The FP8 packed query/gate is the 125B instantiation; the 35B recipe is A16.
         for (const bool fp8 : {false, true}) {
-            for (const int tokens : {1, 3}) { failures += run_query_gate(fp8, tokens); }
+            for (const int tokens : {1, 3}) { failures += run_query_gate(kQsa125B, fp8, tokens); }
         }
+        for (const int tokens : {1, 3}) { failures += run_query_gate(kQsa35B, false, tokens); }
         std::cout << (failures == 0 ? "OK" : "FAIL") << " Flash-Next QSA\n";
         return failures == 0 ? 0 : 1;
     } catch (const std::exception& error) {

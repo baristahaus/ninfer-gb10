@@ -65,7 +65,8 @@ void ngram_embedding_lookup(const Tensor& token_ids, const Tensor& valid_columns
 /**
  * Shared PLE domain and view conventions:
  *
- * H features per stream (the configured PLE embedding width), C=4 streams, D=H*C
+ * H features per stream (the configured PLE embedding width, positive and at most 2560;
+ * the supported PLE widths are 16 x 160 and 16 x 128), C=4 streams, D=H*C
  * channels. Channel c=d+H*s
  * identifies feature d of stream s. B is in [1,8]; T (physical columns per batch row), R
  * (record columns) and each pool's S (state slots) are positive. Every positive T representable

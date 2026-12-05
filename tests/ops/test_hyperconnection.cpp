@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <exception>
 #include <iostream>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -15,9 +17,14 @@ using namespace ninfer;
 using namespace ninfer::test;
 
 constexpr int kStreams = 4;
-constexpr int kHidden  = 2560;
-constexpr int kHyper   = kStreams * kHidden;
-constexpr int kRank    = 320;
+// One instantiated HyperConnection geometry: the model hidden width, the four-stream state width
+// it implies, and the low-rank width. The same cases run for every pair the Op supports.
+struct Shape {
+    int hidden, hyper, rank;
+};
+
+constexpr Shape kFlashNext{2560, 4 * 2560, 320};  // Qwen3.8 Flash-Next 125B-A6B
+constexpr Shape kQwen4{2048, 4 * 2048, 256};      // Qwen4-35B-A3B
 
 enum class ProjectionFormat { Bf16, Fp8 };
 
@@ -44,9 +51,11 @@ Weight bf16_weight(const DeviceBuffer& storage, int rows, int columns) {
 
 // The down and up projections are either sparse BF16 matrices or dense patterned row-scaled FP8
 // matrices; the FP64 reference uses the exactly decoded represented weights in both cases.
-int run_case(int tokens, ProjectionFormat format) {
+int run_case(int tokens, ProjectionFormat format, Shape shape) {
+    const int kHidden = shape.hidden, kHyper = shape.hyper, kRank = shape.rank;
     const std::string label = std::string("HyperConnection ") +
-                              (format == ProjectionFormat::Fp8 ? "FP8" : "BF16") +
+                              (format == ProjectionFormat::Fp8 ? "FP8" : "BF16") + " " +
+                              std::to_string(kHidden) + "/" + std::to_string(kRank) +
                               " T=" + std::to_string(tokens);
     std::vector<float> hyper(kHyper * tokens), norm(kHyper);
     fill_uniform(hyper, 913, -0.75F, 0.75F);
@@ -160,7 +169,8 @@ int run_case(int tokens, ProjectionFormat format) {
                                                      : bf16_weight(d_up, kHyper, kRank),
         .injection = bf16_weight(d_inject, kStreams, kHyper),
     };
-    MemoryArena workspace(ops::hyperconnection_mix_workspace_capacity_bytes(tokens, true));
+    MemoryArena workspace(ops::hyperconnection_mix_workspace_capacity_bytes(
+        {kHidden, kRank}, tokens, true));
     ops::hyperconnection_mix(hyper_tensor, weights, block_tensor, &injection_tensor, workspace,
                              cuda_environment().context.stream());
     cuda_synchronize();
@@ -259,8 +269,47 @@ int run_case(int tokens, ProjectionFormat format) {
     return failures;
 }
 
-int run() {
+// A shape the Op does not instantiate is refused, with the pair in the message, rather than
+// running another geometry's kernel on it.
+int run_geometry_rejection() {
     int failures = 0;
+    auto check = [&](const char* what, const std::function<void()>& body, std::string_view wanted) {
+        try {
+            body();
+            std::cerr << "FAIL " << what << ": accepted an uninstantiated geometry\n";
+            ++failures;
+        } catch (const std::invalid_argument& error) {
+            const std::string message = error.what();
+            if (message.find(wanted) == std::string::npos) {
+                std::cerr << "FAIL " << what << ": message \"" << message << "\" lacks \""
+                          << wanted << "\"\n";
+                ++failures;
+            }
+        }
+    };
+    check("capacity", [] {
+        ops::hyperconnection_mix_workspace_capacity_bytes({2560, 256}, 8, true);
+    }, "2560");
+    check("capacity", [] {
+        ops::hyperconnection_mix_workspace_capacity_bytes({1024, 320}, 8, true);
+    }, "1024");
+    MemoryArena workspace(4096);
+    ninfer::test::cuda_environment();
+    DeviceBuffer hyper(ninfer::test::cuda_environment().context.device(),
+                       kStreams * 2048 * 2 * sizeof(std::uint16_t));
+    Tensor state(hyper.data(), ninfer::test::cuda_environment().context.device(), DType::BF16,
+                 {kStreams * 1024, 2});
+    ops::HyperConnectionWeights weights{};
+    check("mix", [&] {
+        ops::hyperconnection_mix(state, weights, state, nullptr, workspace,
+                                 cuda_environment().context.stream());
+    }, "1024");
+    return failures;
+}
+
+int run() {
+    int failures = run_geometry_rejection();
+    for (const Shape shape : {kFlashNext, kQwen4}) {
     for (const ProjectionFormat format : {ProjectionFormat::Bf16, ProjectionFormat::Fp8}) {
         // T=1 GEMV, T=2/3 (3 is the MTP verify width), 8, 9, 16 and 33 sliced-K, T=65 tiled GEMM;
         // the FP8 up projection (K=320) ends its GEMV rows in a predicated phase and its sliced-K
@@ -268,8 +317,9 @@ int run() {
         // up-mix route; 8, 16 and 33 reach each of its token tiles. 20, 24 and 32 are verify
         // shapes of four to eight requests.
         for (const int tokens : {1, 2, 3, 8, 9, 16, 20, 24, 32, 33, 65}) {
-            failures += run_case(tokens, format);
+            failures += run_case(tokens, format, shape);
         }
+    }
     }
     return failures;
 }

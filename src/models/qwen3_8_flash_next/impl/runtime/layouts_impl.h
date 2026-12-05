@@ -1,5 +1,6 @@
 #include "models/qwen3_8_flash_next/impl/runtime/instance.h"
 #include "models/qwen3_8_flash_next/impl/runtime/layouts.h"
+#include "models/qwen3_8_flash_next/impl/ple_table.h"
 #include "models/qwen3_8_flash_next/impl/runtime/vision_context.h"
 #include "models/qwen3_8_flash_next/impl/runtime/workspace_recipe.h"
 #include "ninfer/ops/flash_next_gdn.h"
@@ -278,7 +279,7 @@ PersistentLayout persistent_layout(const SequencePlanImpl& plan) {
                            "Flash-Next prefill predictor hidden");
         }
         out.flash_decode_ple = add_tensor(
-            builder, DType::FP8_E4M3FN,
+            builder, qwen3_8_flash_next::ple_stage_dtype(TextConfig::ple_width),
             {TextConfig::hidden,
              static_cast<std::int32_t>(std::max<std::uint32_t>(1U, plan.draft_window + 1U)),
              static_cast<std::int32_t>(plan.max_concurrency)},
@@ -340,7 +341,8 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
         (void)workspace_recipe::text_prefill_roots<TextConfig>(
             layout, tokens, plan.features.vision ? 3 : 0, plan.features.vision ? tokens : 0);
         if constexpr (Variant::flash_next) {
-            matrix(layout, DType::FP8_E4M3FN, TextConfig::hidden, tokens);
+            matrix(layout, qwen3_8_flash_next::ple_stage_dtype(TextConfig::ple_width),
+                   TextConfig::hidden, tokens);
         }
     };
     const auto attention_stage = [&](WorkspaceLayoutBuilder& layout, std::int32_t first,
@@ -409,11 +411,13 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
             matrix(layout, DType::BF16, TextConfig::residual_width, last);
             matrix(layout, DType::BF16, TextConfig::hidden, last);
             matrix(layout, DType::BF16, 4, last);
-            scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(last, true));
+            scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(
+                {TextConfig::hidden, TextConfig::hc_rank}, last, true));
             {
                 auto ple = layout.scope();
                 matrix(layout, DType::BF16, TextConfig::residual_width, last);
-                scratch(layout, ops::flash_next_ple_workspace_capacity_bytes(last));
+                scratch(layout, ops::flash_next_ple_workspace_capacity_bytes(
+                                    last, TextConfig::hidden));
             }
             scratch(layout, ops::flash_next_gdn_workspace_capacity_bytes(last));
         }
@@ -452,7 +456,8 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
             matrix(layout, DType::I32, 1, 1);                            // valid columns
             {
                 auto nested = layout.scope();
-                scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(tokens, true));
+                scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(
+                    {TextConfig::hidden, TextConfig::hc_rank}, tokens, true));
             }
             {
                 auto nested = layout.scope();

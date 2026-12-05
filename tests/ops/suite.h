@@ -43,7 +43,7 @@ private:
 
     std::vector<Group> groups_;
     std::vector<std::pair<std::string, int>> filters_{
-        {"format", 1}, {"policy", 1}, {"execution", 1}, {"suite", 1}};
+        {"format", 1}, {"policy", 1}, {"execution", 1}, {"suite", 1}, {"geometry", 1}};
     bool needs_cuda_;
 };
 

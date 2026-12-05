@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -150,9 +151,30 @@ void normalize_flash_next_cache_options(EngineOptions& options) {
     }
 }
 
-ConstructedFlashNextModel construct_flash_next(EngineOptions& options, artifact::Reader& reader,
-                                               Clock::time_point start) {
-    using Model = FlashNextInstance::ModelContract;
+// The per-geometry construction body: `Model` is the resolved contract package (see
+// construct_flash_next below for the dispatch). Every contract of the family runs the same
+// load/plan/materialize/program sequence; the Model supplies its own Variant, load plan and
+// shard policy.
+template <class Model>
+struct RankWeightsFor {
+    typename Model::LoadPlan plan;
+    artifact::MaterializedArtifact backing;
+};
+
+template <class Model>
+ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
+                                                     artifact::Reader& reader,
+                                                     Clock::time_point start) {
+    // The contract's own prefill signature and identity; the 125B values are unchanged.
+    const char* prefill_signature;
+    const char* default_model_name;
+    if constexpr (std::is_same_v<Model, models::qwen4_35b_a3b::Package>) {
+        prefill_signature  = "qwen4_35b_a3b-nvfp4-v1-1";
+        default_model_name = "qwen4-35b-a3b";
+    } else {
+        prefill_signature  = "qwen3_8_flash_next_125b_a6b-nvfp4-v3-1";
+        default_model_name = "qwen3.8-flash-next-125b-a6b";
+    }
     StartupPhaseScope device_phase(options.startup_observer, StartupPhase::CudaInitialize);
     const std::vector<int> group =
         options.devices.empty() ? std::vector<int>{options.device} : options.devices;
@@ -168,11 +190,16 @@ ConstructedFlashNextModel construct_flash_next(EngineOptions& options, artifact:
     }
     normalize_flash_next_cache_options(options);
 
-    const auto& config = reader.directory().component("text").config;
-    if (config.at("model_type") != "qwen3_8_flash_next_text" || config.at("hidden_size") != 2560 ||
-        config.at("num_hidden_layers") != 48 || config.at("vocab_size") != 248320 ||
-        config.at("num_experts") != 512) {
-        throw artifact::ArtifactError("unsupported Flash-Next configuration");
+    // The geometry dispatch happened in construct_flash_next; this body only refuses what the
+    // lane cannot do per contract.
+    if constexpr (std::is_same_v<Model, models::qwen4_35b_a3b::Package>) {
+        // TODO(binding): the two-GPU lane's peer weights, mirrors and sharded forward are the
+        // 125B RankWeights type; the 35B lane is single-device until its peers are wired.
+        if (execution->width() > 1) {
+            throw artifact::ArtifactError(
+                "Qwen4-35B loads are single-device; the Flash-Next two-GPU lane is not wired "
+                "for the 35B contract yet");
+        }
     }
     if (!options.chat_template_path.empty()) {
         throw std::invalid_argument("Flash-Next uses its registered artifact chat template; "
@@ -184,7 +211,7 @@ ConstructedFlashNextModel construct_flash_next(EngineOptions& options, artifact:
     // returns an empty transform, which is the single-device lane's contract, so this loop runs
     // once and binds exactly what the lane bound before the group existed.
     const int width = execution->width();
-    std::vector<Model::LoadPlan> plans;
+    std::vector<typename Model::LoadPlan> plans;
     plans.reserve(static_cast<std::size_t>(width));
     for (int rank = 0; rank < width; ++rank) {
         artifact::Binder binder(reader);
@@ -209,11 +236,11 @@ ConstructedFlashNextModel construct_flash_next(EngineOptions& options, artifact:
     // Every rank materializes its own bindings onto its own device. At width 1 the loop body runs
     // once with the same requests, the same budget and the same checks the single-device lane ran
     // before the group existed, so that lane's numbers are unchanged.
-    std::vector<RankWeights> rank_weights;
+    std::vector<RankWeightsFor<Model>> rank_weights;
     rank_weights.reserve(plans.size());
     for (int rank = 0; rank < width; ++rank) {
         DeviceContext& rank_device = execution->device(rank);
-        Model::LoadPlan& rank_plan = plans[static_cast<std::size_t>(rank)];
+        typename Model::LoadPlan& rank_plan = plans[static_cast<std::size_t>(rank)];
         std::vector<artifact::PlacementRequest> requests;
         requests.reserve(rank_plan.device_objects().size());
         for (const auto object : rank_plan.device_objects()) {
@@ -291,7 +318,7 @@ ConstructedFlashNextModel construct_flash_next(EngineOptions& options, artifact:
     const auto stats = rank_weights.front().backing.stats();
     auto model       = Model::construct_loaded_model(std::move(rank_weights.front().plan),
                                                      std::move(rank_weights.front().backing));
-    auto instance    = std::make_unique<FlashNextInstance>(std::move(model), options);
+    auto instance    = std::make_unique<FlashNextInstanceT<Model>>(std::move(model), options);
 
     StartupPhaseScope planning_phase(options.startup_observer, StartupPhase::TargetFinalize);
     const auto budget = obtainable_device_bytes(device, options, true);
@@ -320,12 +347,12 @@ ConstructedFlashNextModel construct_flash_next(EngineOptions& options, artifact:
     auto cost = resolve_context_machine_cost(
         {.hardware_class = context_cost_hardware_class(
              device.properties().name, device.properties().major, device.properties().minor),
-         .prefill_signature = "qwen3_8_flash_next_125b_a6b-nvfp4-v3-1"},
+         .prefill_signature = prefill_signature},
         options.context_cost.preset_path);
     LoadSummary summary;
     summary.architecture = "Qwen3_8FlashNextForCausalLM";
-    summary.model_name   = reader.directory().metadata.value("name", "qwen3.8-flash-next-125b-a6b");
-    summary.prefill_signature = "qwen3_8_flash_next_125b_a6b-nvfp4-v3-1";
+    summary.model_name   = reader.directory().metadata.value("name", default_model_name);
+    summary.prefill_signature = prefill_signature;
     summary.weight_formats.assign(formats.begin(), formats.end());
     summary.load_seconds           = std::chrono::duration<double>(Clock::now() - start).count();
     summary.upload_seconds         = stats.upload_seconds;
@@ -342,12 +369,50 @@ ConstructedFlashNextModel construct_flash_next(EngineOptions& options, artifact:
     constructed.context_cost = std::move(cost.model);
     constructed.execution    = std::move(execution);
     // Ranks 1..width-1: bound, planned and materialized on their own device, unread until the
-    // mirrors and the sharded forward take them. At width 1 this is empty.
-    constructed.peer_weights.reserve(rank_weights.size() > 1 ? rank_weights.size() - 1 : 0);
-    for (std::size_t index = 1; index < rank_weights.size(); ++index) {
-        constructed.peer_weights.push_back(std::move(rank_weights[index]));
+    // mirrors and the sharded forward take them. At width 1 this is empty. The carried type is
+    // the 125B RankWeights; the 35B contract refuses width > 1 above, so nothing else lands here.
+    if constexpr (std::is_same_v<Model, models::qwen3_8_flash_next_125b_a6b::Package>) {
+        constructed.peer_weights.reserve(rank_weights.size() > 1 ? rank_weights.size() - 1 : 0);
+        for (std::size_t index = 1; index < rank_weights.size(); ++index) {
+            constructed.peer_weights.push_back({std::move(rank_weights[index].plan),
+                                                std::move(rank_weights[index].backing)});
+        }
     }
     return constructed;
+}
+
+// The geometry dispatch: the family's registered contracts, matched on the text component's
+// declared geometry. Any other tuple keeps the named refusal — a contract is only added here
+// with its own package, never by widening an existing tuple.
+//
+// 125B:   hidden 2560, 48 layers, vocab 248320, 512 experts.
+// 35B:    hidden 2048, 40 layers, vocab 248320, 256 experts.
+[[nodiscard]] ConstructedFlashNextModel
+construct_flash_next(EngineOptions& options, artifact::Reader& reader,
+                     Clock::time_point start) {
+    const auto& config = reader.directory().component("text").config;
+    const auto tuple_error = [&config]() {
+        return artifact::ArtifactError(
+            "unsupported Flash-Next configuration: model_type " +
+            config.at("model_type").get<std::string>() + ", hidden " +
+            std::to_string(config.at("hidden_size").get<int>()) + ", layers " +
+            std::to_string(config.at("num_hidden_layers").get<int>()) + ", experts " +
+            std::to_string(config.at("num_experts").get<int>()) +
+            "; supported: Flash-Next 125B (2560/48/512) and Qwen4-35B (2048/40/256)");
+    };
+    if (config.at("model_type") != "qwen3_8_flash_next_text") { throw tuple_error(); }
+    const auto hidden  = config.at("hidden_size").get<int>();
+    const auto layers  = config.at("num_hidden_layers").get<int>();
+    const auto experts = config.at("num_experts").get<int>();
+    if (config.at("vocab_size") != 248320) { throw tuple_error(); }
+    if (hidden == 2560 && layers == 48 && experts == 512) {
+        return construct_flash_next_model<models::qwen3_8_flash_next_125b_a6b::Package>(
+            options, reader, start);
+    }
+    if (hidden == 2048 && layers == 40 && experts == 256) {
+        return construct_flash_next_model<models::qwen4_35b_a3b::Package>(options, reader, start);
+    }
+    throw tuple_error();
 }
 
 } // namespace ninfer::flashnext_runtime

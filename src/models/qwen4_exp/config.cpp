@@ -133,16 +133,21 @@ TextConfig text_config(const Json& c) {
         (ple.embedding % ple.row_width ||
          std::uint64_t(ple.ngram_size - 1) * ple.heads_per_ngram != ple.embedding / ple.row_width))
         throw ArtifactError("PLE head geometry differs from its embedding width");
-    // The Flash Next 125B instance is the registered execution geometry. The 35B instance's
-    // HyperConnection (2048/256) and QSA (16/2) leaves are not ported yet; name the gap here
-    // instead of failing later inside an op's operand check.
-    if (out.hidden != 2560 || out.hc.lowrank != 320 || out.qsa.query_heads != 24 ||
-        out.qsa.kv_heads != 2)
+    // The registered execution geometries: the Flash Next 125B instance and the Qwen4-35B
+    // instance (both on the q38fn family codepath). Any third tuple is still refused here
+    // rather than failing later inside an op's operand check. The 35B instance's own leaves
+    // live in the qwen4_35b_a3b package; the old engine keeps its own op set.
+    const bool is_125b = out.hidden == 2560 && out.hc.lowrank == 320 &&
+                         out.qsa.query_heads == 24 && out.qsa.kv_heads == 2;
+    const bool is_35b = out.hidden == 2048 && out.hc.lowrank == 256 &&
+                        out.qsa.query_heads == 16 && out.qsa.kv_heads == 2;
+    if (!is_125b && !is_35b)
         throw ArtifactError(
             "Qwen4Exp execution supports the Flash Next 125B instance (hidden 2560, HC lowrank "
-            "320, QSA 24/2); this artifact has hidden " + std::to_string(out.hidden) +
-            ", HC lowrank " + std::to_string(out.hc.lowrank) + ", QSA " +
-            std::to_string(out.qsa.query_heads) + "/" + std::to_string(out.qsa.kv_heads));
+            "320, QSA 24/2) and the Qwen4-35B instance (hidden 2048, HC lowrank 256, QSA 16/2); "
+            "this artifact has hidden " + std::to_string(out.hidden) + ", HC lowrank " +
+            std::to_string(out.hc.lowrank) + ", QSA " + std::to_string(out.qsa.query_heads) +
+            "/" + std::to_string(out.qsa.kv_heads));
     return out;
 }
 

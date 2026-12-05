@@ -3,10 +3,26 @@
 
 namespace ninfer::test::hc::mix {
 const char* name(Kind kind) { return kind == Kind::Block ? "block-mix" : "final-mix"; }
+const char* name(Geometry geometry) {
+    return geometry.rank == kHc2560.rank ? "h2560" : "h2048";
+}
+
+std::vector<int> boundaries(Geometry geometry, Kind kind) {
+    // Token extents where this geometry's route table changes, each with its predecessor.
+    // The 125B TMA80 wave edge sits at 1200 (Block) and 1360/1632 (Final); the 35B compact
+    // Down needs fewer row tiles, so the same waves land at 1440 and 1680/2016.
+    const bool h2560 = geometry.rank == kHc2560.rank;
+    if (kind == Kind::Block)
+        return h2560 ? std::vector<int>{1199, 1200, 1201}
+                     : std::vector<int>{1439, 1440, 1441};
+    return h2560 ? std::vector<int>{1359, 1360, 1361, 1536, 1631, 1632, 1633, 1792}
+                 : std::vector<int>{1679, 1680, 1681, 1904, 2015, 2016, 2017, 2176};
+}
 
 namespace {
-direct_bf16_weight::HostWeight matrix(Kind kind, Pattern pattern, bool up) {
-    const int rows    = up ? kTotal : kRank + (kind == Kind::Block ? kStreams : 0);
+direct_bf16_weight::HostWeight matrix(Geometry geometry, Kind kind, Pattern pattern, bool up) {
+    const int kWidth = geometry.width, kRank = geometry.rank, kTotal = geometry.total();
+    const int rows    = up ? kTotal : geometry.rows(kind);
     const int columns = up ? kRank : kTotal;
     std::vector<float> values(std::size_t(rows) * columns);
     if (pattern == Pattern::Dense || (pattern == Pattern::InjectionOnly && up)) {
@@ -48,13 +64,16 @@ std::vector<float> decode(const std::vector<std::uint16_t>& words) {
 
 std::size_t capacity_for(const Weights& w, int first, int last) {
     if (w.kind == Kind::Block)
-        return ops::hc_mix_workspace_capacity_bytes(ops::HcMixWeights{w.down, w.up}, first, last);
-    return ops::hc_mix_workspace_capacity_bytes(ops::HcFinalMixWeights{w.down, w.up}, first, last);
+        return ops::hc_mix_workspace_capacity_bytes(ops::HcBf16MixWeights{w.down, w.up}, first,
+                                                   last);
+    return ops::hc_mix_workspace_capacity_bytes(ops::HcBf16FinalMixWeights{w.down, w.up}, first,
+                                                last);
 }
 } // namespace
 
-Weights::Weights(Kind k, Pattern p)
-    : kind(k), pattern(p), host_down(matrix(k, p, false)), host_up(matrix(k, p, true)),
+Weights::Weights(Geometry g, Kind k, Pattern p)
+    : geometry(g), kind(k), pattern(p), host_down(matrix(g, k, p, false)),
+      host_up(matrix(g, k, p, true)),
       down_values(decode(host_down.bits)), up_values(decode(host_up.bits)),
       device_down(host_down.bits.size() * 2), device_up(host_up.bits.size() * 2),
       down(host_down.device_weight(device_down.span())),
@@ -75,20 +94,20 @@ int Weights::check() const {
 }
 
 Fixture::Fixture(Weights& w, int m)
-    : weights(w), columns(m), capacity(capacity_for(w, m, m)), input_words(std::size_t(kTotal) * m),
-      input(input_words.size() * 2), output(std::size_t(kWidth) * m * 2),
+    : weights(w), geometry(w.geometry), columns(m), capacity(capacity_for(w, m, m)),
+      input_words(std::size_t(geometry.total()) * m), input(input_words.size() * 2),
+      output(std::size_t(geometry.width) * m * 2),
       injection(w.kind == Kind::Block ? std::size_t(kStreams) * m * 4 : 0), scratch(capacity),
-      workspace(scratch.span()), z(input.span(), DType::BF16, {kWidth, kStreams, m}),
-      x(output.span(), DType::BF16, {kWidth, m}),
+      workspace(scratch.span()), z(input.span(), DType::BF16, {geometry.width, kStreams, m}),
+      x(output.span(), DType::BF16, {geometry.width, m}),
       j(w.kind == Kind::Block ? Tensor(injection.span(), DType::FP32, {kStreams, m}) : Tensor{}) {}
 
 void Fixture::upload(std::span<const float> catalog, cudaStream_t stream) {
     cuda_synchronize(stream);
-    const int count = int(catalog.size() / kTotal);
+    const int total = geometry.total(), count = int(catalog.size()) / total;
     for (int m = 0; m < columns; ++m)
-        for (int d = 0; d < kTotal; ++d)
-            input_words[std::size_t(m) * kTotal + d] =
-                f32_to_bf16(catalog[(m % count) * kTotal + d]);
+        for (int d = 0; d < total; ++d)
+            input_words[std::size_t(m) * total + d] = f32_to_bf16(catalog[(m % count) * total + d]);
     input.copy_from_host(input_words.data(), input.bytes());
     cuda_check(cudaStreamSynchronize(nullptr), "Mix upload completion");
     cuda_check(cudaMemsetAsync(output.data(), 0xff, output.bytes(), stream), "poison Mix output");
@@ -99,9 +118,11 @@ void Fixture::upload(std::span<const float> catalog, cudaStream_t stream) {
 
 void Fixture::invoke(CudaExecutionView e) {
     if (weights.kind == Kind::Block)
-        ops::hc_mix(z, ops::HcMixWeights{weights.down, weights.up}, workspace, x, j, e);
+        ops::hc_mix(z, ops::HcMixWeights{ops::HcBf16MixWeights{weights.down, weights.up}},
+                    workspace, x, j, e);
     else
-        ops::hc_mix(z, ops::HcFinalMixWeights{weights.down, weights.up}, workspace, x, e);
+        ops::hc_mix(z, ops::HcFinalMixWeights{ops::HcBf16FinalMixWeights{weights.down, weights.up}},
+                    workspace, x, e);
 }
 
 int Fixture::check(const std::string& label) const {
@@ -119,7 +140,8 @@ int Fixture::check(const std::string& label) const {
 
 std::size_t Fixture::query(int first, int last) const { return capacity_for(weights, first, last); }
 
-std::vector<float> input_catalog(Pattern pattern, int phase) {
+std::vector<float> input_catalog(Geometry geometry, Pattern pattern, int phase) {
+    const int kWidth = geometry.width, kTotal = geometry.total();
     std::vector<float> values(kTotal * kCatalogColumns);
     fill_uniform(values, 4201U + phase, -1.F, 1.F);
     for (int m = 0; m < kCatalogColumns; ++m)

@@ -36,12 +36,12 @@ void launch_sparse_gqa(const Tensor& query, const Tensor& gate, const PagedKVBat
     // This slab only bounds grid.x (including the per-head merge); scratch/output indexing
     // stays global and T is not a semantic launch limit.
     constexpr int slab = 1 << 24;
+    const HeadCounts heads{query.ne[1], cache.num_kv_heads};
     for (a.begin = 0; a.begin < queries; a.begin += slab) {
         const int n = int(std::min<std::int64_t>(slab, queries - a.begin));
         const auto selected_launch =
             select_sparse_gqa_launch(cache, plan, n, a.batch, execution.multiprocessor_count());
-        launch_sparse_gqa_instance(a, cache.storage, cache.num_kv_heads, plan, selected_launch, n,
-                                   execution);
+        launch_sparse_gqa_instance(a, cache.storage, heads, plan, selected_launch, n, execution);
     }
     CUDA_CHECK(cudaGetLastError());
 }

@@ -58,6 +58,9 @@ void launch_bf16_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStr
 
 
     NINFER_BF16_MMA(320, 10240)
+    // The Qwen4-35B-A3B HyperConnection pair: [rank, hidden*4] and its transpose.
+    NINFER_BF16_MMA(256, 8192)
+    NINFER_BF16_MMA(8192, 256)
     NINFER_BF16_MMA(48, 2560)
     NINFER_BF16_MMA(10240, 320)
     NINFER_BF16_MMA(12288, 2560)
@@ -66,6 +69,14 @@ void launch_bf16_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStr
     NINFER_BF16_MMA(256, 2560)
     NINFER_BF16_MMA(1024, 2560)
     NINFER_BF16_MMA(10240, 2048)
+    NINFER_BF16_MMA(8192, 2048)
+    NINFER_BF16_MMA(4096, 2048)
+    NINFER_BF16_MMA(2048, 4096)
+    // The Qwen4-35B-A3B QSA narrow projections (key/value/index-query and index-key).
+    NINFER_BF16_MMA(512, 2048)
+    NINFER_BF16_MMA(128, 2048)
+    // The Qwen4-35B-A3B PLE value projection.
+    NINFER_BF16_MMA(2048, 2048)
     NINFER_BF16_MMA(2560, 12800)
     NINFER_BF16_MMA(2560, 6144)
     NINFER_BF16_MMA(640, 2560)
@@ -74,6 +85,7 @@ void launch_bf16_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStr
     NINFER_BF16_MMA(2560, 640)
     NINFER_BF16_MMA(2560, 2560)
     NINFER_BF16_MMA(248320, 2560)
+    NINFER_BF16_MMA(248320, 2048)
     NINFER_BF16_MMA(117248, 2560)
     // The dense-route problems (SP-7): the composed EXL3 prefill route's decoded weight
     // runs the registered BF16 kernels; 14336x5120 and 5120x6144 already register above.

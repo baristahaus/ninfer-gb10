@@ -154,21 +154,24 @@ namespace planning_detail {
 
 inline constexpr std::size_t kOptionalTargetCapacity = 4096;
 
-void hash_mix(std::uint64_t& hash, std::uint64_t value) noexcept {
+// Inline: the pressure planner source is instantiated once per registered contract, and these
+// helpers live in the shared detail namespace (a second Variant's TU would otherwise define
+// them again and break the link).
+inline void hash_mix(std::uint64_t& hash, std::uint64_t value) noexcept {
     hash ^= value;
     hash *= 1099511628211ULL;
 }
 
-[[nodiscard]] std::uint64_t target_hash(std::uint32_t candidate_index,
-                                        std::span<const std::uint16_t> choices) noexcept {
+[[nodiscard]] inline std::uint64_t target_hash(std::uint32_t candidate_index,
+                                               std::span<const std::uint16_t> choices) noexcept {
     std::uint64_t hash = 1469598103934665603ULL;
     hash_mix(hash, candidate_index);
     for (const std::uint16_t choice : choices) { hash_mix(hash, choice); }
     return hash;
 }
 
-[[nodiscard]] bool same_choices(std::span<const std::uint16_t> left,
-                                std::span<const std::uint16_t> right) noexcept {
+[[nodiscard]] inline bool same_choices(std::span<const std::uint16_t> left,
+                                       std::span<const std::uint16_t> right) noexcept {
     return left.size() == right.size() && std::equal(left.begin(), left.end(), right.begin());
 }
 

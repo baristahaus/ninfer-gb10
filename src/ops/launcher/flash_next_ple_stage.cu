@@ -13,26 +13,13 @@ namespace {
 
 constexpr std::int32_t kEosToken = 248044;
 
-__constant__ unsigned long long kMultipliers[3] = {
-    23703573157769ULL,
-    20109073645365ULL,
-    8052911324071ULL,
-};
-__constant__ std::uint32_t kSizes[kFlashNextPleStageHeads] = {
-    20000003, 20000023, 20000033, 20000047, 20000059, 20000063, 20000069, 20000077,
-    20000081, 20000093, 20000107, 20000147, 20000153, 20000159, 20000161, 20000171,
-};
-__constant__ std::uint32_t kOffsets[kFlashNextPleStageHeads] = {
-    0,         20000003,  40000026,  60000059,  80000106,  100000165, 120000228, 140000297,
-    160000374, 180000455, 200000548, 220000655, 240000802, 260000955, 280001114, 300001275,
-};
-
 __device__ unsigned long long product(std::int32_t token, unsigned long long multiplier) {
     return static_cast<unsigned long long>(static_cast<long long>(token)) * multiplier;
 }
 
 __global__ void publish_ids_kernel(const std::int32_t* tokens, const std::int32_t* history,
-                                   FlashNextPleStageMailbox* mailbox, std::int32_t width,
+                                   FlashNextPleStageMailbox* mailbox,
+                                   FlashNextPleHashControls controls, std::int32_t width,
                                    std::int32_t batch) {
     const int count = width * batch;
     for (int item = static_cast<int>(threadIdx.x); item < count * kFlashNextPleStageHeads;
@@ -52,13 +39,17 @@ __global__ void publish_ids_kernel(const std::int32_t* tokens, const std::int32_
         const std::int32_t shifted2 =
             has_previous && previous != kEosToken && before >= 0 ? before : kEosToken;
         const unsigned long long bigram =
-            product(current, kMultipliers[0]) ^ product(shifted1, kMultipliers[1]);
+            product(current, static_cast<unsigned long long>(controls.multipliers[0])) ^
+            product(shifted1, static_cast<unsigned long long>(controls.multipliers[1]));
         const unsigned long long hashed =
-            head < 8 ? bigram : bigram ^ product(shifted2, kMultipliers[2]);
-        const auto modulus  = static_cast<long long>(kSizes[head]);
+            head < 8
+                ? bigram
+                : bigram ^ product(shifted2, static_cast<unsigned long long>(controls.multipliers[2]));
+        const auto modulus = static_cast<long long>(controls.vocab_sizes[head]);
         long long remainder = static_cast<long long>(hashed) % modulus;
         if (remainder < 0) { remainder += modulus; }
-        mailbox->ids[item] = kOffsets[head] + static_cast<std::uint32_t>(remainder);
+        mailbox->ids[item] =
+            static_cast<std::uint32_t>(controls.offsets[head]) + static_cast<std::uint32_t>(remainder);
     }
     // Every writer orders its IDs at system scope before the barrier, so the host never sees
     // the new sequence ahead of any ID.
@@ -95,7 +86,8 @@ __global__ void wait_staged_kernel(FlashNextPleStageMailbox* mailbox,
 } // namespace
 
 void flash_next_ple_publish_ids(const Tensor& tokens, const Tensor& history,
-                                FlashNextPleStageMailbox* mailbox, cudaStream_t stream) {
+                                FlashNextPleStageMailbox* mailbox,
+                                const FlashNextPleHashControls& controls, cudaStream_t stream) {
     const std::int32_t width = tokens.ne[0];
     const std::int32_t batch = tokens.ne[1];
     if (mailbox == nullptr || tokens.dtype != DType::I32 || history.dtype != DType::I32 ||
@@ -105,9 +97,12 @@ void flash_next_ple_publish_ids(const Tensor& tokens, const Tensor& history,
         !history.is_contiguous() || tokens.data == nullptr || history.data == nullptr) {
         throw std::invalid_argument("flash_next_ple_publish_ids: invalid tokens or history");
     }
+    for (const auto size : controls.vocab_sizes) {
+        if (size <= 0) { throw std::invalid_argument("flash_next_ple_publish_ids: invalid hash controls"); }
+    }
     publish_ids_kernel<<<1, 256, 0, stream>>>(static_cast<const std::int32_t*>(tokens.data),
                                               static_cast<const std::int32_t*>(history.data),
-                                              mailbox, width, batch);
+                                              mailbox, controls, width, batch);
     CUDA_CHECK(cudaGetLastError());
 }
 

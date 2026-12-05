@@ -7,15 +7,15 @@ using namespace ninfer;
 using namespace ninfer::bench;
 
 namespace {
-std::size_t mix_weight_bytes(hc::Op op) {
-    const int down_rows = hc::kRank + (op == hc::Op::BlockMix ? hc::kStreams : 0);
-    return std::size_t(hc::kWidth) * hc::kStreams * (down_rows + hc::kRank) * 2;
+std::size_t mix_weight_bytes(hc::Op op, hc::Geometry g) {
+    const int down_rows = g.rank + (op == hc::Op::BlockMix ? hc::kStreams : 0);
+    return std::size_t(g.width) * hc::kStreams * (down_rows + g.rank) * 2;
 }
 
-std::size_t logical_bytes(hc::Op op, int columns) {
-    const auto block     = std::size_t(hc::kWidth) * columns * 2;
+std::size_t logical_bytes(hc::Op op, int columns, hc::Geometry g) {
+    const auto block     = std::size_t(g.width) * columns * 2;
     const auto residual  = block * hc::kStreams;
-    const auto weight    = std::size_t(hc::kWidth) * hc::kStreams * 2;
+    const auto weight    = std::size_t(g.width) * hc::kStreams * 2;
     const auto injection = std::size_t(hc::kStreams) * columns * sizeof(float);
     switch (op) {
     case hc::Op::ExpandNorm:
@@ -36,7 +36,8 @@ std::size_t logical_bytes(hc::Op op, int columns) {
     case hc::Op::FinalMix:
         // Public operand traffic is a lower bound: private staging, repeated reads and
         // cache/writeback traffic depend on the selected implementation.
-        return mix_weight_bytes(op) + residual + block + (op == hc::Op::BlockMix ? injection : 0);
+        return mix_weight_bytes(op, g) + residual + block +
+               (op == hc::Op::BlockMix ? injection : 0);
     }
     throw std::logic_error("unknown HC Op");
 }
@@ -45,6 +46,7 @@ std::size_t logical_bytes(hc::Op op, int columns) {
 int main(int argc, char** argv) {
     try {
         const auto options = hc::parse(argc, argv);
+        const hc::Geometry geometry = options.geometry;
         measurement::hardware();
         auto& device = ninfer::bench::device_context();
         L2FlushBuffer flush(options.timing.flush_bytes);
@@ -66,8 +68,8 @@ int main(int argc, char** argv) {
                     measurement::Row row;
                     row.op              = hc::name(options.op);
                     row.format          = "bf16";
-                    row.n               = hc::kWidth;
-                    row.k               = hc::mixes(options.op) ? hc::kRank : 0;
+                    row.n               = geometry.width;
+                    row.k               = hc::mixes(options.op) ? geometry.rank : 0;
                     row.value_heads     = hc::kStreams;
                     row.tokens          = tokens;
                     row.batch           = options.batch;
@@ -76,12 +78,12 @@ int main(int argc, char** argv) {
                     auto extra          = std::string(options.in_place ? "inplace," : "disjoint,") +
                                           std::to_string(options.condition_us);
                     const int m         = hc::columns(tokens, options.batch);
-                    const auto bytes    = logical_bytes(options.op, m);
+                    const auto bytes    = logical_bytes(options.op, m, geometry);
                     extra += ',' + std::to_string(bytes) + ',' +
                              format_metric(bytes / (result.gpu.median_us * 1000.0), 3, "") + ',' +
                              format_metric(bytes / (kRoofline.memory_gbs * 1000.0), 3, "");
                     if (hc::mixes(options.op)) {
-                        const auto weights = mix_weight_bytes(options.op);
+                        const auto weights = mix_weight_bytes(options.op, geometry);
                         // Two FLOPs per BF16 matrix element and column, over both projections.
                         const double flops = double(weights) * m;
                         extra += ',' + std::to_string(weights) + ',' +
@@ -94,7 +96,7 @@ int main(int argc, char** argv) {
                 }
         };
         if (hc::mixes(options.op)) {
-            const hc::MixWeights weights(options.op);
+            const hc::MixWeights weights(options.op, geometry);
             for (int tokens : options.tokens) {
                 hc::MixFixture f(options, tokens, weights);
                 measure(tokens, f);

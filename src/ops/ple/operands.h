@@ -7,6 +7,11 @@ namespace ninfer::ops::detail::ple {
 inline constexpr int kStreams = 4;
 inline constexpr int kHistory = 9;
 
+// Upper bound on per-stream features accepted by the register-resolved gate and
+// normalization paths (the streamed values arrays size on it). It covers the two
+// supported PLE widths: 16 x 160 (Flash-Next 125B) and 16 x 128 (Qwen4-35B).
+inline constexpr int kMaximumFeatures = 2560;
+
 [[nodiscard]] inline constexpr int channels(int features) { return features * kStreams; }
 
 inline bool pair_aligned(const Tensor& t) {

@@ -26,34 +26,51 @@ using Ids = std::array<std::uint32_t, kHeads>;
 
 // Independent whole-sequence reference: the Flash-Next PLE n-gram hash with its segment rule
 // (the n-gram context restarts after every end-of-sequence token).
-std::vector<Ids> reference_ids(const std::vector<std::int32_t>& sequence) {
-    constexpr std::array<std::uint64_t, 3> multipliers = {23703573157769ULL, 20109073645365ULL,
-                                                          8052911324071ULL};
-    constexpr std::array<std::uint32_t, kHeads> sizes  = {
-        20000003, 20000023, 20000033, 20000047, 20000059, 20000063, 20000069, 20000077,
-        20000081, 20000093, 20000107, 20000147, 20000153, 20000159, 20000161, 20000171};
+std::vector<Ids> reference_ids(const std::vector<std::int32_t>& sequence,
+                               const ops::FlashNextPleHashControls& controls) {
     std::vector<Ids> out(sequence.size());
     std::size_t segment = 0;
     for (std::size_t p = 0; p < sequence.size(); ++p) {
         const std::int32_t s1 = segment >= 1 ? sequence[p - 1] : kEosToken;
         const std::int32_t s2 = segment >= 2 ? sequence[p - 2] : kEosToken;
-        const auto mul        = [](std::int32_t token, std::uint64_t m) {
-            return static_cast<std::uint64_t>(static_cast<std::int64_t>(token)) * m;
+        const auto mul        = [](std::int32_t token, std::int64_t m) {
+            return static_cast<std::uint64_t>(static_cast<std::int64_t>(token)) *
+                   static_cast<std::uint64_t>(m);
         };
-        const std::uint64_t bigram  = mul(sequence[p], multipliers[0]) ^ mul(s1, multipliers[1]);
-        const std::uint64_t trigram = bigram ^ mul(s2, multipliers[2]);
-        std::uint32_t offset        = 0;
+        const std::uint64_t bigram =
+            mul(sequence[p], controls.multipliers[0]) ^ mul(s1, controls.multipliers[1]);
+        const std::uint64_t trigram = bigram ^ mul(s2, controls.multipliers[2]);
         for (int h = 0; h < kHeads; ++h) {
             const auto value = static_cast<std::int64_t>(h < 8 ? bigram : trigram);
-            std::int64_t rem = value % static_cast<std::int64_t>(sizes[h]);
-            if (rem < 0) { rem += sizes[h]; }
-            out[p][h] = offset + static_cast<std::uint32_t>(rem);
-            offset += sizes[h];
+            const auto size  = controls.vocab_sizes[h];
+            std::int64_t rem = value % size;
+            if (rem < 0) { rem += size; }
+            out[p][h] = static_cast<std::uint32_t>(controls.offsets[h]) +
+                        static_cast<std::uint32_t>(rem);
         }
         segment = sequence[p] == kEosToken ? 0 : segment + 1;
     }
     return out;
 }
+
+// The Flash-Next 125B table's hash constants, written out here independently of the
+// production values (vocab sizes listed, head offsets as their running prefix sums).
+const ops::FlashNextPleHashControls kControls125B = [] {
+    constexpr std::array<std::int64_t, 3> multipliers = {23703573157769LL, 20109073645365LL,
+                                                         8052911324071LL};
+    constexpr std::array<std::int64_t, kHeads> sizes  = {
+        20000003, 20000023, 20000033, 20000047, 20000059, 20000063, 20000069, 20000077,
+        20000081, 20000093, 20000107, 20000147, 20000153, 20000159, 20000161, 20000171};
+    ops::FlashNextPleHashControls controls;
+    for (int index = 0; index < 3; ++index) { controls.multipliers[index] = multipliers[index]; }
+    std::int64_t offset = 0;
+    for (int h = 0; h < kHeads; ++h) {
+        controls.vocab_sizes[h] = sizes[h];
+        controls.offsets[h]     = offset;
+        offset += sizes[h];
+    }
+    return controls;
+}();
 
 struct PinnedMailbox {
     ops::FlashNextPleStageMailbox* box = nullptr;
@@ -88,7 +105,7 @@ int run_publish(const std::string& label, int width, const std::vector<std::int3
         for (int j = 0; j < width; ++j) {
             sequence.push_back(tokens[static_cast<std::size_t>(b * width + j)]);
         }
-        const std::vector<Ids> ids = reference_ids(sequence);
+        const std::vector<Ids> ids = reference_ids(sequence, kControls125B);
         for (int j = 0; j < width; ++j) {
             const Ids& row = ids[known + static_cast<std::size_t>(j)];
             expected.insert(expected.end(), row.begin(), row.end());
@@ -121,7 +138,7 @@ int run_publish(const std::string& label, int width, const std::vector<std::int3
         std::atomic_ref<std::uint32_t>(mailbox.box->answer_sequence)
             .store(1U, std::memory_order_release);
     });
-    ops::flash_next_ple_publish_ids(t_tokens, t_history, mailbox.box, nullptr);
+    ops::flash_next_ple_publish_ids(t_tokens, t_history, mailbox.box, kControls125B, nullptr);
     ops::flash_next_ple_wait_staged(mailbox.box, 10'000'000'000ULL, nullptr);
     cuda_synchronize();
     host.join();
@@ -133,7 +150,7 @@ int run_publish(const std::string& label, int width, const std::vector<std::int3
     }
 
     // An unanswered request must time out and raise the late flag instead of hanging.
-    ops::flash_next_ple_publish_ids(t_tokens, t_history, mailbox.box, nullptr);
+    ops::flash_next_ple_publish_ids(t_tokens, t_history, mailbox.box, kControls125B, nullptr);
     ops::flash_next_ple_wait_staged(mailbox.box, 2'000'000ULL, nullptr);
     cuda_synchronize();
     if (load(mailbox.box->request_sequence) != 2U || load(mailbox.box->late) != 1U) {
@@ -176,6 +193,25 @@ int run() {
     const std::vector<std::int32_t> history = {-1,  -1,        501, -1,  502, 503, kEosToken, 504,
                                                505, kEosToken, 506, 507, 508, 509, 0,         1};
     failures += run_publish("PLE publish batch", 6, tokens, history);
+
+    // A non-positive head modulus is rejected before any device work.
+    {
+        auto broken           = kControls125B;
+        broken.vocab_sizes[3] = 0;
+        const auto device     = ninfer::test::cuda_environment().context.device();
+        DeviceBuffer d_cells  = to_device(std::vector<std::int32_t>(6 * 2, 1));
+        Tensor t_tokens(d_cells.data(), device, DType::I32, {6, 2});
+        Tensor t_history(d_cells.data(), device, DType::I32, {2, 2});
+        PinnedMailbox mailbox;
+        bool rejected = false;
+        try {
+            ops::flash_next_ple_publish_ids(t_tokens, t_history, mailbox.box, broken, nullptr);
+        } catch (const std::invalid_argument&) { rejected = true; }
+        if (!rejected) {
+            std::cerr << "PLE publish: invalid hash controls accepted\n";
+            ++failures;
+        }
+    }
     return failures;
 }
 

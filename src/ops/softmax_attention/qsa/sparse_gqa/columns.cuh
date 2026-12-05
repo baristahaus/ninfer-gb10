@@ -6,10 +6,11 @@
 
 namespace ninfer::ops::detail::qsa {
 template <KvCacheStorage Storage, int N, int Parts, bool Vector, SparseGqaLoad Load,
-          int PrefixQueries = 0, int KvHeads>
+          int PrefixQueries = 0, class Geometry>
 __launch_bounds__(Parts * 32) __global__
-    void sparse_gqa_columns_kernel(const __grid_constant__ SparseGqaKernelArguments<KvHeads> a) {
+    void sparse_gqa_columns_kernel(const __grid_constant__ SparseGqaKernelArguments<Geometry> a) {
     static_assert(N >= 16 && N % 16 == 0 && Parts > 0 && 256 % (Parts * 8) == 0);
+    constexpr int Ratio = Geometry::ratio;
     extern __shared__ __align__(16) unsigned char shared[];
     auto& s =
         *reinterpret_cast<SparseGqaStorage<Storage, N, Parts, Load, SparseGqaWarpSplit::Output>*>(
@@ -24,9 +25,9 @@ __launch_bounds__(Parts * 32) __global__
     const auto work = a.work(q);
     if (work.size == 0) {
         if (a.numerator == nullptr)
-            for (int i = tid; i < 12 * 128; i += Parts * 32)
+            for (int i = tid; i < Ratio * 128; i += Parts * 32)
                 *reinterpret_cast<unsigned*>(
-                    a.out + (q * a.query_heads + head * 12 + i / 128) * 256 + (i % 128) * 2) = 0;
+                    a.out + (q * a.query_heads + head * Ratio + i / 128) * 256 + (i % 128) * 2) = 0;
         return;
     }
     if (split >= work.splits) return;
@@ -131,8 +132,8 @@ __launch_bounds__(Parts * 32) __global__
 #pragma unroll
     for (int j = 0; j < 2; ++j) {
         const int h = gid + j * 8;
-        if (h >= 12) continue;
-        const auto row    = a.partial_row(q, split, head * 12 + h);
+        if (h >= Ratio) continue;
+        const auto row    = a.partial_row(q, split, head * Ratio + h);
         const bool direct = a.numerator == nullptr;
         const float inv   = direct ? __frcp_rn(state[j].sum) : 1.0f;
 #pragma unroll
@@ -143,7 +144,7 @@ __launch_bounds__(Parts * 32) __global__
                 if constexpr (kSparseRotatedValue<Storage>)
                     *reinterpret_cast<float2*>(s.partial + h * 256 + d) = make_float2(x, y);
                 else
-                    sparse_gqa_store(a, q, head * 12 + h, d, x, y);
+                    sparse_gqa_store(a, q, head * Ratio + h, d, x, y);
             } else
                 *reinterpret_cast<float2*>(a.numerator + row * 256 + d) = make_float2(x, y);
         }

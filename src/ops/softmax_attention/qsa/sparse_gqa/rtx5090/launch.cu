@@ -5,16 +5,16 @@
 
 namespace ninfer::ops::detail::qsa {
 namespace {
-template <KvCacheStorage Storage, bool VectorCache, int KvHeads>
+template <KvCacheStorage Storage, bool VectorCache, class Geometry>
 void launch(const SparseGqaArguments& arguments, SparseGqaPlan plan,
             SparseGqaLaunchPlan launch_plan, int queries, CudaExecutionView execution) {
-    SparseGqaKernelArguments<KvHeads> a{arguments};
+    SparseGqaKernelArguments<Geometry> a{arguments};
     a.splits             = launch_plan.splits;
     constexpr bool Async = kSparseQuantized<Storage> && VectorCache;
     if (plan.instance == SparseGqaInstance::FullPrefix) {
         constexpr auto load = Async ? SparseGqaLoad::InPlace : SparseGqaLoad::Direct;
         constexpr auto kernel =
-            sparse_gqa_all_select_kernel<Storage, 64, 4, VectorCache, load, KvHeads>;
+            sparse_gqa_all_select_kernel<Storage, 64, 4, VectorCache, load, Geometry>;
         constexpr int bytes =
             (sizeof(SparseGqaStorage<Storage, 64, 4, load>) + 15) / 16 * 16 + 4 * 16 * 256 * 2;
         const int shared = common::prepare_shared<bytes, kernel, true>();
@@ -45,20 +45,16 @@ void launch(const SparseGqaArguments& arguments, SparseGqaPlan plan,
 
 } // namespace
 
-void launch_sparse_gqa_instance(SparseGqaArguments a, KvCacheStorage storage, int kv_heads,
+void launch_sparse_gqa_instance(SparseGqaArguments a, KvCacheStorage storage, HeadCounts heads,
                                 SparseGqaPlan plan, SparseGqaLaunchPlan launch_plan, int queries,
                                 CudaExecutionView execution) {
     const auto dispatch = [&]<KvCacheStorage Storage>() {
-        const auto geometry = [&]<int KvHeads>() {
+        dispatch_head_geometry(heads, [&]<class Geometry> {
             if (launch_plan.vector_cache)
-                launch<Storage, true, KvHeads>(a, plan, launch_plan, queries, execution);
+                launch<Storage, true, Geometry>(a, plan, launch_plan, queries, execution);
             else
-                launch<Storage, false, KvHeads>(a, plan, launch_plan, queries, execution);
-        };
-        if (kv_heads == 1)
-            geometry.template operator()<1>();
-        else
-            geometry.template operator()<2>();
+                launch<Storage, false, Geometry>(a, plan, launch_plan, queries, execution);
+        });
     };
     switch (storage) {
     case KvCacheStorage::BFloat16:

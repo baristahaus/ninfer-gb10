@@ -232,8 +232,9 @@ int verify(Fixture& f, const std::string& label) {
 }
 
 int run(DeviceContext& device, int t, int b, int axes, int alias, int layout, int capacity = 0,
-        KvCacheStorage storage = KvCacheStorage::BFloat16, int kv_heads = 2, bool kv_only = false) {
-    Fixture f(t, b, axes, alias, layout, capacity, storage, kv_heads);
+        KvCacheStorage storage = KvCacheStorage::BFloat16, int kv_heads = 2, bool kv_only = false,
+        int query_heads = 0) {
+    Fixture f(t, b, axes, alias, layout, capacity, storage, kv_heads, query_heads);
     f.kv_only = kv_only;
     DecodeGraphDefinition definition;
     DecodeGraphExecutable graph;
@@ -266,8 +267,8 @@ int run(DeviceContext& device, int t, int b, int axes, int alias, int layout, in
 }
 
 int continuation(DeviceContext& device, KvCacheStorage storage = KvCacheStorage::BFloat16,
-                 int kv_heads = 2, bool kv_only = false) {
-    Fixture f(4, 1, 3, 0, 2, 0, storage, kv_heads);
+                 int kv_heads = 2, bool kv_only = false, int query_heads = 0) {
+    Fixture f(4, 1, 3, 0, 2, 0, storage, kv_heads, query_heads);
     f.kv_only     = kv_only;
     f.base_origin = 6;
     f.reset(0, true);
@@ -306,8 +307,8 @@ int continuation(DeviceContext& device, KvCacheStorage storage = KvCacheStorage:
 }
 
 int chunking(DeviceContext& device, KvCacheStorage storage = KvCacheStorage::BFloat16,
-             int kv_heads = 2, bool kv_only = false) {
-    Fixture f(9, 1, 3, 3, 2, 0, storage, kv_heads);
+             int kv_heads = 2, bool kv_only = false, int query_heads = 0) {
+    Fixture f(9, 1, 3, 3, 2, 0, storage, kv_heads, query_heads);
     f.kv_only     = kv_only;
     f.base_origin = 63;
     f.reset(0, true);
@@ -683,6 +684,40 @@ int main(int argc, char** argv) {
                                                   KvCacheStorage::BFloat16, 1);
               },
               {{"format", "bf16"}});
+
+    // Qwen4-35B geometry: 16 query heads over 2 KV heads (ratio 8).
+    for (auto storage :
+         {KvCacheStorage::BFloat16, KvCacheStorage::Int8Group64, KvCacheStorage::Fp8E4M3Row256,
+          KvCacheStorage::Nvfp4Group16, KvCacheStorage::Fp8KeyNvfp4Value}) {
+        const std::string prefix =
+            std::string("qsa_prepare/") + kv_cache_storage_name(storage) + "/h16_2";
+        for (auto [t, b] : {std::pair{1, 1},
+                            {6, 4},
+                            {17, 8},
+                            {128, 1},
+                            {255, 1},
+                            {256, 1},
+                            {257, 1},
+                            {319, 1},
+                            {320, 1},
+                            {321, 1},
+                            {1024, 1},
+                            {4096, 1}})
+            suite.add(prefix + "/t" + std::to_string(t) + "/b" + std::to_string(b),
+                      [=] {
+                          return run(cuda_environment().context, t, b, b == 1 ? 1 : 3, t % 4, t % 3,
+                                     0, storage, 2, false, 16);
+                      },
+                      {{"format", kv_cache_storage_name(storage)},
+                       {"execution", "graph"},
+                       {"geometry", "16x2"}});
+        suite.add(prefix + "/continuation",
+                  [=] { return continuation(cuda_environment().context, storage, 2, false, 16); },
+                  {{"format", kv_cache_storage_name(storage)}, {"geometry", "16x2"}});
+        suite.add(prefix + "/chunking",
+                  [=] { return chunking(cuda_environment().context, storage, 2, false, 16); },
+                  {{"format", kv_cache_storage_name(storage)}, {"geometry", "16x2"}});
+    }
 
     for (auto storage :
          {KvCacheStorage::BFloat16, KvCacheStorage::Int8Group64, KvCacheStorage::Fp8E4M3Row256,

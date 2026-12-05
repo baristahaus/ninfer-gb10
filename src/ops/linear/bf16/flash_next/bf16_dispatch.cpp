@@ -12,12 +12,22 @@ namespace ninfer::ops::detail::flash_next {
 Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t) {
     const bool flash_next_problem =
         (n == 320 && k == 10240) || (n == 48 && k == 2560) || (n == 10240 && k == 320) ||
-        (n == 12288 && k == 2560) || (n == 512 && k == 2560) || (n == 128 && k == 2560) ||
-        (n == 256 && k == 2560) || (n == 1024 && k == 2560) || (n == 2560 && k == 12800) ||
-        (n == 10240 && k == 2048) ||
-        (n == 2560 && k == 6144) || (n == 640 && k == 2560) || (n == 10240 && k == 2560) ||
-        (n == 6144 && k == 2560) || (n == 2560 && k == 640) || (n == 2560 && k == 2560) ||
-        (n == 248320 && k == 2560) || (n == 117248 && k == 2560) ||
+        // The Qwen4-35B-A3B HyperConnection down/up pair on the same routes.
+        (n == 256 && k == 8192) || (n == 8192 && k == 256) || (n == 12288 && k == 2560) ||
+        (n == 512 && k == 2560) || (n == 128 && k == 2560) || (n == 256 && k == 2560) ||
+        (n == 1024 && k == 2560) || (n == 2560 && k == 12800) || (n == 10240 && k == 2048) ||
+        // The Qwen4-35B-A3B GDN block: 8192-channel input convolution projection, 4096-row
+        // output gate, and the 2048-row block output projection.
+        (n == 8192 && k == 2048) || (n == 4096 && k == 2048) || (n == 2048 && k == 4096) ||
+        // The Qwen4-35B-A3B QSA narrow projections (key/value/index-query and index-key);
+        // the packed query/gate 8192x2048 and output 2048x4096 share the GDN rows above.
+        (n == 512 && k == 2048) || (n == 128 && k == 2048) ||
+        // The Qwen4-35B-A3B PLE value projection.
+        (n == 2048 && k == 2048) ||
+        // The Qwen4-35B-A3B vocabulary head and the shared 125B/35B tail shapes.
+        (n == 248320 && k == 2048) || (n == 2560 && k == 6144) || (n == 640 && k == 2560) ||
+        (n == 10240 && k == 2560) || (n == 6144 && k == 2560) || (n == 2560 && k == 640) ||
+        (n == 2560 && k == 2560) || (n == 248320 && k == 2560) || (n == 117248 && k == 2560) ||
         // The dense-route problems (SP-7): the composed EXL3 prefill route's decoded
         // weight runs the registered BF16 kernels.
         (n == 1024 && k == 5120) || (n == 2048 && k == 5120) || (n == 6144 && k == 5120) ||
@@ -35,6 +45,9 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
                        n == 17408 || n == 34816 || n == 14336)) ||
         (n == 5120 && k == 17408);
     if (dense_route_problem) { return launch_bf16_mma; }
+    // The Qwen4-35B PLE value projection (2048x2048) has no small-T or decode instantiation;
+    // the MMA GEMM serves every T, mirroring the dense-route problems above.
+    if (n == 2048 && k == 2048) { return launch_bf16_mma; }
     if (t == 1) { return launch_bf16_decode; }
     if (flash_next_problem && t <= 16) { return launch_bf16_small_t; }
 

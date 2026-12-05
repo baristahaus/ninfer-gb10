@@ -59,8 +59,6 @@ using detail::require_weight;
 
 
 constexpr int kHeadDim     = 256;
-constexpr int kQueryHeads  = 24;
-constexpr int kKvHeads     = 2;
 constexpr int kIndexDim    = 128;
 constexpr int kIndexHeads  = 4;
 constexpr int kTopGroups   = 512;
@@ -72,24 +70,55 @@ constexpr int kTopkBlockThreads   = 256;
 constexpr int kTopkItemsPerThread = 8;
 constexpr int kTopkBlockItems     = kTopkBlockThreads * kTopkItemsPerThread;
 
-struct FlashQsaKVGeometry {
-    static constexpr int KVHeads = kKvHeads;
+// One fused-route head geometry. The Flash-Next 125B-A6B instance and the Qwen4-35B-A3B
+// sibling share the head width, the indexer (four 128-wide index-query slots, 512 top
+// groups, 4:1 token compression) and the selected-token budget; they differ in hidden
+// width and query/KV head counts. The checkpoint packs one [query(256), gate(256)] row
+// pair per query head, so the packed projection has kPackedRows rows.
+template <int Hidden, int QueryHeads, int KvHeads>
+struct QsaShape {
+    static constexpr int kHidden     = Hidden;
+    static constexpr int kQueryHeads = QueryHeads;
+    static constexpr int kKvHeads    = KvHeads;
+    static constexpr int kHeadsPerKv = QueryHeads / KvHeads;
+    static constexpr int kQuerySize  = QueryHeads * kHeadDim;
+    static constexpr int kKvSize     = KvHeads * kHeadDim;
+    static constexpr int kPackedRows = 2 * kQuerySize;
+    // BF16 workspace rows per token: packed query/gate projection output, query, gate,
+    // key, value, projected index-query, normalized query and key, index-key, prepared
+    // index-query, and the attention output.
+    static constexpr int kBf16Rows = 6 * kQuerySize + 3 * kKvSize + 9 * kIndexDim;
+    // The split-count heuristics keep four query heads per split block at every geometry.
+    static constexpr int kSplitHeadGroups    = QueryHeads / 4;
+    static constexpr int kSplitHeadsPerBlock = kHeadsPerKv;
 };
 
+using Qsa125B = QsaShape<2560, 24, 2>;
+using Qsa35B  = QsaShape<2048, 16, 2>;
+static_assert(Qsa125B::kPackedRows == 12288 && Qsa125B::kBf16Rows == 39552 &&
+              Qsa125B::kQuerySize % Qsa125B::kSplitHeadGroups == 0);
+static_assert(Qsa35B::kPackedRows == 8192 && Qsa35B::kBf16Rows == 27264 &&
+              Qsa35B::kHeadsPerKv == 8 && Qsa35B::kQuerySize % Qsa35B::kSplitHeadGroups == 0);
+
+template <class G>
+struct FlashQsaKVGeometry {
+    static constexpr int KVHeads = G::kKvHeads;
+};
+
+template <class G>
 __global__ void split_query_gate_kernel(const __nv_bfloat16* packed, __nv_bfloat16* query,
                                         __nv_bfloat16* gate, int tokens) {
-    const std::int64_t count = static_cast<std::int64_t>(kQueryHeads) * kHeadDim * tokens;
+    const std::int64_t count = static_cast<std::int64_t>(G::kQueryHeads) * kHeadDim * tokens;
     for (std::int64_t index = static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
          index < count; index += static_cast<std::int64_t>(blockDim.x) * gridDim.x) {
-        const int d            = static_cast<int>(index % kHeadDim);
-        const std::int64_t row = index / kHeadDim;
-        const int head         = static_cast<int>(row % kQueryHeads);
-        const int token        = static_cast<int>(row / kQueryHeads);
-        const std::int64_t packed_base =
-            static_cast<std::int64_t>(token) * (2 * kQueryHeads * kHeadDim) +
-            static_cast<std::int64_t>(head) * 2 * kHeadDim;
-        query[index] = packed[packed_base + d];
-        gate[index]  = packed[packed_base + kHeadDim + d];
+        const int d                    = static_cast<int>(index % kHeadDim);
+        const std::int64_t row         = index / kHeadDim;
+        const int head                 = static_cast<int>(row % G::kQueryHeads);
+        const int token                = static_cast<int>(row / G::kQueryHeads);
+        const std::int64_t packed_base = static_cast<std::int64_t>(token) * G::kPackedRows +
+                                         static_cast<std::int64_t>(head) * 2 * kHeadDim;
+        query[index]                   = packed[packed_base + d];
+        gate[index]                    = packed[packed_base + kHeadDim + d];
     }
 }
 
@@ -170,6 +199,7 @@ __global__ void prepare_index_query_kernel(const __nv_bfloat16* projected,
     output[base + d] = __float2bfloat16_rn(result);
 }
 
+template <class G>
 __global__ void append_cache_kernel(const __nv_bfloat16* key, const __nv_bfloat16* value,
                                     const __nv_bfloat16* raw_index_key, const int* cache_positions,
                                     const int* rope_positions, const int* valid_columns,
@@ -184,17 +214,17 @@ __global__ void append_cache_kernel(const __nv_bfloat16* key, const __nv_bfloat1
     const int position    = cache_positions[token];
     const int page        = physical_page(tables, logical_pages, table_rows[lane], position);
     const int page_offset = position % kPagedKVPageSize;
-    for (int index = static_cast<int>(threadIdx.x); index < 2 * kKvHeads * kHeadDim;
+    for (int index = static_cast<int>(threadIdx.x); index < 2 * G::kKvHeads * kHeadDim;
          index += static_cast<int>(blockDim.x)) {
-        const int is_value = index >= kKvHeads * kHeadDim;
-        const int local    = index - is_value * kKvHeads * kHeadDim;
+        const int is_value = index >= G::kKvHeads * kHeadDim;
+        const int local    = index - is_value * G::kKvHeads * kHeadDim;
         const int head     = local / kHeadDim;
         const int d        = local - head * kHeadDim;
         const std::int64_t cache_offset =
             d + static_cast<std::int64_t>(kHeadDim) *
-                    (page_offset + kPagedKVPageSize * (head + kKvHeads * page));
+                    (page_offset + kPagedKVPageSize * (head + G::kKvHeads * page));
         const std::int64_t source =
-            d + static_cast<std::int64_t>(kHeadDim) * (head + kKvHeads * token);
+            d + static_cast<std::int64_t>(kHeadDim) * (head + G::kKvHeads * token);
         if (is_value) {
             value_pages[cache_offset] = value[source];
         } else {
@@ -212,14 +242,14 @@ __global__ void append_cache_kernel(const __nv_bfloat16* key, const __nv_bfloat1
     }
 }
 
-__global__ void append_cache_fp8_kernel(const __nv_bfloat16* key, const __nv_bfloat16* value,
-                                        const __nv_bfloat16* raw_index_key,
-                                        const int* cache_positions, const int* rope_positions,
-                                        const int* valid_columns, const int* table_rows, int width,
-                                        int batch, int logical_pages, const int* tables,
-                                        std::uint8_t* key_pages, std::uint8_t* value_pages,
-                                        __half* key_scales, __half* value_scales,
-                                        __nv_bfloat16* raw_pages, int* position_pages) {
+template <class G>
+__global__ void
+append_cache_fp8_kernel(const __nv_bfloat16* key, const __nv_bfloat16* value,
+                        const __nv_bfloat16* raw_index_key, const int* cache_positions,
+                        const int* rope_positions, const int* valid_columns, const int* table_rows,
+                        int width, int batch, int logical_pages, const int* tables,
+                        std::uint8_t* key_pages, std::uint8_t* value_pages, __half* key_scales,
+                        __half* value_scales, __nv_bfloat16* raw_pages, int* position_pages) {
     const int token      = static_cast<int>(blockIdx.x);
     const int lane_index = token / width;
     const int column     = token - lane_index * width;
@@ -229,10 +259,10 @@ __global__ void append_cache_fp8_kernel(const __nv_bfloat16* key, const __nv_bfl
     const int page_offset = position % kPagedKVPageSize;
     const int warp        = static_cast<int>(threadIdx.x) >> 5;
     const int lane        = static_cast<int>(threadIdx.x) & 31;
-    if (warp < kKvHeads) {
-        kv_cache_append_full_fp8_row<FlashQsaKVGeometry>(key, value, key_pages, value_pages,
-                                                         key_scales, value_scales, token, warp,
-                                                         page, page_offset, lane);
+    if (warp < G::kKvHeads) {
+        kv_cache_append_full_fp8_row<FlashQsaKVGeometry<G>>(key, value, key_pages, value_pages,
+                                                            key_scales, value_scales, token, warp,
+                                                            page, page_offset, lane);
     }
     for (int d = static_cast<int>(threadIdx.x); d < kIndexDim; d += static_cast<int>(blockDim.x)) {
         raw_pages[d +
@@ -806,7 +836,7 @@ constexpr int kPrefillSharedBytes =
     (kPrefillRows + 2 * kPrefillColumns) * kHeadDim * sizeof(__nv_bfloat16) +
     kPrefillColumns * sizeof(int);
 
-template <bool Fp8>
+template <class G, bool Fp8>
 __device__ __forceinline__ void
 stage_selected_qsa_tile(__nv_bfloat16* destination, int* staged_positions, const void* cache,
                         const __half* scales, const int* indices, const int* tables,
@@ -834,12 +864,12 @@ stage_selected_qsa_tile(__nv_bfloat16* destination, int* staged_positions, const
             const int page            = physical_page(tables, logical_pages, table_row, position);
             const std::int64_t offset = d + static_cast<std::int64_t>(kHeadDim) *
                                                 (position % kPagedKVPageSize +
-                                                 kPagedKVPageSize * (kv_head + kKvHeads * page));
+                                                 kPagedKVPageSize * (kv_head + G::kKvHeads * page));
             if constexpr (Fp8) {
                 const auto* codes = static_cast<const std::uint8_t*>(cache);
                 const std::int64_t scale_offset =
                     position % kPagedKVPageSize +
-                    static_cast<std::int64_t>(kPagedKVPageSize) * (kv_head + kKvHeads * page);
+                    static_cast<std::int64_t>(kPagedKVPageSize) * (kv_head + G::kKvHeads * page);
 #pragma unroll
                 for (int item = 0; item < 8; ++item) {
                     output[item] = __float2bfloat16_rn(kv_cache_fp8_dequant_code_to_float(
@@ -857,14 +887,14 @@ stage_selected_qsa_tile(__nv_bfloat16* destination, int* staged_positions, const
 // Four warps share QK/softmax work for the twelve query heads of one KV head and split the
 // 256-value output dimension. This preserves the compact 16-key tile while increasing resident
 // PV warp-level work at the same dynamic shared-memory footprint.
-template <bool Fp8>
+template <class G, bool Fp8>
 __device__ __forceinline__ void selected_attention_batched_body(
     const __nv_bfloat16* query, const void* key_pages, const void* value_pages,
     const __half* key_scales, const __half* value_scales, const int* indices, const int* tables,
     int logical_pages, const int* cache_positions, const int* valid_columns, const int* table_rows,
     int width, int tokens, int num_splits, float* partial_maximum, float* partial_denominator,
     float* partial_numerator, __nv_bfloat16* output) {
-    constexpr int kHeadsPerKv  = kQueryHeads / kKvHeads;
+    constexpr int kHeadsPerKv  = G::kHeadsPerKv;
     constexpr int kQkTiles     = kPrefillColumns / 8;
     constexpr int kQkSteps     = kHeadDim / 16;
     constexpr int kValueWarps  = 4;
@@ -883,7 +913,7 @@ __device__ __forceinline__ void selected_attention_batched_body(
         if (num_splits > 1) {
             const int gid                 = lane >> 2;
             const int lid                 = lane & 3;
-            const std::int64_t split_base = static_cast<std::int64_t>(kQueryHeads) *
+            const std::int64_t split_base = static_cast<std::int64_t>(G::kQueryHeads) *
                                             (token + static_cast<std::int64_t>(tokens) * split);
             if (warp == 0 && lid == 0) {
                 if (gid < kHeadsPerKv) {
@@ -916,8 +946,9 @@ __device__ __forceinline__ void selected_attention_batched_body(
             for (int item = tid; item < kHeadsPerKv * kHeadDim;
                  item += static_cast<int>(blockDim.x)) {
                 const int head = kv_head * kHeadsPerKv + item / kHeadDim;
-                output[item % kHeadDim + kHeadDim * (head + static_cast<std::int64_t>(kQueryHeads) *
-                                                                token)] = __float2bfloat16_rn(0.0F);
+                output[item % kHeadDim +
+                       kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)] =
+                    __float2bfloat16_rn(0.0F);
             }
         }
         return;
@@ -938,7 +969,7 @@ __device__ __forceinline__ void selected_attention_batched_body(
         if (row < kHeadsPerKv) {
             const int head = kv_head * kHeadsPerKv + row;
             const __nv_bfloat16* source =
-                query + d + kHeadDim * (head + static_cast<std::int64_t>(kQueryHeads) * token);
+                query + d + kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token);
             cp_async<16, Cache::cg>(destination, source);
         } else {
             store_vec(destination, make_int4(0, 0, 0, 0));
@@ -980,16 +1011,16 @@ __device__ __forceinline__ void selected_attention_batched_body(
     const int tile_end             = (split + 1) * tile_count / num_splits;
 
     cp_commit();
-    stage_selected_qsa_tile<Fp8>(key_shared, staged_positions, key_pages, key_scales, indices,
-                                 tables, logical_pages, table_row, kv_head, token,
-                                 tile_begin * kPrefillColumns, item_count);
+    stage_selected_qsa_tile<G, Fp8>(key_shared, staged_positions, key_pages, key_scales, indices,
+                                    tables, logical_pages, table_row, kv_head, token,
+                                    tile_begin * kPrefillColumns, item_count);
     cp_commit();
     for (int tile = tile_begin; tile < tile_end; ++tile) {
         cp_wait<0>();
         __syncthreads();
-        stage_selected_qsa_tile<Fp8>(value_shared, staged_positions, value_pages, value_scales,
-                                     indices, tables, logical_pages, table_row, kv_head, token,
-                                     tile * kPrefillColumns, item_count);
+        stage_selected_qsa_tile<G, Fp8>(value_shared, staged_positions, value_pages, value_scales,
+                                        indices, tables, logical_pages, table_row, kv_head, token,
+                                        tile * kPrefillColumns, item_count);
         cp_commit();
 
         unsigned probabilities[kPvSteps][4] = {};
@@ -1115,9 +1146,9 @@ __device__ __forceinline__ void selected_attention_batched_body(
         cp_wait<0>();
         __syncthreads();
         if (tile + 1 < tile_end) {
-            stage_selected_qsa_tile<Fp8>(key_shared, staged_positions, key_pages, key_scales,
-                                         indices, tables, logical_pages, table_row, kv_head, token,
-                                         (tile + 1) * kPrefillColumns, item_count);
+            stage_selected_qsa_tile<G, Fp8>(key_shared, staged_positions, key_pages, key_scales,
+                                            indices, tables, logical_pages, table_row, kv_head,
+                                            token, (tile + 1) * kPrefillColumns, item_count);
             cp_commit();
         }
         constexpr int kPvHalf  = kPvTiles / 2;
@@ -1164,13 +1195,13 @@ __device__ __forceinline__ void selected_attention_batched_body(
             const int head = kv_head * kHeadsPerKv + gid;
             if (num_splits == 1) {
                 *reinterpret_cast<unsigned*>(
-                    &output[d +
-                            kHeadDim * (head + static_cast<std::int64_t>(kQueryHeads) * token)]) =
+                    &output[d + kHeadDim *
+                                    (head + static_cast<std::int64_t>(G::kQueryHeads) * token)]) =
                     pack_bf16x2(accumulator[nt][0] * inverse_shared[lane][0],
                                 accumulator[nt][1] * inverse_shared[lane][0]);
             } else {
                 const std::int64_t stats =
-                    head + static_cast<std::int64_t>(kQueryHeads) *
+                    head + static_cast<std::int64_t>(G::kQueryHeads) *
                                (token + static_cast<std::int64_t>(tokens) * split);
                 const std::int64_t base         = kHeadDim * stats;
                 partial_numerator[base + d]     = accumulator[nt][0];
@@ -1181,13 +1212,13 @@ __device__ __forceinline__ void selected_attention_batched_body(
             const int head = kv_head * kHeadsPerKv + gid + 8;
             if (num_splits == 1) {
                 *reinterpret_cast<unsigned*>(
-                    &output[d +
-                            kHeadDim * (head + static_cast<std::int64_t>(kQueryHeads) * token)]) =
+                    &output[d + kHeadDim *
+                                    (head + static_cast<std::int64_t>(G::kQueryHeads) * token)]) =
                     pack_bf16x2(accumulator[nt][2] * inverse_shared[lane][1],
                                 accumulator[nt][3] * inverse_shared[lane][1]);
             } else {
                 const std::int64_t stats =
-                    head + static_cast<std::int64_t>(kQueryHeads) *
+                    head + static_cast<std::int64_t>(G::kQueryHeads) *
                                (token + static_cast<std::int64_t>(tokens) * split);
                 const std::int64_t base         = kHeadDim * stats;
                 partial_numerator[base + d]     = accumulator[nt][2];
@@ -1196,7 +1227,7 @@ __device__ __forceinline__ void selected_attention_batched_body(
         }
     }
     if (num_splits > 1 && warp == 0 && lid == 0) {
-        const std::int64_t split_base = static_cast<std::int64_t>(kQueryHeads) *
+        const std::int64_t split_base = static_cast<std::int64_t>(G::kQueryHeads) *
                                         (token + static_cast<std::int64_t>(tokens) * split);
         if (gid < kHeadsPerKv) {
             const int head                         = kv_head * kHeadsPerKv + gid;
@@ -1211,45 +1242,42 @@ __device__ __forceinline__ void selected_attention_batched_body(
     }
 }
 
+template <class G>
 __launch_bounds__(128, 1) __global__ void selected_attention_batched_bf16_kernel(
     const __nv_bfloat16* query, const __nv_bfloat16* key_pages, const __nv_bfloat16* value_pages,
     const int* indices, const int* tables, int logical_pages, const int* cache_positions,
     const int* valid_columns, const int* table_rows, int width, int tokens, int num_splits,
     float* partial_maximum, float* partial_denominator, float* partial_numerator,
     __nv_bfloat16* output) {
-    selected_attention_batched_body<false>(query, key_pages, value_pages, nullptr, nullptr, indices,
-                                           tables, logical_pages, cache_positions, valid_columns,
-                                           table_rows, width, tokens, num_splits, partial_maximum,
-                                           partial_denominator, partial_numerator, output);
+    selected_attention_batched_body<G, false>(
+        query, key_pages, value_pages, nullptr, nullptr, indices, tables, logical_pages,
+        cache_positions, valid_columns, table_rows, width, tokens, num_splits, partial_maximum,
+        partial_denominator, partial_numerator, output);
 }
 
+template <class G>
 __launch_bounds__(128, 1) __global__ void selected_attention_batched_fp8_kernel(
     const __nv_bfloat16* query, const std::uint8_t* key_pages, const std::uint8_t* value_pages,
     const __half* key_scales, const __half* value_scales, const int* indices, const int* tables,
     int logical_pages, const int* cache_positions, const int* valid_columns, const int* table_rows,
     int width, int tokens, int num_splits, float* partial_maximum, float* partial_denominator,
     float* partial_numerator, __nv_bfloat16* output) {
-    selected_attention_batched_body<true>(
+    selected_attention_batched_body<G, true>(
         query, key_pages, value_pages, key_scales, value_scales, indices, tables, logical_pages,
         cache_positions, valid_columns, table_rows, width, tokens, num_splits, partial_maximum,
         partial_denominator, partial_numerator, output);
 }
 
 constexpr int kMaxDecodeAttentionSplits = 64;
-// The split-count heuristics below were set with four query heads per split block; they keep that
-// arithmetic so tile partitions (and every reduction tree) do not depend on the block shape.
-constexpr int kSplitHeadGroups = kQueryHeads / 4;
-// A split block serves every query head of one KV head, so each KV tile is staged once for all
-// twelve heads that read it.
-constexpr int kSplitHeadsPerBlock = kQueryHeads / kKvHeads;
-// The split-reduce kernel's block shape (independent of the split block).
+// The split-reduce kernel's block shape (independent of the geometry and the split block).
 constexpr int kReduceHeadsPerBlock = 4;
 
 // Match the split-K profiles used by the reference vLLM Triton kernel for this
 // target's two KV heads. In particular, four-row MTP verification uses 32
 // splits rather than the single-token decode profile's 64 splits.
+template <class G>
 int decode_attention_splits(int tokens) {
-    const int base_programs = tokens * kKvHeads;
+    const int base_programs = tokens * G::kKvHeads;
     if (base_programs <= 4) { return 64; }
     if (base_programs < 32) { return 32; }
     if (base_programs <= 256) { return 8; }
@@ -1260,14 +1288,15 @@ int decode_attention_splits(int tokens) {
 // Dense decode (every visible key selected) partitions each token's own sequence, so the split
 // count follows the visible-key envelope instead of the 2051-slot selection width: enough
 // 128-thread blocks for about eight per SM, and no split shorter than one 16-key tile.
+template <class G>
 int dense_decode_attention_splits(int tokens, std::uint32_t max_visible_keys) {
-    const int blocks_per_split = kSplitHeadGroups * tokens;
+    const int blocks_per_split = G::kSplitHeadGroups * tokens;
     const int by_device        = std::max(1, 8 * device_sm_count() / blocks_per_split);
     const int by_work          = static_cast<int>((max_visible_keys + 15U) / 16U);
     return std::max(1, std::min({by_device, by_work, kMaxDecodeAttentionSplits}));
 }
 
-template <bool Fp8>
+template <class G, bool Fp8>
 __device__ __forceinline__ void selected_attention_split_body(
     const __nv_bfloat16* query, const void* key_pages, const void* value_pages,
     const __half* key_scales, const __half* value_scales, const int* indices, const int* tables,
@@ -1277,14 +1306,14 @@ __device__ __forceinline__ void selected_attention_split_body(
     constexpr int kTile    = 16;
     constexpr float kLog2E = 1.4426950408889634F;
     const int kv_head      = static_cast<int>(blockIdx.x);
-    const int head         = kv_head * kSplitHeadsPerBlock + (static_cast<int>(threadIdx.x) >> 5);
-    const int token        = static_cast<int>(blockIdx.y);
-    const int split        = static_cast<int>(blockIdx.z);
-    const int lane_id      = static_cast<int>(threadIdx.x) & 31;
-    const int batch_lane   = token / width;
-    const int column       = token - batch_lane * width;
+    const int head       = kv_head * G::kSplitHeadsPerBlock + (static_cast<int>(threadIdx.x) >> 5);
+    const int token      = static_cast<int>(blockIdx.y);
+    const int split      = static_cast<int>(blockIdx.z);
+    const int lane_id    = static_cast<int>(threadIdx.x) & 31;
+    const int batch_lane = token / width;
+    const int column     = token - batch_lane * width;
     const std::int64_t stats_offset =
-        head + static_cast<std::int64_t>(kQueryHeads) *
+        head + static_cast<std::int64_t>(G::kQueryHeads) *
                    (token + static_cast<std::int64_t>(tokens) * split);
     const std::int64_t numerator_base = kHeadDim * stats_offset;
     if (column >= valid_columns[batch_lane]) {
@@ -1305,7 +1334,7 @@ __device__ __forceinline__ void selected_attention_split_body(
     for (int item = 0; item < 8; ++item) {
         const int d = lane_id + 32 * item;
         q[item]     = __bfloat162float(
-            query[d + kHeadDim * (head + static_cast<std::int64_t>(kQueryHeads) * token)]);
+            query[d + kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)]);
     }
     float maximum             = -INFINITY;
     float denominator         = 0.0F;
@@ -1350,7 +1379,7 @@ __device__ __forceinline__ void selected_attention_split_body(
             const int page = physical_page(tables, logical_pages, table_row, position);
             const std::int64_t row_index =
                 position % kPagedKVPageSize +
-                static_cast<std::int64_t>(kPagedKVPageSize) * (kv_head + kKvHeads * page);
+                static_cast<std::int64_t>(kPagedKVPageSize) * (kv_head + G::kKvHeads * page);
             const std::int64_t offset = d0 + static_cast<std::int64_t>(kHeadDim) * row_index;
             if constexpr (Fp8) {
                 const auto* pages =
@@ -1425,29 +1454,32 @@ __device__ __forceinline__ void selected_attention_split_body(
     }
 }
 
+template <class G>
 __global__ void selected_attention_split_bf16_kernel(
     const __nv_bfloat16* query, const __nv_bfloat16* key_pages, const __nv_bfloat16* value_pages,
     const int* indices, const int* tables, int logical_pages, const int* cache_positions,
     const int* valid_columns, const int* table_rows, int width, int tokens, float* partial_maximum,
     float* partial_denominator, float* partial_numerator, int num_splits) {
-    selected_attention_split_body<false>(query, key_pages, value_pages, nullptr, nullptr, indices,
-                                         tables, logical_pages, cache_positions, valid_columns,
-                                         table_rows, width, tokens, partial_maximum,
-                                         partial_denominator, partial_numerator, num_splits);
+    selected_attention_split_body<G, false>(
+        query, key_pages, value_pages, nullptr, nullptr, indices, tables, logical_pages,
+        cache_positions, valid_columns, table_rows, width, tokens, partial_maximum,
+        partial_denominator, partial_numerator, num_splits);
 }
 
+template <class G>
 __global__ void selected_attention_split_fp8_kernel(
     const __nv_bfloat16* query, const std::uint8_t* key_pages, const std::uint8_t* value_pages,
     const __half* key_scales, const __half* value_scales, const int* indices, const int* tables,
     int logical_pages, const int* cache_positions, const int* valid_columns, const int* table_rows,
     int width, int tokens, float* partial_maximum, float* partial_denominator,
     float* partial_numerator, int num_splits) {
-    selected_attention_split_body<true>(query, key_pages, value_pages, key_scales, value_scales,
-                                        indices, tables, logical_pages, cache_positions,
-                                        valid_columns, table_rows, width, tokens, partial_maximum,
-                                        partial_denominator, partial_numerator, num_splits);
+    selected_attention_split_body<G, true>(
+        query, key_pages, value_pages, key_scales, value_scales, indices, tables, logical_pages,
+        cache_positions, valid_columns, table_rows, width, tokens, partial_maximum,
+        partial_denominator, partial_numerator, num_splits);
 }
 
+template <class G>
 __global__ void reduce_selected_attention_splits_kernel(
     const float* partial_maximum, const float* partial_denominator, const float* partial_numerator,
     const int* valid_columns, int width, int tokens, __nv_bfloat16* output, int num_splits) {
@@ -1461,7 +1493,7 @@ __global__ void reduce_selected_attention_splits_kernel(
 #pragma unroll
         for (int item = 0; item < 8; ++item) {
             output[lane_id + 32 * item +
-                   kHeadDim * (head + static_cast<std::int64_t>(kQueryHeads) * token)] =
+                   kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)] =
                 __float2bfloat16_rn(0.0F);
         }
         return;
@@ -1471,7 +1503,7 @@ __global__ void reduce_selected_attention_splits_kernel(
 #pragma unroll
     for (int split = 0; split < num_splits; ++split) {
         const std::int64_t stats_offset =
-            head + static_cast<std::int64_t>(kQueryHeads) *
+            head + static_cast<std::int64_t>(G::kQueryHeads) *
                        (token + static_cast<std::int64_t>(tokens) * split);
         maximum = fmaxf(maximum, partial_maximum[stats_offset]);
     }
@@ -1480,7 +1512,7 @@ __global__ void reduce_selected_attention_splits_kernel(
 #pragma unroll
     for (int split = 0; split < num_splits; ++split) {
         const std::int64_t stats_offset =
-            head + static_cast<std::int64_t>(kQueryHeads) *
+            head + static_cast<std::int64_t>(G::kQueryHeads) *
                        (token + static_cast<std::int64_t>(tokens) * split);
         const float split_denominator = partial_denominator[stats_offset];
         if (split_denominator == 0.0F) { continue; }
@@ -1496,7 +1528,7 @@ __global__ void reduce_selected_attention_splits_kernel(
 #pragma unroll
     for (int item = 0; item < 8; ++item) {
         output[lane_id + 32 * item +
-               kHeadDim * (head + static_cast<std::int64_t>(kQueryHeads) * token)] =
+               kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)] =
             __float2bfloat16_rn(numerator[item] / denominator);
     }
 }
@@ -1520,13 +1552,13 @@ void flash_next_expand_text_positions(const Tensor& positions, Tensor& mrope_pos
     CUDA_CHECK(cudaGetLastError());
 }
 
-std::size_t flash_next_qsa_workspace_capacity_bytes(std::int32_t tokens,
-                                                    std::uint32_t max_context) {
+template <class G>
+std::size_t qsa_workspace_capacity_bytes(std::int32_t tokens, std::uint32_t max_context) {
     if (tokens <= 0 || max_context == 0) {
         throw std::invalid_argument("Flash-Next QSA dimensions must be positive");
     }
-    const std::uint64_t bf16 =
-        static_cast<std::uint64_t>(tokens) * 39552ULL * sizeof(__nv_bfloat16);
+    const std::uint64_t bf16   = static_cast<std::uint64_t>(tokens) *
+                                 static_cast<std::uint64_t>(G::kBf16Rows) * sizeof(__nv_bfloat16);
     const std::uint64_t groups = (static_cast<std::uint64_t>(max_context) + kRatio - 1) / kRatio;
     // The capacity covers every call of up to `tokens` rows. Calls of at most 16 rows take the
     // decode route (hierarchical top-k scratch and split-attention partials), so those terms are
@@ -1543,7 +1575,7 @@ std::size_t flash_next_qsa_workspace_capacity_bytes(std::int32_t tokens,
     const std::uint64_t indices =
         static_cast<std::uint64_t>(tokens) * kOutputWidth * sizeof(std::int32_t);
     const std::uint64_t split_partials =
-        decode_rows * kMaxDecodeAttentionSplits * kQueryHeads * (kHeadDim + 2) * sizeof(float);
+        decode_rows * kMaxDecodeAttentionSplits * G::kQueryHeads * (kHeadDim + 2) * sizeof(float);
     const std::uint64_t total = bf16 + indices + selection + split_partials + 16 * 256;
     if (total > std::numeric_limits<std::size_t>::max()) {
         throw std::overflow_error("Flash-Next QSA workspace size overflow");
@@ -1551,25 +1583,26 @@ std::size_t flash_next_qsa_workspace_capacity_bytes(std::int32_t tokens,
     return static_cast<std::size_t>(total);
 }
 
-std::size_t flash_next_query_gate_workspace_capacity_bytes(std::int32_t tokens) {
+template <class G>
+std::size_t query_gate_workspace_capacity_bytes(std::int32_t tokens) {
     if (tokens <= 0) {
         throw std::invalid_argument("Flash-Next query/gate dimensions must be positive");
     }
-    return static_cast<std::size_t>(tokens) * 2 * kQueryHeads * kHeadDim * sizeof(__nv_bfloat16) +
-           256;
+    return static_cast<std::size_t>(tokens) * G::kPackedRows * sizeof(__nv_bfloat16) + 256;
 }
 
-void flash_next_project_query_gate(const Tensor& input, const Weight& query_gate, Tensor& query,
-                                   Tensor& gate, MemoryArena& workspace, cudaStream_t stream,
-                                   Bf16GemmContext* bf16_gemm) {
+template <class G>
+void project_query_gate(const Tensor& input, const Weight& query_gate, Tensor& query, Tensor& gate,
+                        MemoryArena& workspace, cudaStream_t stream, Bf16GemmContext* bf16_gemm) {
     const int tokens = input.ne[1];
-    if (input.dtype != DType::BF16 || !input.is_contiguous() || input.ne[0] != 2560 ||
+    if (input.dtype != DType::BF16 || !input.is_contiguous() || input.ne[0] != G::kHidden ||
         tokens <= 0 || query.dtype != DType::BF16 || !query.is_contiguous() ||
-        query.numel() != static_cast<std::int64_t>(kQueryHeads) * kHeadDim * tokens ||
+        query.numel() != static_cast<std::int64_t>(G::kQuerySize) * tokens ||
         gate.dtype != DType::BF16 || !gate.is_contiguous() || gate.numel() != query.numel()) {
         throw std::invalid_argument("flash_next_project_query_gate: invalid tensor geometry");
     }
-    require_weight(query_gate, 12288, 2560, "flash_next_project_query_gate: invalid packed weight",
+    require_weight(query_gate, G::kPackedRows, G::kHidden,
+                   "flash_next_project_query_gate: invalid packed weight",
                    WeightFormats::Bf16Fp8OrMxfp8);
     if (tokens == 1 && (fp8_row_weight(query_gate) || query_gate.qtype == QType::BF16)) {
         if (fp8_row_weight(query_gate)) {
@@ -1582,32 +1615,34 @@ void flash_next_project_query_gate(const Tensor& input, const Weight& query_gate
         return;
     }
     auto scope    = workspace.scope();
-    Tensor packed = workspace.alloc(DType::BF16, {12288, tokens});
+    Tensor packed = workspace.alloc(DType::BF16, {G::kPackedRows, tokens});
     linear(input, query_gate, packed, stream, bf16_gemm);
     const int blocks = static_cast<int>(std::min<std::int64_t>(4096, (query.numel() + 255) / 256));
-    split_query_gate_kernel<<<blocks, 256, 0, stream>>>(
+    split_query_gate_kernel<G><<<blocks, 256, 0, stream>>>(
         static_cast<const __nv_bfloat16*>(packed.data), static_cast<__nv_bfloat16*>(query.data),
         static_cast<__nv_bfloat16*>(gate.data), tokens);
     CUDA_CHECK(cudaGetLastError());
 }
 
-void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
-                    const Tensor& rope_positions, const Tensor& valid_columns,
-                    const Tensor& table_rows, const FlashNextQsaWeights& weights,
-                    PagedKVBatchLayerView cache, CausalAttentionExecutionEnvelope envelope,
-                    Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
-                    Bf16GemmContext* bf16_gemm, FlashNextQsaIndexControl index_control) {
+template <class G>
+void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
+                         const Tensor& rope_positions, const Tensor& valid_columns,
+                         const Tensor& table_rows, const FlashNextQsaWeights& weights,
+                         PagedKVBatchLayerView cache, CausalAttentionExecutionEnvelope envelope,
+                         Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
+                         Bf16GemmContext* bf16_gemm, FlashNextQsaIndexControl index_control) {
     NINFER_PERF_SCOPE(index_control.reused_indices != nullptr ? "qsa.reuse" : "qsa.select",
                       input.ne[1], cache_positions.ne[1], envelope.max_visible_keys,
                       flash_next_work::qsa(input.ne[1], index_control.reused_indices != nullptr,
-                                           fp8_row_weight(weights.query_gate)));
+                                           fp8_row_weight(weights.query_gate), G::kHidden,
+                                           G::kQuerySize, G::kKvSize));
 
     const int width  = cache_positions.ne[0];
     const int batch  = cache_positions.ne[1];
     const int tokens = width * batch;
-    if (input.dtype != DType::BF16 || !input.is_contiguous() || input.ne[0] != 2560 ||
+    if (input.dtype != DType::BF16 || !input.is_contiguous() || input.ne[0] != G::kHidden ||
         input.ne[1] != tokens || destination.dtype != DType::BF16 || !destination.is_contiguous() ||
-        destination.ne[0] != 2560 || destination.ne[1] != tokens) {
+        destination.ne[0] != G::kHidden || destination.ne[1] != tokens) {
         throw std::invalid_argument("flash_next_qsa: invalid input/output geometry");
     }
     if (cache_positions.dtype != DType::I32 || !cache_positions.is_contiguous() ||
@@ -1638,7 +1673,7 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
          cache.v_scale_pages.dtype == DType::FP16 && cache.k_scale_pages.ne[0] == 1 &&
          cache.v_scale_pages.ne[0] == 1);
     if (!valid_primary || cache.k_pages.ne[0] != kHeadDim || cache.v_pages.ne[0] != kHeadDim ||
-        cache.k_pages.ne[2] != kKvHeads || cache.v_pages.ne[2] != kKvHeads) {
+        cache.k_pages.ne[2] != G::kKvHeads || cache.v_pages.ne[2] != G::kKvHeads) {
         std::ostringstream message;
         message << "flash_next_qsa: invalid primary cache geometry: k dtype="
                 << static_cast<int>(cache.k_pages.dtype) << " shape=[" << cache.k_pages.ne[0] << ','
@@ -1660,31 +1695,32 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
         }
         throw std::invalid_argument(message.str());
     }
-    require_weight(weights.query_gate, 12288, 2560,
+    require_weight(weights.query_gate, G::kPackedRows, G::kHidden,
                    "flash_next_qsa: invalid packed query/gate weight",
                    WeightFormats::Bf16Fp8OrMxfp8);
-    require_weight(weights.key, 512, 2560, "flash_next_qsa: invalid key weight",
+    require_weight(weights.key, G::kKvSize, G::kHidden, "flash_next_qsa: invalid key weight",
                    WeightFormats::Bf16Fp8OrMxfp8);
-    require_weight(weights.value, 512, 2560, "flash_next_qsa: invalid value weight",
+    require_weight(weights.value, G::kKvSize, G::kHidden, "flash_next_qsa: invalid value weight",
                    WeightFormats::Bf16Fp8OrMxfp8);
-    require_weight(weights.output, 2560, 6144, "flash_next_qsa: invalid output weight",
-                   WeightFormats::Bf16Fp8OrMxfp8);
-    require_weight(weights.index_query, 512, 2560, "flash_next_qsa: invalid index query weight",
-                   WeightFormats::Bf16Fp8OrMxfp8);
-    require_weight(weights.index_key, 128, 2560, "flash_next_qsa: invalid index key weight",
-                   WeightFormats::Bf16Fp8OrMxfp8);
+    require_weight(weights.output, G::kHidden, G::kQuerySize,
+                   "flash_next_qsa: invalid output weight", WeightFormats::Bf16Fp8OrMxfp8);
+    require_weight(weights.index_query, kIndexHeads * kIndexDim, G::kHidden,
+                   "flash_next_qsa: invalid index query weight", WeightFormats::Bf16Fp8OrMxfp8);
+    require_weight(weights.index_key, kIndexDim, G::kHidden,
+                   "flash_next_qsa: invalid index key weight", WeightFormats::Bf16Fp8OrMxfp8);
     auto scope   = workspace.scope();
-    Tensor query = workspace.alloc(DType::BF16, {6144, tokens});
-    Tensor gate  = workspace.alloc(DType::BF16, {6144, tokens});
-    Tensor key   = workspace.alloc(DType::BF16, {512, tokens});
-    Tensor value = workspace.alloc(DType::BF16, {512, tokens});
-    flash_next_project_query_gate(input, weights.query_gate, query, gate, workspace, stream,
-                                  bf16_gemm);
+    Tensor query = workspace.alloc(DType::BF16, {G::kQuerySize, tokens});
+    Tensor gate  = workspace.alloc(DType::BF16, {G::kQuerySize, tokens});
+    Tensor key   = workspace.alloc(DType::BF16, {G::kKvSize, tokens});
+    Tensor value = workspace.alloc(DType::BF16, {G::kKvSize, tokens});
+    project_query_gate<G>(input, weights.query_gate, query, gate, workspace, stream, bf16_gemm);
     // Key, value and (when this layer selects its own indices) index-query projections share
     // one launch on the BF16 small-T route; each output is bitwise its separate projection.
     const bool select_indices = index_control.reused_indices == nullptr;
     Tensor index_query_projected;
-    if (select_indices) { index_query_projected = workspace.alloc(DType::BF16, {512, tokens}); }
+    if (select_indices) {
+        index_query_projected = workspace.alloc(DType::BF16, {kIndexHeads * kIndexDim, tokens});
+    }
     if (!select_indices || !detail::flash_next::launch_bf16_narrow_triple_small_t(
                                input, weights.key, weights.value, weights.index_query, key, value,
                                index_query_projected, stream)) {
@@ -1694,12 +1730,12 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             linear(input, weights.index_query, index_query_projected, stream, bf16_gemm);
         }
     }
-    Tensor normalized_query       = workspace.alloc(DType::BF16, {6144, tokens});
-    Tensor normalized_key         = workspace.alloc(DType::BF16, {512, tokens});
-    Tensor query_heads            = query.view({kHeadDim, kQueryHeads, tokens});
-    Tensor key_heads              = key.view({kHeadDim, kKvHeads, tokens});
-    Tensor normalized_query_heads = normalized_query.view({kHeadDim, kQueryHeads, tokens});
-    Tensor normalized_key_heads   = normalized_key.view({kHeadDim, kKvHeads, tokens});
+    Tensor normalized_query       = workspace.alloc(DType::BF16, {G::kQuerySize, tokens});
+    Tensor normalized_key         = workspace.alloc(DType::BF16, {G::kKvSize, tokens});
+    Tensor query_heads            = query.view({kHeadDim, G::kQueryHeads, tokens});
+    Tensor key_heads              = key.view({kHeadDim, G::kKvHeads, tokens});
+    Tensor normalized_query_heads = normalized_query.view({kHeadDim, G::kQueryHeads, tokens});
+    Tensor normalized_key_heads   = normalized_key.view({kHeadDim, G::kKvHeads, tokens});
     Tensor rope_view              = rope_positions.view({tokens, 3});
     rmsnorm(query_heads, weights.query_norm, 1.0e-6F, true, normalized_query_heads, stream);
     rmsnorm(key_heads, weights.key_norm, 1.0e-6F, true, normalized_key_heads, stream);
@@ -1740,8 +1776,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
         }
     }
     if (fp8_cache) {
-        hadamard_rows_kernel<<<tokens * kQueryHeads, 32, 0, stream>>>(
-            static_cast<__nv_bfloat16*>(normalized_query.data), tokens * kQueryHeads);
+        hadamard_rows_kernel<<<tokens * G::kQueryHeads, 32, 0, stream>>>(
+            static_cast<__nv_bfloat16*>(normalized_query.data), tokens * G::kQueryHeads);
         if (const char* hd = std::getenv("NINFER_MTP_DUMP")) {
             static std::atomic<int> had_dump{0};
             if (ninfer_moe_parity_window.load(std::memory_order_relaxed) != 0 &&
@@ -1760,11 +1796,11 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             }
         }
     }
-    Tensor index_key = workspace.alloc(DType::BF16, {128, tokens});
+    Tensor index_key = workspace.alloc(DType::BF16, {kIndexDim, tokens});
     linear(input, weights.index_key, index_key, stream, bf16_gemm);
     Tensor index_query;
     if (select_indices) {
-        index_query = workspace.alloc(DType::BF16, {512, tokens});
+        index_query = workspace.alloc(DType::BF16, {kIndexHeads * kIndexDim, tokens});
         prepare_index_query_kernel<<<dim3(kIndexHeads, tokens), kIndexDim, 0, stream>>>(
             static_cast<const __nv_bfloat16*>(index_query_projected.data),
             static_cast<const __nv_bfloat16*>(weights.index_query_norm.data),
@@ -1773,7 +1809,7 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
     }
     const int logical_pages = cache.block_tables.ne[0];
     if (fp8_cache) {
-        append_cache_fp8_kernel<<<tokens, 64, 0, stream>>>(
+        append_cache_fp8_kernel<G><<<tokens, 64, 0, stream>>>(
             static_cast<const __nv_bfloat16*>(normalized_key.data),
             static_cast<const __nv_bfloat16*>(value.data),
             static_cast<const __nv_bfloat16*>(index_key.data),
@@ -1787,7 +1823,7 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
             static_cast<int*>(cache.auxiliary_pages[1].data));
     } else {
-        append_cache_kernel<<<tokens, 256, 0, stream>>>(
+        append_cache_kernel<G><<<tokens, 256, 0, stream>>>(
             static_cast<const __nv_bfloat16*>(normalized_key.data),
             static_cast<const __nv_bfloat16*>(value.data),
             static_cast<const __nv_bfloat16*>(index_key.data),
@@ -1810,17 +1846,17 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
         envelope.max_visible_keys > static_cast<std::uint32_t>(logical_pages * kPagedKVPageSize)) {
         throw std::invalid_argument("flash_next_qsa: invalid visibility envelope");
     }
-    Tensor attention          = workspace.alloc(DType::BF16, {6144, tokens});
+    Tensor attention          = workspace.alloc(DType::BF16, {G::kQuerySize, tokens});
     const auto launch_batched = [&]<bool Fp8>(std::bool_constant<Fp8>, dim3 grid,
                                               const int* indices, int num_splits,
                                               float* partial_maximum, float* partial_denominator,
                                               float* partial_numerator, __nv_bfloat16* output) {
         if constexpr (Fp8) {
             static const cudaError_t configured = cudaFuncSetAttribute(
-                selected_attention_batched_fp8_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                kPrefillSharedBytes);
+                selected_attention_batched_fp8_kernel<G>,
+                cudaFuncAttributeMaxDynamicSharedMemorySize, kPrefillSharedBytes);
             CUDA_CHECK(configured);
-            selected_attention_batched_fp8_kernel<<<grid, 128, kPrefillSharedBytes, stream>>>(
+            selected_attention_batched_fp8_kernel<G><<<grid, 128, kPrefillSharedBytes, stream>>>(
                 static_cast<const __nv_bfloat16*>(normalized_query.data),
                 static_cast<const std::uint8_t*>(cache.k_pages.data),
                 static_cast<const std::uint8_t*>(cache.v_pages.data),
@@ -1833,10 +1869,10 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                 partial_maximum, partial_denominator, partial_numerator, output);
         } else {
             static const cudaError_t configured = cudaFuncSetAttribute(
-                selected_attention_batched_bf16_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                kPrefillSharedBytes);
+                selected_attention_batched_bf16_kernel<G>,
+                cudaFuncAttributeMaxDynamicSharedMemorySize, kPrefillSharedBytes);
             CUDA_CHECK(configured);
-            selected_attention_batched_bf16_kernel<<<grid, 128, kPrefillSharedBytes, stream>>>(
+            selected_attention_batched_bf16_kernel<G><<<grid, 128, kPrefillSharedBytes, stream>>>(
                 static_cast<const __nv_bfloat16*>(normalized_query.data),
                 static_cast<const __nv_bfloat16*>(cache.k_pages.data),
                 static_cast<const __nv_bfloat16*>(cache.v_pages.data), indices,
@@ -1861,29 +1897,31 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
     const auto launch_split = [&]<bool Fp8>(std::bool_constant<Fp8>, const int* indices,
                                             float* partial_maximum, float* partial_denominator,
                                             float* partial_numerator, int num_splits) {
-        const dim3 grid(kKvHeads, tokens, num_splits);
+        const dim3 grid(G::kKvHeads, tokens, num_splits);
         if constexpr (Fp8) {
-            selected_attention_split_fp8_kernel<<<grid, kSplitHeadsPerBlock * 32, 0, stream>>>(
-                static_cast<const __nv_bfloat16*>(normalized_query.data),
-                static_cast<const std::uint8_t*>(cache.k_pages.data),
-                static_cast<const std::uint8_t*>(cache.v_pages.data),
-                static_cast<const __half*>(cache.k_scale_pages.data),
-                static_cast<const __half*>(cache.v_scale_pages.data), indices,
-                static_cast<const int*>(cache.block_tables.data), logical_pages,
-                static_cast<const int*>(cache_positions.data),
-                static_cast<const int*>(valid_columns.data),
-                static_cast<const int*>(table_rows.data), width, tokens, partial_maximum,
-                partial_denominator, partial_numerator, num_splits);
+            selected_attention_split_fp8_kernel<G>
+                <<<grid, G::kSplitHeadsPerBlock * 32, 0, stream>>>(
+                    static_cast<const __nv_bfloat16*>(normalized_query.data),
+                    static_cast<const std::uint8_t*>(cache.k_pages.data),
+                    static_cast<const std::uint8_t*>(cache.v_pages.data),
+                    static_cast<const __half*>(cache.k_scale_pages.data),
+                    static_cast<const __half*>(cache.v_scale_pages.data), indices,
+                    static_cast<const int*>(cache.block_tables.data), logical_pages,
+                    static_cast<const int*>(cache_positions.data),
+                    static_cast<const int*>(valid_columns.data),
+                    static_cast<const int*>(table_rows.data), width, tokens, partial_maximum,
+                    partial_denominator, partial_numerator, num_splits);
         } else {
-            selected_attention_split_bf16_kernel<<<grid, kSplitHeadsPerBlock * 32, 0, stream>>>(
-                static_cast<const __nv_bfloat16*>(normalized_query.data),
-                static_cast<const __nv_bfloat16*>(cache.k_pages.data),
-                static_cast<const __nv_bfloat16*>(cache.v_pages.data), indices,
-                static_cast<const int*>(cache.block_tables.data), logical_pages,
-                static_cast<const int*>(cache_positions.data),
-                static_cast<const int*>(valid_columns.data),
-                static_cast<const int*>(table_rows.data), width, tokens, partial_maximum,
-                partial_denominator, partial_numerator, num_splits);
+            selected_attention_split_bf16_kernel<G>
+                <<<grid, G::kSplitHeadsPerBlock * 32, 0, stream>>>(
+                    static_cast<const __nv_bfloat16*>(normalized_query.data),
+                    static_cast<const __nv_bfloat16*>(cache.k_pages.data),
+                    static_cast<const __nv_bfloat16*>(cache.v_pages.data), indices,
+                    static_cast<const int*>(cache.block_tables.data), logical_pages,
+                    static_cast<const int*>(cache_positions.data),
+                    static_cast<const int*>(valid_columns.data),
+                    static_cast<const int*>(table_rows.data), width, tokens, partial_maximum,
+                    partial_denominator, partial_numerator, num_splits);
         }
     };
     const auto dispatch_split = [&](const int* indices, float* partial_maximum,
@@ -1898,11 +1936,11 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
         }
     };
     const auto split_attention = [&](const int* indices, int num_splits) {
-        Tensor partial_maximum = workspace.alloc(DType::FP32, {kQueryHeads, tokens, num_splits});
+        Tensor partial_maximum = workspace.alloc(DType::FP32, {G::kQueryHeads, tokens, num_splits});
         Tensor partial_denominator =
-            workspace.alloc(DType::FP32, {kQueryHeads, tokens, num_splits});
+            workspace.alloc(DType::FP32, {G::kQueryHeads, tokens, num_splits});
         Tensor partial_numerator =
-            workspace.alloc(DType::FP32, {kHeadDim, kQueryHeads, tokens, num_splits});
+            workspace.alloc(DType::FP32, {kHeadDim, G::kQueryHeads, tokens, num_splits});
         dispatch_split(indices, static_cast<float*>(partial_maximum.data),
                        static_cast<float*>(partial_denominator.data),
                        static_cast<float*>(partial_numerator.data), num_splits);
@@ -1927,13 +1965,13 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                 std::fprintf(stderr, "[qsa-split] num_splits=%d tokens=%d\n", num_splits, tokens);
             }
         }
-        reduce_selected_attention_splits_kernel<<<dim3(kQueryHeads / kReduceHeadsPerBlock, tokens),
-                                                  kReduceHeadsPerBlock * 32, 0, stream>>>(
-            static_cast<const float*>(partial_maximum.data),
-            static_cast<const float*>(partial_denominator.data),
-            static_cast<const float*>(partial_numerator.data),
-            static_cast<const int*>(valid_columns.data), width, tokens,
-            static_cast<__nv_bfloat16*>(attention.data), num_splits);
+        reduce_selected_attention_splits_kernel<G>
+            <<<dim3(G::kQueryHeads / kReduceHeadsPerBlock, tokens), kReduceHeadsPerBlock * 32, 0,
+               stream>>>(static_cast<const float*>(partial_maximum.data),
+                         static_cast<const float*>(partial_denominator.data),
+                         static_cast<const float*>(partial_numerator.data),
+                         static_cast<const int*>(valid_columns.data), width, tokens,
+                         static_cast<__nv_bfloat16*>(attention.data), num_splits);
     };
     const bool within_budget = envelope.max_visible_keys <= kOutputWidth;
     // Within the selection budget every causally visible key is selected, so index scoring and
@@ -1943,11 +1981,11 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
     // the envelope, so a CUDA Graph executable must not mix envelopes across the budget.
     if (within_budget && (tokens > 16 || index_control.reused_indices == nullptr)) {
         if (tokens > 16) {
-            dispatch_batched(dim3(tokens, kKvHeads), nullptr, 1, nullptr, nullptr, nullptr,
+            dispatch_batched(dim3(tokens, G::kKvHeads), nullptr, 1, nullptr, nullptr, nullptr,
                              static_cast<__nv_bfloat16*>(attention.data));
         } else {
             split_attention(nullptr,
-                            dense_decode_attention_splits(tokens, envelope.max_visible_keys));
+                            dense_decode_attention_splits<G>(tokens, envelope.max_visible_keys));
         }
         if (index_control.selected_indices != nullptr) {
             dense_indices_batched_kernel<<<dim3((kOutputWidth + 255) / 256, tokens), 256, 0,
@@ -2083,35 +2121,34 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             // Reused selection within the budget: its 2051 slots hold every visible key.
             split_attention(static_cast<const int*>(indices.data), kMaxDecodeAttentionSplits);
         } else if (tokens <= 16) {
-            const int num_splits = decode_attention_splits(tokens);
+            const int num_splits = decode_attention_splits<G>(tokens);
             Tensor partial_maximum =
-                workspace.alloc(DType::FP32, {kQueryHeads, tokens, num_splits});
+                workspace.alloc(DType::FP32, {G::kQueryHeads, tokens, num_splits});
             Tensor partial_denominator =
-                workspace.alloc(DType::FP32, {kQueryHeads, tokens, num_splits});
+                workspace.alloc(DType::FP32, {G::kQueryHeads, tokens, num_splits});
             Tensor partial_numerator =
-                workspace.alloc(DType::FP32, {kHeadDim, kQueryHeads, tokens, num_splits});
-            dispatch_batched(dim3(tokens, kKvHeads, num_splits),
+                workspace.alloc(DType::FP32, {kHeadDim, G::kQueryHeads, tokens, num_splits});
+            dispatch_batched(dim3(tokens, G::kKvHeads, num_splits),
                              static_cast<const int*>(indices.data), num_splits,
                              static_cast<float*>(partial_maximum.data),
                              static_cast<float*>(partial_denominator.data),
                              static_cast<float*>(partial_numerator.data),
                              static_cast<__nv_bfloat16*>(attention.data));
-            reduce_selected_attention_splits_kernel<<<dim3(kQueryHeads / kReduceHeadsPerBlock,
-                                                           tokens),
-                                                      kReduceHeadsPerBlock * 32, 0, stream>>>(
-                static_cast<const float*>(partial_maximum.data),
-                static_cast<const float*>(partial_denominator.data),
-                static_cast<const float*>(partial_numerator.data),
-                static_cast<const int*>(valid_columns.data), width, tokens,
-                static_cast<__nv_bfloat16*>(attention.data), num_splits);
+            reduce_selected_attention_splits_kernel<G>
+                <<<dim3(G::kQueryHeads / kReduceHeadsPerBlock, tokens), kReduceHeadsPerBlock * 32,
+                   0, stream>>>(static_cast<const float*>(partial_maximum.data),
+                                static_cast<const float*>(partial_denominator.data),
+                                static_cast<const float*>(partial_numerator.data),
+                                static_cast<const int*>(valid_columns.data), width, tokens,
+                                static_cast<__nv_bfloat16*>(attention.data), num_splits);
         } else {
-            dispatch_batched(dim3(tokens, kKvHeads), static_cast<const int*>(indices.data), 1,
+            dispatch_batched(dim3(tokens, G::kKvHeads), static_cast<const int*>(indices.data), 1,
                              nullptr, nullptr, nullptr,
                              static_cast<__nv_bfloat16*>(attention.data));
         }
     }
-    Tensor attention_heads = attention.view({kHeadDim, kQueryHeads, tokens});
-    Tensor gate_heads      = gate.view({kHeadDim, kQueryHeads, tokens});
+    Tensor attention_heads = attention.view({kHeadDim, G::kQueryHeads, tokens});
+    Tensor gate_heads      = gate.view({kHeadDim, G::kQueryHeads, tokens});
     if (const char* dd = std::getenv("NINFER_MTP_DUMP")) {
         if (ninfer_moe_parity_window.load(std::memory_order_relaxed) != 0) {
             static std::atomic<int> tail_dump{0};
@@ -2167,6 +2204,77 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
         }
     }
     CUDA_CHECK(cudaGetLastError());
+}
+
+// --- Public entries: geometry selection on the input width, mirroring the GDN route. ---
+
+std::size_t flash_next_qsa_workspace_capacity_bytes(FlashNextQsaGeometry geometry,
+                                                    std::int32_t tokens,
+                                                    std::uint32_t max_context) {
+    switch (geometry) {
+    case FlashNextQsaGeometry::Flash2560_24x2:
+        return qsa_workspace_capacity_bytes<Qsa125B>(tokens, max_context);
+    case FlashNextQsaGeometry::Flash2048_16x2:
+        return qsa_workspace_capacity_bytes<Qsa35B>(tokens, max_context);
+    }
+    throw std::invalid_argument("flash_next_qsa_workspace_capacity_bytes: unknown geometry");
+}
+
+// The geometry-neutral form is the maximum over the registered instances, so a workspace
+// sized through it serves every fused QSA call of the given envelope.
+std::size_t flash_next_qsa_workspace_capacity_bytes(std::int32_t tokens,
+                                                    std::uint32_t max_context) {
+    return std::max(qsa_workspace_capacity_bytes<Qsa125B>(tokens, max_context),
+                    qsa_workspace_capacity_bytes<Qsa35B>(tokens, max_context));
+}
+
+std::size_t flash_next_query_gate_workspace_capacity_bytes(FlashNextQsaGeometry geometry,
+                                                           std::int32_t tokens) {
+    switch (geometry) {
+    case FlashNextQsaGeometry::Flash2560_24x2:
+        return query_gate_workspace_capacity_bytes<Qsa125B>(tokens);
+    case FlashNextQsaGeometry::Flash2048_16x2:
+        return query_gate_workspace_capacity_bytes<Qsa35B>(tokens);
+    }
+    throw std::invalid_argument("flash_next_query_gate_workspace_capacity_bytes: unknown geometry");
+}
+
+std::size_t flash_next_query_gate_workspace_capacity_bytes(std::int32_t tokens) {
+    return std::max(query_gate_workspace_capacity_bytes<Qsa125B>(tokens),
+                    query_gate_workspace_capacity_bytes<Qsa35B>(tokens));
+}
+
+void flash_next_project_query_gate(const Tensor& input, const Weight& query_gate, Tensor& query,
+                                   Tensor& gate, MemoryArena& workspace, cudaStream_t stream,
+                                   Bf16GemmContext* bf16_gemm) {
+    if (input.ne[0] == Qsa125B::kHidden) {
+        return project_query_gate<Qsa125B>(input, query_gate, query, gate, workspace, stream,
+                                           bf16_gemm);
+    }
+    if (input.ne[0] == Qsa35B::kHidden) {
+        return project_query_gate<Qsa35B>(input, query_gate, query, gate, workspace, stream,
+                                          bf16_gemm);
+    }
+    throw std::invalid_argument("flash_next_project_query_gate: invalid tensor geometry");
+}
+
+void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
+                    const Tensor& rope_positions, const Tensor& valid_columns,
+                    const Tensor& table_rows, const FlashNextQsaWeights& weights,
+                    PagedKVBatchLayerView cache, CausalAttentionExecutionEnvelope envelope,
+                    Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
+                    Bf16GemmContext* bf16_gemm, FlashNextQsaIndexControl index_control) {
+    if (input.ne[0] == Qsa125B::kHidden) {
+        return flash_next_qsa_impl<Qsa125B>(input, cache_positions, rope_positions, valid_columns,
+                                            table_rows, weights, cache, envelope, destination,
+                                            workspace, stream, bf16_gemm, index_control);
+    }
+    if (input.ne[0] == Qsa35B::kHidden) {
+        return flash_next_qsa_impl<Qsa35B>(input, cache_positions, rope_positions, valid_columns,
+                                           table_rows, weights, cache, envelope, destination,
+                                           workspace, stream, bf16_gemm, index_control);
+    }
+    throw std::invalid_argument("flash_next_qsa: invalid input/output geometry");
 }
 
 void flash_next_qsa_select_indices(const Tensor& indices, const Tensor& selectors,

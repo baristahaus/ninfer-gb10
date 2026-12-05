@@ -107,7 +107,9 @@ void run(const Options& o) {
 
     DeviceContext context;
     const auto positions = o.batch * o.tokens;
-    UploadSlots uploads(context, positions, 2);
+    // The embedding element count (kHeads x the artifact's row width) is now an explicit
+    // UploadSlots argument.
+    UploadSlots uploads(context, table.parameters().embedding, positions, 2);
     disk::PrepareService service(table, eos,
                                  {.max_positions = positions,
                                   .io_depth      = 128,

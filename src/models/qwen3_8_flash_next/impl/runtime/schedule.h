@@ -98,6 +98,7 @@ struct MtpBatchContext {
     // at its head and waits for the staged rows before its first PLE consumer.
     ops::FlashNextPleStageMailbox* ple_stage_mailbox = nullptr;
     const void* ple_stage_staging                    = nullptr;
+    const qwen3_8_flash_next::PleHashControls* ple_hash = nullptr;
 };
 
 struct DFlashBatchContext {
@@ -113,6 +114,7 @@ struct DFlashBatchContext {
     const Tensor* ple_embeddings                     = nullptr;
     ops::FlashNextPleStageMailbox* ple_stage_mailbox = nullptr;
     const void* ple_stage_staging                    = nullptr;
+    const qwen3_8_flash_next::PleHashControls* ple_hash = nullptr;
 };
 
 struct DFlashAppendContext {

@@ -461,8 +461,7 @@ int test_declared_frontend_semantics() {
              {"/pre_tokenizer/pretokenizers/0/pattern/Regex", "\\w+"},
              {"/pre_tokenizer/pretokenizers/1/add_prefix_space", true},
              {"/decoder/type", "WordPiece"},
-             {"/model/dropout", 0.1},
-             {"/model/ignore_merges", true}}) {
+             {"/model/dropout", 0.1}}) {
         auto changed                                = tokenizer;
         changed[nlohmann::json::json_pointer(path)] = value;
         source.tokenizer_json                       = changed.dump();
@@ -472,6 +471,34 @@ int test_declared_frontend_semantics() {
                                            source.generation_config_json});
                   }),
                   "unsupported declared tokenizer algorithm was accepted");
+    }
+    // The Qwen4 checkpoint declares model.ignore_merges true and a null normalizer. With the
+    // complete merge ranking the converted tiktoken vocabulary carries, the whole-word
+    // shortcut produces the same ids as the performed merges (verified across the vocabulary:
+    // every in-vocabulary word's BPE segmentation is its single token), and a null normalizer
+    // is the declared no-op, so both are part of the accepted contract.
+    {
+        auto compat                      = tokenizer;
+        compat["model"]["ignore_merges"] = true;
+        compat["normalizer"]             = nullptr;
+        source.tokenizer_json            = compat.dump();
+        const fi::Tokenizer accepted(
+            {source.tokenizer_json, source.tokenizer_config_json, source.generation_config_json});
+        failures += check(supported.encode("ABC e\xcc\x81") ==
+                              accepted.encode("ABC e\xcc\x81"),
+                          "ignore_merges changed the declared BPE ids");
+        for (const auto* value : {"true", "1"}) {
+            auto invalid                      = tokenizer;
+            invalid["model"]["ignore_merges"] = value;
+            source.tokenizer_json             = invalid.dump();
+            failures += check(throws_invalid_argument([&] {
+                                  (void)fi::Tokenizer({source.tokenizer_json,
+                                                       source.tokenizer_config_json,
+                                                       source.generation_config_json});
+                              }),
+                              "non-boolean ignore_merges was accepted");
+        }
+        source.tokenizer_json = tokenizer.dump();
     }
     source.tokenizer_json = tokenizer.dump();
     for (auto member : {&FrontendResources::preprocessor_config_json,

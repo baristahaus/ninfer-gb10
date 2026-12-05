@@ -94,7 +94,7 @@ void validate_gate(const PleProjectionView& projected, const Tensor& residual,
     const int tokens = residual.ne[2], rows = residual.ne[3];
     const int features = residual.ne[0], width = channels(features);
     validate_batch_extent(rows);
-    require(tokens > 0 && features > 0, "token/feature extent");
+    require(tokens > 0 && features > 0 && features <= kMaximumFeatures, "token/feature extent");
     for (const Tensor* t : {&residual, &gated})
         contiguous(*t, DType::BF16, {features, kStreams, tokens, rows}, 16, "activation",
                    execution.device());
@@ -139,7 +139,7 @@ void validate_conv(const Tensor& residual, const Tensor& gated, const Tensor& ke
     const int tokens = residual.ne[2], rows = residual.ne[3];
     const int features = residual.ne[0], width = channels(features);
     validate_batch_extent(rows);
-    require(tokens > 0 && features > 0, "token/feature extent");
+    require(tokens > 0 && features > 0 && features <= kMaximumFeatures, "token/feature extent");
     for (const Tensor* t : {&residual, &gated, &updated})
         contiguous(*t, DType::BF16, {features, kStreams, tokens, rows}, 16, "activation",
                    execution.device());

@@ -36,6 +36,13 @@ constexpr Sha256Digest kMediumDefaultReasoningEffortTemplateDigest{
     0x16, 0xb0, 0x45, 0x99, 0x5b, 0x3b, 0xd4, 0x56, 0x43, 0x78, 0xce, 0xcf, 0x92, 0x87, 0x20, 0x05,
 };
 
+// The Qwen4-35B-A3B tokenizer-compat template (tools/chat_templates/qwen4_35b.jinja): the
+// Qwen4ReasoningEffort semantics documented on the enum value.
+constexpr Sha256Digest kQwen4ReasoningEffortTemplateDigest{
+    0xfa, 0x5c, 0x7f, 0xb0, 0x6a, 0xb4, 0x89, 0xf8, 0x10, 0x66, 0x31, 0x14, 0xf5, 0x07, 0xc0, 0x47,
+    0x34, 0x60, 0x16, 0x2d, 0x89, 0x72, 0x1c, 0x3b, 0x6b, 0x85, 0x08, 0x1a, 0x1b, 0x65, 0xda, 0x4f,
+};
+
 constexpr std::string_view kLowReasoningInstructions =
     "Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to "
     "the conclusion without unnecessary elaboration.";
@@ -318,14 +325,36 @@ struct RenderedToolsSystemBlock {
 
 RenderedToolsSystemBlock render_tools_system_block(const std::vector<std::string>& tool_jsons,
                                                    const RenderedFragment& leading_instruction,
-                                                   std::string_view reasoning_instructions) {
+                                                   std::string_view reasoning_instructions,
+                                                   ChatTemplateSemantics semantics) {
+    // The Qwen4-35B template's own tools preamble wording and format example; a leading
+    // instruction message is never folded into it (it renders as its own system block).
+    const bool qwen4_tools = semantics == ChatTemplateSemantics::Qwen4ReasoningEffort;
     RenderedToolsSystemBlock out;
     RenderBuilder rendered;
     out.tool_boundaries.reserve(tool_jsons.size());
     rendered.append_template("<|im_start|>system\n");
     if (!reasoning_instructions.empty()) {
         rendered.append_template(reasoning_instructions);
-        rendered.append_template("\n\n");
+        if (!qwen4_tools) { rendered.append_template("\n\n"); }
+    }
+    if (qwen4_tools) {
+        rendered.append_template(
+            "\n\n# Tools\n\nYou may call one or more functions to assist with the user "
+            "query.\n\nYou are provided with function signatures within <tools></tools> XML "
+            "tags:\n<tools>\n");
+        for (const std::string& tool : tool_jsons) {
+            rendered.append_literal(tojson_text(OrderedJson::parse(tool)));
+            rendered.append_template("\n");
+            out.tool_boundaries.push_back(rendered.size());
+        }
+        rendered.append_template(
+            "</tools>\n\nIf you choose to call a function, use exactly this format:\n");
+        rendered.append_template("<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n"
+                                 "{parameter-value}\n</parameter>\n</function>\n</tool_call>");
+        rendered.append_template("<|im_end|>\n");
+        out.fragment = std::move(rendered).release();
+        return out;
     }
     rendered.append_template("# Tools\n\nYou have access to the following functions:\n\n<tools>");
     for (const std::string& tool : tool_jsons) {
@@ -347,6 +376,31 @@ RenderedToolsSystemBlock render_tools_system_block(const std::vector<std::string
 
 std::string_view resolve_reasoning_instructions(ChatTemplateSemantics semantics,
                                                 const ChatRenderOptions& options) {
+    if (semantics == ChatTemplateSemantics::Qwen4ReasoningEffort) {
+        // The Qwen4-35B template's effort ladder: enable_thinking=false and the protocol's
+        // explicit None both render the template's 'off'; every supported effort renders the
+        // terse one-line system text with no extra instructions.
+        if (!options.enable_thinking && options.reasoning_effort &&
+            *options.reasoning_effort != ReasoningEffort::None) {
+            throw std::invalid_argument(
+                "reasoning effort cannot be combined with disabled thinking");
+        }
+        switch (options.reasoning_effort.value_or(ReasoningEffort::High)) {
+        case ReasoningEffort::None:
+            return "Reasoning effort is set to off.";
+        case ReasoningEffort::Low:
+            return "Reasoning effort is set to low.";
+        case ReasoningEffort::Medium:
+        case ReasoningEffort::High:
+            return "Reasoning effort is set to high.";
+        case ReasoningEffort::XHigh:
+            return "Reasoning effort is set to xhigh.";
+        case ReasoningEffort::Minimal:
+        case ReasoningEffort::Max:
+            break;
+        }
+        throw std::invalid_argument("invalid reasoning effort");
+    }
     if (semantics == ChatTemplateSemantics::ThinkingToggle) {
         if (options.reasoning_effort) {
             throw std::invalid_argument("loaded chat template does not support reasoning effort");
@@ -432,6 +486,9 @@ CompiledChatTemplate CompiledChatTemplate::resolve(std::string_view source) {
         digest == kMediumDefaultReasoningEffortTemplateDigest) {
         return CompiledChatTemplate(ChatTemplateSemantics::ReasoningEffort);
     }
+    if (digest == kQwen4ReasoningEffortTemplateDigest) {
+        return CompiledChatTemplate(ChatTemplateSemantics::Qwen4ReasoningEffort);
+    }
     throw std::invalid_argument("unsupported frontend/chat_template.jinja (sha256 " +
                                 sha256_hex(digest) + ")");
 }
@@ -459,6 +516,13 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
     }
 
     const bool effort_template = semantics_ == ChatTemplateSemantics::ReasoningEffort;
+    // The Qwen4-35B template: terse effort line, unconditional `<tool_call>` assistant open, and
+    // 'off' collapses to an open+close pair with nothing between.
+    const bool qwen4_template = semantics_ == ChatTemplateSemantics::Qwen4ReasoningEffort;
+    const bool qwen4_off =
+        !options.enable_thinking ||
+        (options.reasoning_effort && *options.reasoning_effort == ReasoningEffort::None);
+    const bool allow_empty_arguments = effort_template || qwen4_template;
     const std::string_view reasoning_instructions =
         resolve_reasoning_instructions(semantics_, options);
 
@@ -467,7 +531,9 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
     RenderedFragment leading_instruction;
     std::size_t leading_trim_begin = 0;
     std::size_t leading_trim_end   = 0;
-    if (is_instruction_role(messages[0].role)) {
+    // The Qwen4-35B template keeps a leading system message as its own block after the
+    // effort-line preamble instead of folding it in.
+    if (!qwen4_template && is_instruction_role(messages[0].role)) {
         validate_instruction_message(messages[0]);
         leading_instruction_raw = messages[0].rendered_content();
         std::tie(leading_trim_begin, leading_trim_end) =
@@ -483,7 +549,7 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
     const bool has_tools = !options.tool_jsons.empty();
     if (has_tools) {
         RenderedToolsSystemBlock preamble = render_tools_system_block(
-            options.tool_jsons, leading_instruction, reasoning_instructions);
+            options.tool_jsons, leading_instruction, reasoning_instructions, semantics_);
         rendered.append(std::move(preamble.fragment));
         tool_boundaries   = std::move(preamble.tool_boundaries);
         instruction_begin = preamble.instruction_begin;
@@ -515,7 +581,8 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
     }
 
     const long last_query_index  = last_real_user_query(messages);
-    const bool preserve_thinking = options.preserve_thinking.value_or(effort_template);
+    const bool preserve_thinking =
+        options.preserve_thinking.value_or(effort_template || qwen4_template);
     std::optional<RewriteCheckpointByteSpec> rewrite_checkpoint;
     std::vector<std::size_t> rewrite_execution_boundaries;
     const auto add_rewrite_execution_boundary = [&] {
@@ -570,14 +637,24 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
             continue;
         }
         if (message.role == ChatRole::Tool) {
+            if (qwen4_template) {
+                // The Qwen4-35B template renders every tool result as its own
+                // `<|im_start|>tool` block instead of grouping them under one user turn.
+                rendered.append_template("<|im_start|>tool\n");
+                resolve_part_boundaries(rendered.size());
+                rendered.append(content);
+                rendered.append_template("\n<|im_end|>\n");
+                message_boundaries[i + 1U] = rendered.size();
+                continue;
+            }
             const bool opens_group = i == 0 || messages[i - 1].role != ChatRole::Tool;
             const bool closes_group =
                 i + 1 == messages.size() || messages[i + 1].role != ChatRole::Tool;
             if (opens_group) { rendered.append_template("<|im_start|>user"); }
-            rendered.append_template("\n<tool_response>\n");
+            rendered.append_template("\n<tool_call>\n");
             resolve_part_boundaries(rendered.size());
             rendered.append(content);
-            rendered.append_template("\n</tool_response>");
+            rendered.append_template("\n</tool_call>");
             if (closes_group) { rendered.append_template("<|im_end|>\n"); }
             message_boundaries[i + 1U] = rendered.size();
             continue;
@@ -602,7 +679,7 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         RenderedFragment body = content;
         if (!message.reasoning_content.empty()) {
             reasoning = literal_fragment(message.reasoning_content);
-        } else if (!effort_template) {
+        } else if (!effort_template && !qwen4_template) {
             ThinkParts parts = derive_think_parts(content);
             reasoning        = std::move(parts.reasoning);
             body             = std::move(parts.content);
@@ -620,8 +697,20 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         }
         rendered.append_template("<|im_start|>assistant\n");
         add_rewrite_execution_boundary();
-        if (keep_thinking) {
-            rendered.append_template("<think>\n");
+        if (qwen4_template) {
+            // The Qwen4-35B template opens every assistant message with a bare `<tool_call>` and
+            // closes it with a bare `<tool_call>...</think>`; an off effort with no reasoning renders just the
+            // open+close pair with nothing between.
+            rendered.append_template("<tool_call>");
+            if (!(qwen4_off && reasoning.text.empty())) {
+                rendered.append(reasoning);
+                rendered.append_template("<tool_call>...</think>");
+            } else {
+                rendered.append_template("<tool_call>...</think>");
+            }
+            add_rewrite_execution_boundary();
+        } else if (keep_thinking) {
+            rendered.append_template("<tool_call>\n");
             add_rewrite_execution_boundary();
             rendered.append(reasoning);
             rendered.append_template(kCanonicalReasoningCloseSerialization);
@@ -631,12 +720,17 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         if (!message.tool_calls.empty()) {
             const bool body_has_text = !trim_ascii_whitespace(body).text.empty();
             for (std::size_t call_index = 0; call_index < message.tool_calls.size(); ++call_index) {
-                if (call_index == 0) {
-                    if (body_has_text) { rendered.append_template("\n\n"); }
-                } else {
-                    rendered.append_template("\n");
+                // The Qwen4-35B render_tool_calls macro joins calls onto the content with no
+                // separator; the other templates space the first call after the body.
+                if (!qwen4_template) {
+                    if (call_index == 0) {
+                        if (body_has_text) { rendered.append_template("\n\n"); }
+                    } else {
+                        rendered.append_template("\n");
+                    }
                 }
-                rendered.append(render_tool_call(message.tool_calls[call_index], effort_template));
+                rendered.append(
+                    render_tool_call(message.tool_calls[call_index], allow_empty_arguments));
             }
         }
         rendered.append_template("<|im_end|>\n");
@@ -659,11 +753,20 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         }
         rendered.append_template("<|im_start|>assistant\n");
         add_rewrite_execution_boundary();
-        if (options.enable_thinking) {
-            rendered.append_template("<think>\n");
+        if (qwen4_template) {
+            // The Qwen4-35B template always opens the generation turn with `<tool_call>`; an off
+            // effort immediately closes it so the model completes after `<tool_call>...</think>`.
+            rendered.append_template("<tool_call>");
+            add_rewrite_execution_boundary();
+            if (qwen4_off) {
+                rendered.append_template("<tool_call>...</think>");
+                add_rewrite_execution_boundary();
+            }
+        } else if (options.enable_thinking) {
+            rendered.append_template("<tool_call>\n");
             add_rewrite_execution_boundary();
         } else {
-            rendered.append_template("<think>\n");
+            rendered.append_template("<tool_call>\n");
             add_rewrite_execution_boundary();
             rendered.append_template(kCanonicalReasoningCloseSerialization);
             add_rewrite_execution_boundary();

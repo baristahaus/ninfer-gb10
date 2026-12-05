@@ -522,13 +522,78 @@ void add_local_cases(OpSuite& suite, KvCacheStorage storage) {
                 maximum != ops::qsa_sparse_gqa_workspace_capacity_bytes(
                                storage, 12, 1, 1, 513, b, {262144}, device.multiprocessor_count());
         }
-        for (auto [qh, kh] : {std::pair{12, 2}, {24, 1}, {8, 1}, {0, 0}})
+        for (auto [qh, kh] : {std::pair{12, 2}, {24, 1}, {16, 4}, {20, 2}, {8, 1}, {0, 0}})
             failures += rejects([&] {
                 (void)ops::qsa_sparse_gqa_workspace_capacity_bytes(
                     storage, qh, kh, 1, 16, 8, {262144}, device.multiprocessor_count());
             });
         return failures;
     });
+}
+
+// Qwen4-35B geometry: 16 query heads over 2 KV heads (ratio 8). The battery crosses every
+// instance route with this grouping: Simt short histories, split Mma/Columns ranges, the
+// direct 256-query FullPrefix threshold, padded and contiguous planes, graphs, and rotations.
+void add_ratio8_cases(OpSuite& suite, KvCacheStorage storage) {
+    const std::string prefix = std::string("sparse_gqa/ratio8/") + kv_cache_storage_name(storage);
+    const std::vector<std::pair<std::string, std::string>> tags{
+        {"format", kv_cache_storage_name(storage)}, {"geometry", "16x2"}};
+    const auto add = [&](int t, int b, int history, bool padded = false, int cap = 512,
+                         bool graph = false, float magnitude = 1.F) {
+        suite.add(prefix + "/t" + std::to_string(t) + "/b" + std::to_string(b) + "/l" +
+                      std::to_string(history) + (padded ? "/padded" : "/contiguous") + "/cap" +
+                      std::to_string(cap) + "/qk" + std::to_string(magnitude) +
+                      (graph ? "/graph" : "/eager"),
+                  [=] {
+                      return run(cuda_environment().context, t, b, history, padded, cap, magnitude,
+                                 graph, storage, std::numeric_limits<int>::max(), 16);
+                  },
+                  {{"format", kv_cache_storage_name(storage)},
+                   {"execution", graph ? "graph" : "eager"},
+                   {"geometry", "16x2"}});
+    };
+    for (int l : {1, 3, 4, 63, 64, 65, 2048, 2051, 2052, 8192, 32771}) add(1, 1, l);
+    for (int t : {2, 4, 8, 16, 17, 64, 65}) add(t, 1, 8195, t % 2, 17);
+    for (int t : {255, 256, 257}) add(t, 1, 8192);
+    add(3, 2, 32771, false, 512, true);
+    add(9, 8, 32771, true, 512, true);
+    add(1024, 1, 2048);
+    add(1024, 1, 8192, false, 3);
+    for (float magnitude : {0.1F, 1.8F}) add(8, 1, 32772, false, 512, false, magnitude);
+    suite.add(
+        prefix + "/gate_rounding",
+        [=] { return gate_rounding(cuda_environment().context, storage, 1, 1, 16); }, tags);
+    suite.add(
+        prefix + "/gate_rounding/t256",
+        [=] { return gate_rounding(cuda_environment().context, storage, 256, 8192, 16); }, tags);
+    suite.add(
+        prefix + "/metadata_update",
+        [=] { return graph_update(cuda_environment().context, 33, 8, storage, true, 16); }, tags);
+    suite.add(
+        prefix + "/read_footprint/padded",
+        [=] { return read_footprint(cuda_environment().context, storage, true, 4, 16); }, tags);
+    suite.add(
+        prefix + "/capacity",
+        [=] {
+            auto& device = cuda_environment().context;
+            int failures = 0;
+            for (int b : {1, 2, 4, 8}) {
+                std::size_t maximum = 0;
+                for (int t = 1; t <= 513; ++t)
+                    maximum = std::max(maximum, ops::qsa_sparse_gqa_workspace_capacity_bytes(
+                                                    storage, 16, 2, t, t, b, {262144},
+                                                    device.multiprocessor_count()));
+                failures += maximum !=
+                            ops::qsa_sparse_gqa_workspace_capacity_bytes(
+                                storage, 16, 2, 1, 513, b, {262144}, device.multiprocessor_count());
+            }
+            return failures;
+        },
+        tags);
+    if (storage != KvCacheStorage::BFloat16)
+        suite.add(
+            prefix + "/scale_layout",
+            [=] { return scale_layout(cuda_environment().context, storage, 256, 8192, 16); }, tags);
 }
 
 } // namespace
@@ -540,6 +605,7 @@ int main(int argc, char** argv) {
           KvCacheStorage::Nvfp4Group16, KvCacheStorage::Fp8KeyNvfp4Value}) {
         add_cases(suite, storage);
         add_local_cases(suite, storage);
+        add_ratio8_cases(suite, storage);
     }
     return suite.main(argc, argv);
 }

@@ -163,11 +163,16 @@ public:
     using FlashInstance       = flashnext_runtime::FlashNextInstance;
     using FlashGenerationCore = flashnext_runtime::EngineCore<FlashInstance>;
     using FlashScoringCore    = flashnext_runtime::CausalScoreCore<FlashInstance>;
+    using FlashInstance35B       = flashnext_runtime::FlashNext35BInstance;
+    using FlashGenerationCore35B = flashnext_runtime::EngineCore<FlashInstance35B>;
+    using FlashScoringCore35B    = flashnext_runtime::CausalScoreCore<FlashInstance35B>;
     using Core =
         std::variant<std::monostate, std::unique_ptr<GenerationCore>, std::unique_ptr<ScoringCore>,
                      std::unique_ptr<runtime::EngineCore<Qwen4>>,
                      std::unique_ptr<runtime::CausalScoreCore<Qwen4>>,
-                     std::unique_ptr<FlashGenerationCore>, std::unique_ptr<FlashScoringCore>>;
+                     std::unique_ptr<FlashGenerationCore>, std::unique_ptr<FlashScoringCore>,
+                     std::unique_ptr<FlashGenerationCore35B>,
+                     std::unique_ptr<FlashScoringCore35B>>;
 
     explicit Impl(EngineOptions engine_options)
         : options(runtime::normalize_engine_options(std::move(engine_options))) {
@@ -181,9 +186,9 @@ public:
         std::visit(
             [&](const auto& instance) {
                 using Instance = typename std::remove_cvref_t<decltype(instance)>::element_type;
-                if constexpr (std::is_same_v<Instance, FlashInstance>) {
-                    sampling_defaults = FlashInstance::ModelContract::sampling_defaults(
-                        FlashInstance::ModelContract::model_id);
+                if constexpr (flashnext_runtime::is_flash_next_instance_v<Instance>) {
+                    sampling_defaults = Instance::ModelContract::sampling_defaults(
+                        Instance::ModelContract::model_id);
                 } else {
                     sampling_defaults = instance->frontend.sampling_defaults();
                 }
@@ -194,12 +199,12 @@ public:
         std::visit(
             [&](auto& instance) {
                 using Instance = typename std::remove_cvref_t<decltype(instance)>::element_type;
-                if constexpr (std::is_same_v<Instance, FlashInstance>) {
+                if constexpr (flashnext_runtime::is_flash_next_instance_v<Instance>) {
                     if (options.purpose == EnginePurpose::CausalScoring) {
-                        core = std::make_unique<FlashScoringCore>(*instance,
-                                                                  flash_execution->primary());
+                        core = std::make_unique<flashnext_runtime::CausalScoreCore<Instance>>(
+                            *instance, flash_execution->primary());
                     } else {
-                        core = std::make_unique<FlashGenerationCore>(
+                        core = std::make_unique<flashnext_runtime::EngineCore<Instance>>(
                             *instance, flash_execution->primary(), options,
                             std::move(constructed.context_cost));
                     }
@@ -262,7 +267,7 @@ private:
         std::visit(
             [&](const auto& instance) {
                 using Instance = typename std::remove_cvref_t<decltype(instance)>::element_type;
-                if constexpr (std::is_same_v<Instance, FlashInstance>) {
+                if constexpr (flashnext_runtime::is_flash_next_instance_v<Instance>) {
                     description.kv_capacity = instance->kv_capacity_resolution.resolved_tokens;
                     // This route has no executor observations, so the startup record used to
                     // describe no device and no allocation. Report the one resident device.

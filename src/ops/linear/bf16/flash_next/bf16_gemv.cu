@@ -49,15 +49,12 @@ void launch_geometry(const Tensor& x, const Weight& weight, Tensor& out, cudaStr
     CUDA_CHECK(cudaGetLastError());
 }
 
-} // namespace
-
-void launch_bf16_hc_down_silu_decode(const Tensor& x, const Weight& weight, Tensor& out,
-                                     cudaStream_t stream) {
-    using Geometry = Bf16GemvGeometry<320, 10240>;
-    using Schedule = Bf16LinearDecodeSchedule<Geometry>;
-    if (x.ne[1] != 1 || weight.n != Geometry::kOutputRows || weight.k != Geometry::kInputRows) {
-        throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: invalid exact problem");
-    }
+// The instantiated HyperConnection decode down-SiLU geometries, [rank, hidden*kStreams]:
+// (320, 10240) for the Qwen3.8 Flash-Next 125B-A6B state and (256, 8192) for Qwen4-35B-A3B.
+template <class Geometry>
+void launch_hc_down_silu_exact(const Tensor& x, const Weight& weight, Tensor& out,
+                               cudaStream_t stream) {
+    using Schedule        = Bf16LinearDecodeSchedule<Geometry>;
     constexpr int kBlocks = Geometry::kOutputRows / Schedule::kRowsPerCta;
     const Bf16ContiguousOutput output{static_cast<__nv_bfloat16*>(out.data)};
     bf16_gemv_kernel<Geometry, Schedule><<<kBlocks, Schedule::kThreads, 0, stream>>>(
@@ -66,12 +63,31 @@ void launch_bf16_hc_down_silu_decode(const Tensor& x, const Weight& weight, Tens
     CUDA_CHECK(cudaGetLastError());
 }
 
-void launch_bf16_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
-                                   Tensor& gate, cudaStream_t stream) {
-    using Geometry = Bf16GemvGeometry<12288, 2560>;
+} // namespace
+
+void launch_bf16_hc_down_silu_decode(const Tensor& x, const Weight& weight, Tensor& out,
+                                     cudaStream_t stream) {
+    if (x.ne[1] != 1) {
+        throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: invalid exact problem");
+    }
+    if (weight.n == 320 && weight.k == 10240) {
+        return launch_hc_down_silu_exact<Bf16GemvGeometry<320, 10240>>(x, weight, out, stream);
+    }
+    if (weight.n == 256 && weight.k == 8192) {
+        return launch_hc_down_silu_exact<Bf16GemvGeometry<256, 8192>>(x, weight, out, stream);
+    }
+    throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: unsupported exact problem "
+                                "(n=" +
+                                std::to_string(weight.n) + ", k=" + std::to_string(weight.k) +
+                                "); this route has (320, 10240) and (256, 8192)");
+}
+
+template <class Geometry>
+void launch_query_gate_decode_exact(const Tensor& x, const Weight& weight, Tensor& query,
+                                    Tensor& gate, cudaStream_t stream) {
     using Schedule = Bf16LinearDecodeSchedule<Geometry>;
     if (x.ne[1] != 1 || weight.n != Geometry::kOutputRows || weight.k != Geometry::kInputRows ||
-        query.numel() != 6144 || gate.numel() != 6144) {
+        query.numel() != Geometry::kOutputRows / 2 || gate.numel() != Geometry::kOutputRows / 2) {
         throw std::invalid_argument("BF16 query/gate decode: invalid exact problem");
     }
     constexpr int kBlocks = Geometry::kOutputRows / Schedule::kRowsPerCta;
@@ -81,6 +97,23 @@ void launch_bf16_query_gate_decode(const Tensor& x, const Weight& weight, Tensor
         static_cast<const __nv_bfloat16*>(x.data), static_cast<const __nv_bfloat16*>(weight.qdata),
         output);
     CUDA_CHECK(cudaGetLastError());
+}
+
+// The packed query/gate decode geometries: the 125B (12288, 2560) and the Qwen4-35B-A3B
+// (8192, 2048) instances of the fused QSA route.
+void launch_bf16_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
+                                   Tensor& gate, cudaStream_t stream) {
+    if (weight.n == 12288 && weight.k == 2560) {
+        return launch_query_gate_decode_exact<Bf16GemvGeometry<12288, 2560>>(x, weight, query, gate,
+                                                                             stream);
+    }
+    if (weight.n == 8192 && weight.k == 2048) {
+        return launch_query_gate_decode_exact<Bf16GemvGeometry<8192, 2048>>(x, weight, query, gate,
+                                                                            stream);
+    }
+    throw std::invalid_argument(
+        "BF16 query/gate decode: unsupported exact problem (n=" + std::to_string(weight.n) +
+        ", k=" + std::to_string(weight.k) + "); this route has (12288, 2560) and (8192, 2048)");
 }
 
 __global__ void bf16_shared_swiglu_decode_kernel(const __nv_bfloat16* x,
@@ -187,12 +220,21 @@ void launch_bf16_decode(const Tensor& x, const Weight& weight, Tensor& out, cuda
 
     NINFER_BF16_DECODE(320, 10240)
     NINFER_BF16_DECODE(10240, 320)
+    // The Qwen4-35B-A3B HyperConnection pair: [rank, hidden*4] and its transpose.
+    NINFER_BF16_DECODE(256, 8192)
+    NINFER_BF16_DECODE(8192, 256)
     NINFER_BF16_DECODE(12288, 2560)
     NINFER_BF16_DECODE(512, 2560)
     NINFER_BF16_DECODE(128, 2560)
+    // The Qwen4-35B-A3B QSA narrow projections (key/value/index-query and index-key).
+    NINFER_BF16_DECODE(512, 2048)
+    NINFER_BF16_DECODE(128, 2048)
     NINFER_BF16_DECODE(256, 2560)
     NINFER_BF16_DECODE(1024, 2560)
     NINFER_BF16_DECODE(10240, 2048)
+    NINFER_BF16_DECODE(8192, 2048)
+    NINFER_BF16_DECODE(4096, 2048)
+    NINFER_BF16_DECODE(2048, 4096)
     NINFER_BF16_DECODE(2560, 12800)
     NINFER_BF16_DECODE(2560, 6144)
     NINFER_BF16_DECODE(640, 2560)
@@ -201,6 +243,7 @@ void launch_bf16_decode(const Tensor& x, const Weight& weight, Tensor& out, cuda
     NINFER_BF16_DECODE(2560, 640)
     NINFER_BF16_DECODE(2560, 2560)
     NINFER_BF16_DECODE(248320, 2560)
+    NINFER_BF16_DECODE(248320, 2048)
     NINFER_BF16_DECODE(117248, 2560)
 #undef NINFER_BF16_DECODE
     throw std::invalid_argument("bf16 linear decode: unsupported exact problem (n=" +

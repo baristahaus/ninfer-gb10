@@ -36,7 +36,12 @@ void until(F ready) {
 
 void run() {
     DeviceContext context;
-    UploadSlots uploads(context, 6, 2);
+    // The configurable-geometry UploadSlots takes the per-position embedding element count
+    // explicitly; this test keeps the fixed 16-head x 160-row PLE embedding (2560 elements,
+    // 5120 bytes per position) the expectations below were written against.
+    constexpr std::uint32_t kEmbeddingElements = 16 * 160;
+    constexpr std::size_t kEmbeddingBytes      = std::size_t(kEmbeddingElements) * 2;
+    UploadSlots uploads(context, kEmbeddingElements, 6, 2);
     DeviceBuffer copied(context.device(), 6 * kEmbeddingBytes);
     std::vector<std::uint16_t> actual(6 * kEmbeddingElements);
     auto input = [&](Ticket ticket, std::uint32_t tokens, std::uint32_t batch) {

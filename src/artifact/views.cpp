@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <execinfo.h>
 #include "artifact/views.h"
 
 namespace ninfer::artifact {
@@ -24,7 +25,22 @@ WeightView bind_view(const ParameterReference& reference, const MaterializedArti
         out.parts.push_back({&parent, part.begin, part.end});
     }
     if (!reference.tiered && covered != weight_element_count(out.shape)) {
-        throw ArtifactError(reference.name + ": materialized coverage differs from logical shape");
+        std::string shape_text;
+        for (const auto extent : out.shape) {
+            shape_text += " " + std::to_string(extent);
+        }
+        void* frames[12];
+        const int frame_count = backtrace(frames, 12);
+        char** symbols        = backtrace_symbols(frames, frame_count);
+        std::string trace;
+        for (int i = 2; i < frame_count && i < 8; ++i) {
+            trace += std::string(" | ") + symbols[i];
+        }
+        free(symbols);
+        throw ArtifactError(reference.name + ": materialized coverage differs from logical shape" +
+                            " (covered " + std::to_string(covered) + " of" + shape_text +
+                            ", " + std::to_string(reference.binding.parts.size()) +
+                            " parts)" + trace);
     }
     return out;
 }

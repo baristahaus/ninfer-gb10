@@ -22,7 +22,13 @@ const std::array kShapes{&kFp8N14336K5120, &kFp8N16384K5120, &kFp8N34816K5120, &
                          &kFp8N5120K3072, &kFp8N5120K8704,
                          // The width-1 presentations: the GDN input projection's two parents, the
                          // attention key/value roles, and the dense MLP's two roles.
-                         &kFp8N10240K5120, &kFp8N6144K5120, &kFp8N1024K5120, &kFp8N17408K5120};
+                         &kFp8N10240K5120, &kFp8N6144K5120, &kFp8N1024K5120, &kFp8N17408K5120,
+                         // The 2048-hidden package's vocabulary head. Appended last for the
+                         // same first-match reason as the entries above.
+                         &kFp8N248320K2048,
+                         // The Qwen4-35B-A3B HyperConnection up projection, appended for the
+                         // same first-match reason as the entries above.
+                         &kFp8ProjN8192K256};
 
 // A refused shape's FULL descriptor, not just n and k. n and k do not identify the weight: a fused
 // consumer and a repack gather can both present a shape that no binding in the artifact declares,

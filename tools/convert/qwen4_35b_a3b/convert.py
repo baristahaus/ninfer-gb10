@@ -58,6 +58,12 @@ RECIPE_IDS = {
 SOURCE_REPOSITORY = "Qwen/Qwen4-35B-A3B"
 NVFP4_REPOSITORY = "RadixArk/Qwen4-35B-A3B-NVFP4"
 
+# SP-4 tiering: the resident device footprint the smoke gate plans against
+# (NINFER_VRAM_BUDGET_MIB=24000), with slack for the CUDA context and decode
+# workspace that the demand accounting does not include.
+DEVICE_BUDGET_MIB = 24_000
+TIER_HEADROOM_MIB = 512
+
 _TEXT = "model.language_model."
 _LAYERS = _TEXT + "layers."
 _PLE_PREFIX = f"{_LAYERS}{inventory.PLE_LAYER}.ple.ple_embedding."
@@ -518,6 +524,50 @@ def _payload(
     return encode_direct(tensor, spec.format)
 
 
+def expert_tier_plan(objects, budget_mib: int = DEVICE_BUDGET_MIB) -> dict | None:
+    """The SP-4 hot/warm expert split sized for the device budget, or None.
+
+    Device-resident demand = every object payload except the file-backed PLE
+    table and the tiered expert banks. Warm experts (pinned host) per bank are
+    the minimum that brings the resident footprint under
+    ``budget_mib - TIER_HEADROOM_MIB``; the hot experts are the positional
+    prefix, identical across layers so each layer's paired banks carry the same
+    slot count for the adaptive cache tail.
+    """
+    gate_up = [
+        o for o in objects
+        if o.id.endswith(".mlp.experts.gate_up") and o.format == inventory.Q8
+    ]
+    down = [
+        o for o in objects
+        if o.id.endswith(".mlp.experts.down") and o.format == inventory.Q8
+    ]
+    if len(gate_up) != len(inventory.LAYERS) or len(down) != len(inventory.LAYERS):
+        return None
+    tiered_bytes = sum(o.bytes for o in gate_up + down)
+    ple_bytes = sum(o.bytes for o in objects if o.id == _PLE_TABLE)
+    resident = sum(o.bytes for o in objects) - ple_bytes - tiered_bytes
+    per_expert_layer = tiered_bytes // (len(gate_up) * inventory.EXPERTS)
+    budget = (budget_mib - TIER_HEADROOM_MIB) << 20
+    hot = min((budget - resident) // (len(gate_up) * per_expert_layer), inventory.EXPERTS - 1)
+    hot = max(hot, 1)
+    warm = inventory.EXPERTS - hot
+    banks = []
+    for bank in gate_up + down:
+        rows_per_expert = bank.shape[0] // inventory.EXPERTS if len(bank.shape) == 2 else bank.shape[1]
+        banks.append(
+            {
+                "object": bank.id,
+                "experts": inventory.EXPERTS,
+                "rows_per_expert": rows_per_expert,
+                "hot": list(range(hot)),
+                "warm": list(range(hot, inventory.EXPERTS)),
+                "cold": [],
+            }
+        )
+    return {"version": 1, "banks": banks}
+
+
 def convert(
     model_dir: str | Path,
     nvfp4_dir: str | Path | None,
@@ -564,13 +614,24 @@ def convert(
         specs.extend(inventory.text_specs(moe))
         objects = plan_objects(specs)
         description = descriptor.describe([o.to_json() for o in objects])
+        tier_plan = expert_tier_plan(objects) if moe == "q8" else None
+        metadata = {"name": inventory.MODEL_ID}
+        if tier_plan is not None:
+            metadata["tier_plan"] = tier_plan
+            hot_count = len(tier_plan["banks"][0]["hot"])
+            tier_summary = (
+                f"SP-4 hot/warm split: hot experts [0, {hot_count}) on device, "
+                f"warm [{hot_count}, {inventory.EXPERTS}) pinned host, per bank, "
+                f"identical across layers; budget {DEVICE_BUDGET_MIB} MiB with "
+                f"{TIER_HEADROOM_MIB} MiB headroom"
+            )
 
         output.parent.mkdir(parents=True, exist_ok=True)
         with ArtifactWriter(
             output,
             specs,
             **description,
-            metadata={"name": inventory.MODEL_ID},
+            metadata=metadata,
             provenance={
                 "source": SOURCE_REPOSITORY,
                 "nvfp4_source": NVFP4_REPOSITORY if moe == "nvfp4" else None,
@@ -584,6 +645,7 @@ def convert(
                 "ple_object_divisor": struct.unpack("<f", divisor)[0],
                 "convolution_order": "tap_channel",
                 "gdn_control_dtype": "fp32 expansion of the BF16 checkpoint words",
+                **({"tier_plan": tier_summary} if tier_plan else {}),
             },
             max_file_bytes=max_file_bytes,
         ) as writer:
@@ -614,6 +676,7 @@ def convert(
         "nvfp4_source_dtype_counts": nvfp4_counts,
         "ple_object_divisor": struct.unpack("<f", divisor)[0],
         "ple_payload_bytes": ple_bytes,
+        "tier_plan": tier_summary if tier_plan else None,
         "objects": {"count": len(objects), "payload_bytes": sum(o.bytes for o in objects)},
         "file_bytes": file_bytes,
         "elapsed_seconds": time.perf_counter() - started,

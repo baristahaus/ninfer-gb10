@@ -264,6 +264,55 @@ def test_ple_table_payload_pads_tail_pages(tmp_path, monkeypatch):
     assert payload[-4:] == divisor
 
 
+def test_expert_tier_plan_sizes_device_footprint():
+    from tools.annotate_tier_plan import build_tier_plan
+
+    specs = [inventory.TensorSpec(s.id, s.shape, s.format, s.layout)
+             for s in inventory.text_specs("q8")]
+    objects = plan_objects(specs)
+    plan = convert.expert_tier_plan(objects, convert.DEVICE_BUDGET_MIB)
+    assert plan is not None and plan["version"] == 1
+    assert len(plan["banks"]) == 2 * len(inventory.LAYERS)
+    hot = plan["banks"][0]["hot"]
+    warm = plan["banks"][0]["warm"]
+    assert hot == list(range(len(hot))) and warm == list(range(len(hot), inventory.EXPERTS))
+    for bank in plan["banks"]:
+        assert bank["experts"] == inventory.EXPERTS
+        expected_rows = 1024 if bank["object"].endswith("gate_up") else 2048
+        assert bank["rows_per_expert"] == expected_rows
+        assert bank["hot"] == hot and bank["warm"] == warm and bank["cold"] == []
+    # The plan is accepted by the repo's own tier-plan validator (which consumes the
+    # nested "tiers" input form and emits the flat hot/warm/cold form).
+    nested = {
+        "version": 1,
+        "banks": [
+            {**bank, "tiers": {"hot": bank["hot"], "warm": bank["warm"], "cold": []}}
+            for bank in plan["banks"]
+        ],
+    }
+    assert build_tier_plan(nested) == plan
+    # Device footprint with this split: resident + hot expert mass per the plan's
+    # own arithmetic stays inside the budget.
+    tiered_bytes = sum(
+        o.bytes for o in objects if o.id.endswith((".mlp.experts.gate_up", ".mlp.experts.down"))
+    )
+    ple_bytes = sum(o.bytes for o in objects if o.id == convert._PLE_TABLE)
+    resident = sum(o.bytes for o in objects) - ple_bytes - tiered_bytes
+    per_expert_layer = tiered_bytes // (len(inventory.LAYERS) * inventory.EXPERTS)
+    device = resident + len(inventory.LAYERS) * len(hot) * per_expert_layer
+    assert device <= (convert.DEVICE_BUDGET_MIB - convert.TIER_HEADROOM_MIB) << 20
+    assert len(hot) < inventory.EXPERTS  # a warm tier must exist for the binder
+
+
+def test_expert_tier_plan_absent_for_nvfp4_and_odd_geometries():
+    nvfp4_objects = plan_objects(
+        [inventory.TensorSpec(s.id, s.shape, s.format, s.layout)
+         for s in inventory.text_specs("nvfp4")]
+    )
+    assert convert.expert_tier_plan(nvfp4_objects) is None
+    assert convert.expert_tier_plan([]) is None
+
+
 def test_frontend_resources_from_tokenizer_compat(tmp_path):
     model = tmp_path / "model"
     compat = model / "tokenizer-compat"

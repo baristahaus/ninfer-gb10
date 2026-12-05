@@ -4,20 +4,20 @@ This is the 35B sibling of ``tools/convert/qwen3_8_flash_next_125b_a6b/convert.p
 The checkpoint's numerical words are retained: BF16 projections and HyperConnection
 weights are copied directly, channel-wise convolution kernels are transposed to
 NInfer's channel-fast runtime layout, the GDN control words become exact FP32
-expansions, the ModelOpt NVFP4 expert banks are rearranged into NInfer's closed
-expert-bank layout without dequantizing or requantizing them, and the PLE table is
-encoded once as NF4 group-16 rows in complete 4 KiB pages.
+expansions, and the PLE table is encoded once as NF4 group-16 rows in complete
+4 KiB pages.
 
-Two sources are consumed:
+The routed experts come in two modes (``--moe``):
 
-* ``--model``  the BF16 ``Qwen/Qwen4-35B-A3B`` checkpoint (everything but the routed
-  experts, plus the frontend resources and the PLE hash controls);
-* ``--nvfp4``  a ModelOpt NVFP4 export of the same checkpoint (the routed expert banks).
-
-The expert route is the A16 family route: each bank object carries its per-expert
-weight divisors (``RN_FP32(1 / weight_scale_2)``) in the layout's trailing plane and
-one ``..._input_divisors`` object (``RN_FP32(1 / input_scale)``) for the activation
-route, exactly as the 125B artifact does.
+* ``q8`` (default)  the native ``ops::sparse_moe`` route: the checkpoint's fused
+  BF16 banks (``mlp.experts.{gate_up,down}_proj``) are quantized to Q8_G32_FP16
+  row-split banks — ``experts.gate_up`` [256*1024, 2048] and ``experts.down``
+  [256*2048, 512] — matching the ``h2048_i512_e256_k8`` shape policy. Only the
+  BF16 checkpoint is consumed.
+* ``nvfp4``  the ModelOpt NVFP4 export: each per-projection bank is rearranged
+  into the closed expert-bank layout without dequantizing, plus per-expert
+  FP32 weight divisors and one ``..._input_divisors`` object per role (the A4
+  route, exactly as the 125B artifact does).
 """
 
 from __future__ import annotations
@@ -36,20 +36,33 @@ import torch
 from tools.artifact.codecs.direct import encode_direct
 from tools.artifact.codecs.nf4 import divisor_word, nf4_rows
 from tools.artifact.codecs.nvfp4 import swizzle_nvfp4_scales
+from tools.artifact.codecs.row_split import encode_row_split
 from tools.artifact.layouts import encoded_size, row_paged_geometry
 from tools.artifact.reader import Artifact
 from tools.artifact.schema import ResourceSpec, plan_objects
 from tools.artifact.writer import ArtifactWriter
-from tools.convert.quantization.groupwise import pick_device
+from tools.convert.quantization.groupwise import pick_device, quantize_matrix
 from tools.convert.quantization.stored_scale import quantize_stored_scale
 from tools.convert.sources.safetensors import SafetensorsSource, TensorInfo
 
 from . import descriptor, inventory
 
-OUTPUT_BASENAME = "qwen4_35b_a3b_q38fn.ninfer"
-RECIPE_ID = "qwen4_35b_a3b_q38fn_nvfp4_a16-v3"
+OUTPUT_BASENAMES = {
+    "q8": "qwen4_35b_a3b_q38fn_q8.ninfer",
+    "nvfp4": "qwen4_35b_a3b_q38fn.ninfer",
+}
+RECIPE_IDS = {
+    "q8": "qwen4_35b_a3b_q38fn_q8_a16-v3",
+    "nvfp4": "qwen4_35b_a3b_q38fn_nvfp4_a16-v3",
+}
 SOURCE_REPOSITORY = "Qwen/Qwen4-35B-A3B"
 NVFP4_REPOSITORY = "RadixArk/Qwen4-35B-A3B-NVFP4"
+
+# SP-4 tiering: the resident device footprint the smoke gate plans against
+# (NINFER_VRAM_BUDGET_MIB=24000), with slack for the CUDA context and decode
+# workspace that the demand accounting does not include.
+DEVICE_BUDGET_MIB = 24_000
+TIER_HEADROOM_MIB = 512
 
 _TEXT = "model.language_model."
 _LAYERS = _TEXT + "layers."
@@ -121,7 +134,7 @@ def _ple_shard_name(row: int) -> tuple[str, int]:
     return _PLE_SHARDS[shard], local
 
 
-def _direct_source_specs() -> tuple[inventory.TensorSpec, ...]:
+def _direct_source_specs(moe: str = "q8") -> tuple[inventory.TensorSpec, ...]:
     banks = {
         _bank_name(layer, role)
         for layer in inventory.LAYERS
@@ -129,19 +142,32 @@ def _direct_source_specs() -> tuple[inventory.TensorSpec, ...]:
     }
     return tuple(
         spec
-        for spec in inventory.TENSOR_SPECS
+        for spec in inventory.text_specs(moe)
         if spec.id not in banks and spec.id != _PLE_TABLE
     )
 
 
-def base_signatures() -> dict[str, tuple[tuple[int, ...], str]]:
+def q8_source_signatures() -> dict[str, tuple[tuple[int, ...], str]]:
+    """The fused BF16 expert banks the native q8 route quantizes, per layer."""
+    return {
+        f"{_LAYERS}{layer}.mlp.experts.gate_up_proj":
+            ((inventory.EXPERTS, 2 * inventory.EXPERT_INTERMEDIATE, inventory.HIDDEN), "BF16")
+        for layer in inventory.LAYERS
+    } | {
+        f"{_LAYERS}{layer}.mlp.experts.down_proj":
+            ((inventory.EXPERTS, inventory.HIDDEN, inventory.EXPERT_INTERMEDIATE), "BF16")
+        for layer in inventory.LAYERS
+    }
+
+
+def base_signatures(moe: str = "q8") -> dict[str, tuple[tuple[int, ...], str]]:
     """Exact source signatures the BF16 checkpoint must provide for every direct object.
 
     The FP32 objects and the transposed convolutions keep their checkpoint dtype
     and natural (channel-major, single-channel) kernel shape.
     """
     expected: dict[str, tuple[tuple[int, ...], str]] = {}
-    for spec in _direct_source_specs():
+    for spec in _direct_source_specs(moe):
         if spec.id in _CONVOLUTIONS:
             taps, channels = spec.shape
             expected[spec.id] = ((channels, 1, taps), "BF16")
@@ -151,6 +177,8 @@ def base_signatures() -> dict[str, tuple[tuple[int, ...], str]]:
         expected[name] = ((inventory.PLE_ROWS_PER_SHARD, inventory.PLE_WIDTH), "BF16")
     for name, rows in zip(_PLE_HASH, inventory.PLE_HASH_ROWS):
         expected[name] = ((rows,), "I64")
+    if moe == "q8":
+        expected.update(q8_source_signatures())
     return expected
 
 
@@ -442,19 +470,45 @@ def ple_table_payload(
     yield divisor_word(divisor)
 
 
+def q8_bank_payload(base: SafetensorsSource, layer: int, role: str, spec, device) -> bytes:
+    """One fused BF16 checkpoint bank quantized to Q8_G32_FP16 row-split."""
+    source = f"{_LAYERS}{layer}.mlp.experts.{role}_proj"
+    tensor = read_tensor(base, source)
+    if tensor.dtype != torch.bfloat16:
+        raise ValueError(f"{source}: fused bank must be BF16")
+    natural = (
+        (inventory.EXPERTS, 2 * inventory.EXPERT_INTERMEDIATE, inventory.HIDDEN)
+        if role == "gate_up"
+        else (inventory.EXPERTS, inventory.HIDDEN, inventory.EXPERT_INTERMEDIATE)
+    )
+    if tuple(tensor.shape) != natural:
+        raise ValueError(f"{source}: fused bank shape {tuple(tensor.shape)} != {natural}")
+    matrix = tensor.reshape(spec.shape)
+    quantized = quantize_matrix(matrix, spec.format, device=device)
+    return encode_row_split(quantized.codes, quantized.scales, spec.format, spec.shape)
+
+
 def _payload(
     spec,
     base: SafetensorsSource,
     experts: SafetensorsSource,
     ple: Iterable[bytes],
+    moe: str = "q8",
+    device: torch.device | None = None,
 ) -> bytes | Iterable[bytes]:
-    role = _source_role(spec.id)
-    if role is not None:
-        layer = int(spec.id.removeprefix(_LAYERS).split(".", 1)[0])
-        return expert_bank_payload(experts, layer, role)
-    if spec.id.endswith("_input_divisors"):
-        layer = int(spec.id.removeprefix(_LAYERS).split(".", 1)[0])
-        return input_divisors(experts, layer, "gate_up" if "gate_up" in spec.id else "down")
+    if moe == "nvfp4":
+        role = _source_role(spec.id)
+        if role is not None:
+            layer = int(spec.id.removeprefix(_LAYERS).split(".", 1)[0])
+            return expert_bank_payload(experts, layer, role)
+        if spec.id.endswith("_input_divisors"):
+            layer = int(spec.id.removeprefix(_LAYERS).split(".", 1)[0])
+            return input_divisors(experts, layer, "gate_up" if "gate_up" in spec.id else "down")
+    else:
+        role = _source_role(spec.id)
+        if role is not None:
+            layer = int(spec.id.removeprefix(_LAYERS).split(".", 1)[0])
+            return q8_bank_payload(base, layer, role, spec, device)
     if spec.id == _PLE_TABLE:
         return ple
     tensor = read_tensor(base, spec.id)
@@ -470,84 +524,151 @@ def _payload(
     return encode_direct(tensor, spec.format)
 
 
+def expert_tier_plan(objects, budget_mib: int = DEVICE_BUDGET_MIB) -> dict | None:
+    """The SP-4 hot/warm expert split sized for the device budget, or None.
+
+    Device-resident demand = every object payload except the file-backed PLE
+    table and the tiered expert banks. Warm experts (pinned host) per bank are
+    the minimum that brings the resident footprint under
+    ``budget_mib - TIER_HEADROOM_MIB``; the hot experts are the positional
+    prefix, identical across layers so each layer's paired banks carry the same
+    slot count for the adaptive cache tail.
+    """
+    gate_up = [
+        o for o in objects
+        if o.id.endswith(".mlp.experts.gate_up") and o.format == inventory.Q8
+    ]
+    down = [
+        o for o in objects
+        if o.id.endswith(".mlp.experts.down") and o.format == inventory.Q8
+    ]
+    if len(gate_up) != len(inventory.LAYERS) or len(down) != len(inventory.LAYERS):
+        return None
+    tiered_bytes = sum(o.bytes for o in gate_up + down)
+    ple_bytes = sum(o.bytes for o in objects if o.id == _PLE_TABLE)
+    resident = sum(o.bytes for o in objects) - ple_bytes - tiered_bytes
+    per_expert_layer = tiered_bytes // (len(gate_up) * inventory.EXPERTS)
+    budget = (budget_mib - TIER_HEADROOM_MIB) << 20
+    hot = min((budget - resident) // (len(gate_up) * per_expert_layer), inventory.EXPERTS - 1)
+    hot = max(hot, 1)
+    warm = inventory.EXPERTS - hot
+    banks = []
+    for bank in gate_up + down:
+        rows_per_expert = bank.shape[0] // inventory.EXPERTS if len(bank.shape) == 2 else bank.shape[1]
+        banks.append(
+            {
+                "object": bank.id,
+                "experts": inventory.EXPERTS,
+                "rows_per_expert": rows_per_expert,
+                "hot": list(range(hot)),
+                "warm": list(range(hot, inventory.EXPERTS)),
+                "cold": [],
+            }
+        )
+    return {"version": 1, "banks": banks}
+
+
 def convert(
     model_dir: str | Path,
-    nvfp4_dir: str | Path,
+    nvfp4_dir: str | Path | None,
     out_path: str | Path,
     *,
+    moe: str = "q8",
     device: str | torch.device = "cuda",
     max_file_bytes: int = 32_000_000_000,
 ) -> Path:
+    if moe not in inventory.MOE_MODES:
+        raise ValueError(f"unknown MoE mode {moe!r}")
+    output_basename = OUTPUT_BASENAMES[moe]
+    recipe_id = RECIPE_IDS[moe]
     source = Path(model_dir)
-    quantized = Path(nvfp4_dir)
+    quantized = Path(nvfp4_dir) if nvfp4_dir is not None else None
     output = Path(out_path)
-    if output.name != OUTPUT_BASENAME:
-        raise ValueError(f"output basename must be {OUTPUT_BASENAME!r}")
+    if output.name != output_basename:
+        raise ValueError(f"output basename must be {output_basename!r}")
     started = time.perf_counter()
     resolved_device = pick_device(device)
     config_summary = _validate_config(source)
     resource_map = frontend_resources(source)
     started_resources = time.perf_counter()
 
+    object_specs = inventory.object_specs(moe)
     specs: list[ResourceSpec] = [
         ResourceSpec(name, len(data)) for name, data in resource_map.items()
     ]
-    with SafetensorsSource(source) as base, SafetensorsSource(quantized) as experts:
+    if quantized is None and moe != "q8":
+        raise ValueError(f"the {moe} route requires --nvfp4")
+    with SafetensorsSource(source) as base, (SafetensorsSource(quantized) if quantized else _NullSource()) as experts:
         hash_controls = ple_hash_controls(base)
         specs.append(ResourceSpec(inventory.PLE_HASH_CONTROL_RESOURCE, len(hash_controls)))
         resource_map[inventory.PLE_HASH_CONTROL_RESOURCE] = hash_controls
-        base_counts = validate_signatures(base, base_signatures())
-        nvfp4_counts = validate_signatures(experts, nvfp4_signatures())
+        base_counts = validate_signatures(base, base_signatures(moe))
+        nvfp4_counts = (
+            validate_signatures(experts, nvfp4_signatures()) if moe == "nvfp4" else {}
+        )
         divisor = divisor_word(
             struct.pack("<f", 448.0 / ple_table_amax(base, resolved_device))
         )
-        table = next(spec for spec in inventory.TENSOR_SPECS if spec.id == _PLE_TABLE)
+        table = next(spec for spec in inventory.text_specs(moe) if spec.id == _PLE_TABLE)
         ple_bytes = encoded_size(table.layout, table.format, table.shape)
-        specs.extend(inventory.TENSOR_SPECS)
+        specs.extend(inventory.text_specs(moe))
         objects = plan_objects(specs)
         description = descriptor.describe([o.to_json() for o in objects])
+        tier_plan = expert_tier_plan(objects) if moe == "q8" else None
+        metadata = {"name": inventory.MODEL_ID}
+        if tier_plan is not None:
+            metadata["tier_plan"] = tier_plan
+            hot_count = len(tier_plan["banks"][0]["hot"])
+            tier_summary = (
+                f"SP-4 hot/warm split: hot experts [0, {hot_count}) on device, "
+                f"warm [{hot_count}, {inventory.EXPERTS}) pinned host, per bank, "
+                f"identical across layers; budget {DEVICE_BUDGET_MIB} MiB with "
+                f"{TIER_HEADROOM_MIB} MiB headroom"
+            )
 
         output.parent.mkdir(parents=True, exist_ok=True)
         with ArtifactWriter(
             output,
             specs,
             **description,
-            metadata={"name": inventory.MODEL_ID},
+            metadata=metadata,
             provenance={
                 "source": SOURCE_REPOSITORY,
-                "nvfp4_source": NVFP4_REPOSITORY,
-                "recipe": RECIPE_ID,
-                "nvfp4": "preserve_codes_scales; RN_FP32(1/multiplier) divisors",
+                "nvfp4_source": NVFP4_REPOSITORY if moe == "nvfp4" else None,
+                "recipe": recipe_id,
+                "moe": (
+                    "q8_g32_fp16 row-split banks from the fused BF16 checkpoint banks"
+                    if moe == "q8"
+                    else "preserve_codes_scales; RN_FP32(1/multiplier) divisors"
+                ),
                 "ple_encoding": "nf4_g16_e4m3fn stored-scale MSE, one object divisor",
                 "ple_object_divisor": struct.unpack("<f", divisor)[0],
                 "convolution_order": "tap_channel",
                 "gdn_control_dtype": "fp32 expansion of the BF16 checkpoint words",
+                **({"tier_plan": tier_summary} if tier_plan else {}),
             },
             max_file_bytes=max_file_bytes,
         ) as writer:
             ple = ple_table_payload(base, resolved_device, divisor)
-            for index, spec in enumerate(inventory.OBJECT_SPECS, start=1):
+            for index, spec in enumerate(object_specs, start=1):
                 payload = (
                     resource_map[spec]
                     if isinstance(spec, str)
-                    else _payload(spec, base, experts, ple)
+                    else _payload(spec, base, experts, ple, moe, resolved_device)
                 )
                 writer.write_object(spec if isinstance(spec, str) else spec.id, payload)
-                print(
-                    f"[{index}/{len(inventory.OBJECT_SPECS)}] "
-                    f"{spec if isinstance(spec, str) else spec.id}",
-                    flush=True,
-                )
+                print(f"[{index}/{len(object_specs)}] {spec if isinstance(spec, str) else spec.id}", flush=True)
         with Artifact(output) as artifact:
             file_bytes = artifact.file_bytes
 
     report = {
         "identity": {"model_id": inventory.MODEL_ID, "weights_id": inventory.WEIGHTS_ID},
         "target_key": inventory.TARGET_KEY,
-        "recipe_id": RECIPE_ID,
+        "recipe_id": recipe_id,
+        "moe_mode": moe,
         "sources": {
             "base": {"repository": SOURCE_REPOSITORY, "path": str(source.resolve())},
-            "nvfp4": {"repository": NVFP4_REPOSITORY, "path": str(quantized.resolve())},
+            "nvfp4": {"repository": NVFP4_REPOSITORY, "path": str(quantized.resolve())} if quantized else None,
         },
         "output": str(output.resolve()),
         "config_summary": config_summary,
@@ -555,6 +676,7 @@ def convert(
         "nvfp4_source_dtype_counts": nvfp4_counts,
         "ple_object_divisor": struct.unpack("<f", divisor)[0],
         "ple_payload_bytes": ple_bytes,
+        "tier_plan": tier_summary if tier_plan else None,
         "objects": {"count": len(objects), "payload_bytes": sum(o.bytes for o in objects)},
         "file_bytes": file_bytes,
         "elapsed_seconds": time.perf_counter() - started,
@@ -569,11 +691,22 @@ def convert(
     return report_path
 
 
+class _NullSource:
+    """Context manager standing in for the unused NVFP4 source on the q8 route."""
+
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *exception):
+        return False
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, type=Path, help="BF16 Qwen4-35B-A3B checkpoint")
-    parser.add_argument("--nvfp4", required=True, type=Path, help="ModelOpt NVFP4 expert source")
+    parser.add_argument("--nvfp4", type=Path, help="ModelOpt NVFP4 expert source (nvfp4 mode only)")
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--moe", default="q8", choices=inventory.MOE_MODES)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--max-file-bytes", type=int, default=32_000_000_000)
     args = parser.parse_args(argv)
@@ -581,6 +714,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         args.model,
         args.nvfp4,
         args.out,
+        moe=args.moe,
         device=args.device,
         max_file_bytes=args.max_file_bytes,
     )

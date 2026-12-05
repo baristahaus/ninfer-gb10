@@ -26,10 +26,16 @@ BF16 = "bf16"
 FP32 = "fp32"
 NF4 = "nf4_g16_e4m3fn"
 NVFP4 = "nvfp4"
+Q8 = "q8_g32_fp16"
 I32 = "int32"
 CONTIGUOUS = "contiguous_le_v1"
+ROW_SPLIT = "row_split_k128_v1"
 EXPERT_NVFP4 = "expert_block_scale_k16_m128x4_v1"
 ROW_PAGED = "row_paged_g16_4k_v1"
+
+# Routed-expert emission: "q8" (the native ops::sparse_moe route, default) or "nvfp4"
+# (the frozen 125B-family bank layout, kept for the A4 route).
+MOE_MODES = ("q8", "nvfp4")
 
 # Text geometry (the HF ``text_config`` values this recipe accepts).
 HIDDEN = 2048
@@ -156,31 +162,55 @@ def _ple(prefix: str) -> tuple[TensorSpec, ...]:
     )
 
 
-def _moe(prefix: str) -> tuple[TensorSpec, ...]:
+def _routed_banks(prefix: str, moe: str) -> tuple[TensorSpec, ...]:
+    if moe == "nvfp4":
+        return (
+            TensorSpec(
+                prefix + "experts.gate_up",
+                (EXPERTS, 2 * EXPERT_INTERMEDIATE, HIDDEN),
+                NVFP4,
+                EXPERT_NVFP4,
+            ),
+            direct(prefix + "experts.gate_up_input_divisors", (EXPERTS,), FP32),
+            TensorSpec(
+                prefix + "experts.down",
+                (EXPERTS, HIDDEN, EXPERT_INTERMEDIATE),
+                NVFP4,
+                EXPERT_NVFP4,
+            ),
+            direct(prefix + "experts.down_input_divisors", (EXPERTS,), FP32),
+        )
+    # The native sparse_moe route admits flat row-split Q8_G32_FP16 banks:
+    # routed_gate_up [experts * 2 * intermediate, hidden], routed_down
+    # [experts * hidden, intermediate], group 32, fp16 scales.
+    return (
+        TensorSpec(
+            prefix + "experts.gate_up",
+            (EXPERTS * 2 * EXPERT_INTERMEDIATE, HIDDEN),
+            Q8,
+            ROW_SPLIT,
+        ),
+        TensorSpec(
+            prefix + "experts.down",
+            (EXPERTS * HIDDEN, EXPERT_INTERMEDIATE),
+            Q8,
+            ROW_SPLIT,
+        ),
+    )
+
+
+def _moe(prefix: str, moe: str = "q8") -> tuple[TensorSpec, ...]:
     return (
         direct(prefix + "gate.weight", (EXPERTS, HIDDEN)),
         direct(prefix + "shared_expert.gate_proj.weight", (SHARED_INTERMEDIATE, HIDDEN)),
         direct(prefix + "shared_expert.up_proj.weight", (SHARED_INTERMEDIATE, HIDDEN)),
         direct(prefix + "shared_expert.down_proj.weight", (HIDDEN, SHARED_INTERMEDIATE)),
         direct(prefix + "shared_expert_gate.weight", (1, HIDDEN)),
-        TensorSpec(
-            prefix + "experts.gate_up",
-            (EXPERTS, 2 * EXPERT_INTERMEDIATE, HIDDEN),
-            NVFP4,
-            EXPERT_NVFP4,
-        ),
-        direct(prefix + "experts.gate_up_input_divisors", (EXPERTS,), FP32),
-        TensorSpec(
-            prefix + "experts.down",
-            (EXPERTS, HIDDEN, EXPERT_INTERMEDIATE),
-            NVFP4,
-            EXPERT_NVFP4,
-        ),
-        direct(prefix + "experts.down_input_divisors", (EXPERTS,), FP32),
+        *_routed_banks(prefix, moe),
     )
 
 
-def _text_specs() -> tuple[TensorSpec, ...]:
+def _text_specs(moe: str = "q8") -> tuple[TensorSpec, ...]:
     specs: list[TensorSpec] = [
         direct("model.language_model.embed_tokens.weight", (VOCABULARY, HIDDEN))
     ]
@@ -194,7 +224,7 @@ def _text_specs() -> tuple[TensorSpec, ...]:
         if layer == PLE_LAYER:
             specs.extend(_ple(prefix + "ple."))
         specs.extend(_hyperconnection(prefix + "mlp_hyper_connection.", inject=True))
-        specs.extend(_moe(prefix + "mlp."))
+        specs.extend(_moe(prefix + "mlp.", moe))
     specs.extend(
         _hyperconnection("model.language_model.hyper_connection_mixer.", inject=False)
     )
@@ -202,11 +232,19 @@ def _text_specs() -> tuple[TensorSpec, ...]:
     return tuple(specs)
 
 
-TEXT_TENSOR_SPECS = _text_specs()
+def text_specs(moe: str = "q8") -> tuple[TensorSpec, ...]:
+    if moe not in MOE_MODES:
+        raise ValueError(f"unknown MoE mode {moe!r}")
+    return _text_specs(moe)
+
+
+def object_specs(moe: str = "q8") -> tuple[str | TensorSpec, ...]:
+    return RESOURCE_SPECS + (PLE_HASH_CONTROL_RESOURCE,) + text_specs(moe)
+
+
+TEXT_TENSOR_SPECS = _text_specs("q8")
 TENSOR_SPECS = TEXT_TENSOR_SPECS
-OBJECT_SPECS: tuple[str | TensorSpec, ...] = (
-    RESOURCE_SPECS + (PLE_HASH_CONTROL_RESOURCE,) + TENSOR_SPECS
-)
+OBJECT_SPECS: tuple[str | TensorSpec, ...] = object_specs("q8")
 
 __all__ = [
     "EXPERTS",

@@ -151,6 +151,8 @@ public:
     [[nodiscard]] RenderedChat render(const std::vector<ChatMessage>& messages,
                                       ChatRenderOptions options = {}) const;
 
+    [[nodiscard]] ChatTemplateSemantics semantics() const { return semantics_; }
+
 private:
     explicit CompiledChatTemplate(ChatTemplateSemantics semantics) noexcept
         : semantics_(semantics) {}

@@ -72,6 +72,8 @@ void launch_bf16_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStr
     NINFER_BF16_MMA(8192, 2048)
     NINFER_BF16_MMA(4096, 2048)
     NINFER_BF16_MMA(2048, 4096)
+    // The Qwen4-35B-A3B PLE value projection.
+    NINFER_BF16_MMA(2048, 2048)
     NINFER_BF16_MMA(2560, 12800)
     NINFER_BF16_MMA(2560, 6144)
     NINFER_BF16_MMA(640, 2560)

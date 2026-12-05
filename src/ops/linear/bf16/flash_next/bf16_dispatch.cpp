@@ -20,6 +20,8 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
         // The Qwen4-35B-A3B GDN block: 8192-channel input convolution projection, 4096-row
         // output gate, and the 2048-row block output projection.
         (n == 8192 && k == 2048) || (n == 4096 && k == 2048) || (n == 2048 && k == 4096) ||
+        // The Qwen4-35B-A3B PLE value projection.
+        (n == 2048 && k == 2048) ||
         // The Qwen4-35B-A3B vocabulary head and the shared 125B/35B tail shapes.
         (n == 248320 && k == 2048) || (n == 2560 && k == 6144) ||
         (n == 640 && k == 2560) || (n == 10240 && k == 2560) || (n == 6144 && k == 2560) ||
@@ -42,6 +44,9 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
                        n == 17408 || n == 34816 || n == 14336)) ||
         (n == 5120 && k == 17408);
     if (dense_route_problem) { return launch_bf16_mma; }
+    // The Qwen4-35B PLE value projection (2048x2048) has no small-T or decode instantiation;
+    // the MMA GEMM serves every T, mirroring the dense-route problems above.
+    if (n == 2048 && k == 2048) { return launch_bf16_mma; }
     if (t == 1) { return launch_bf16_decode; }
     if (flash_next_problem && t <= 16) { return launch_bf16_small_t; }
 

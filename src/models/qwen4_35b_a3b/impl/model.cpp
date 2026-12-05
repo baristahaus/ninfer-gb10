@@ -355,9 +355,9 @@ ops::FlashNextPleWeights ple(const PlePlan& plan, const artifact::MaterializedAr
             nvfp4_scale->copy_from_host(&one, sizeof one);
         }
         embedding_scale = Tensor(nvfp4_scale->data(), nvfp4_scale->device(), DType::BF16, {1});
-    } else {
-        embedding_scale = tensor(artifact, plan.embedding_scale, {1});
     }
+    // The NF4 disk route stages final BF16 words: the weights carry a null embedding scale
+    // (the leaf's BF16 branch contract), so the unbound plan reference stays untouched.
     return {
         .key_projection   = bf16(artifact, plan.key_projection, 8192, 2048),
         .value_projection = bf16(artifact, plan.value_projection, 2048, 2048),

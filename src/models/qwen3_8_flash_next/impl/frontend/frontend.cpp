@@ -974,7 +974,19 @@ public:
             tokenizer->decode(encoded, qf::DecodeOptions{.skip_special_tokens = false});
         const std::string presented =
             tokenizer->decode(encoded, qf::DecodeOptions{.skip_special_tokens = true});
-        if (exact != kThinkingControl || presented.find(kThinkClose) == std::string::npos) {
+        // Qwen4's tokenizer ships the think tags as special tokens, which the presentation
+        // decode intentionally skips; the presented-close requirement only applies when the
+        // tags present as ordinary text (the Qwen3.8 tokenizer's representation).
+        bool think_close_presents = presented.find(kThinkClose) != std::string::npos;
+        if (!think_close_presents) {
+            for (const TokenId token : tokenizer->encode(kThinkClose)) {
+                if (tokenizer->is_special_token(token)) {
+                    think_close_presents = true;
+                    break;
+                }
+            }
+        }
+        if (exact != kThinkingControl || !think_close_presents) {
             throw std::invalid_argument(
                 "Qwen tokenizer cannot present the canonical thinking control suffix");
         }

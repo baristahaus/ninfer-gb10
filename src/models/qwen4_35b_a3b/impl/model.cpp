@@ -306,12 +306,13 @@ MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifa
         }
         const auto& hot   = artifact.device_parent(object);
         const auto& warm  = artifact.host_parent(object);
-        const auto hot_experts =
-            hot.geometry.shape.front() / static_cast<std::uint64_t>(rows_per_expert);
+        // The warm mini-bank is the compacted warm count; the device one also carries the
+        // tier cache slots, so the hot count derives from the experts minus the warm.
         const auto warm_experts =
             warm.geometry.shape.front() / static_cast<std::uint64_t>(rows_per_expert);
+        const auto hot_experts = kExperts - warm_experts;
         const auto* state_base = static_cast<const std::uint32_t*>(state->data());
-        expert_residency = state_base;
+        expert_residency       = state_base;
         // The counters are the state buffer's second half; the kernels atomically arm them.
         expert_activations = const_cast<std::uint32_t*>(state_base) + kExperts;
         tiered_hot_experts = static_cast<std::uint32_t>(hot_experts);

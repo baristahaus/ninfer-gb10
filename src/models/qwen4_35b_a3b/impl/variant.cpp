@@ -382,15 +382,21 @@ void Variant::hyperconnection_mean(const Tensor& hyper, Tensor& out, cudaStream_
     ops::hyperconnection_mean(hyper, out, stream);
 }
 
-void Variant::hyperconnection_mix(const Tensor&, const ops::HyperConnectionWeights&, Tensor&,
-                                  Tensor*, MemoryArena&, cudaStream_t, ops::Bf16GemmContext*) {
-    pending_leaf("HyperConnection mix (h2048 norm_combine + FP8 mix)");
+void Variant::hyperconnection_mix(const Tensor& hyper, const ops::HyperConnectionWeights& weights,
+                                  Tensor& block_input, Tensor* injection, MemoryArena& workspace,
+                                  cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+    ops::hyperconnection_mix(hyper, weights, block_input, injection, workspace, stream,
+                             bf16_gemm);
 }
 
-void Variant::hyperconnection_combine_mix(Tensor&, const Tensor&, const Tensor&,
-                                          const ops::HyperConnectionWeights&, Tensor&, Tensor*,
-                                          MemoryArena&, cudaStream_t, ops::Bf16GemmContext*) {
-    pending_leaf("HyperConnection combine-mix (h2048 norm_combine + FP8 mix)");
+void Variant::hyperconnection_combine_mix(Tensor& hyper, const Tensor& previous_block_output,
+                                          const Tensor& previous_injection,
+                                          const ops::HyperConnectionWeights& weights,
+                                          Tensor& block_input, Tensor* injection,
+                                          MemoryArena& workspace, cudaStream_t stream,
+                                          ops::Bf16GemmContext* bf16_gemm) {
+    ops::hyperconnection_combine_mix(hyper, previous_block_output, previous_injection, weights,
+                                     block_input, injection, workspace, stream, bf16_gemm);
 }
 
 void Variant::hyperconnection_combine(Tensor& hyper, const Tensor& block_output,

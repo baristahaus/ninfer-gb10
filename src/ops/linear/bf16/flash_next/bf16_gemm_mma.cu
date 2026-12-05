@@ -58,6 +58,9 @@ void launch_bf16_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStr
 
 
     NINFER_BF16_MMA(320, 10240)
+    // The Qwen4-35B-A3B HyperConnection pair: [rank, hidden*4] and its transpose.
+    NINFER_BF16_MMA(256, 8192)
+    NINFER_BF16_MMA(8192, 256)
     NINFER_BF16_MMA(48, 2560)
     NINFER_BF16_MMA(10240, 320)
     NINFER_BF16_MMA(12288, 2560)

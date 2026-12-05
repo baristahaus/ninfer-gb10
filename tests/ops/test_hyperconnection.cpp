@@ -295,7 +295,8 @@ int run_geometry_rejection() {
     }, "1024");
     MemoryArena workspace(4096);
     ninfer::test::cuda_environment();
-    DeviceBuffer hyper(kStreams * 2048 * 2 * sizeof(std::uint16_t));
+    DeviceBuffer hyper(ninfer::test::cuda_environment().context.device(),
+                       kStreams * 2048 * 2 * sizeof(std::uint16_t));
     Tensor state(hyper.data(), ninfer::test::cuda_environment().context.device(), DType::BF16,
                  {kStreams * 1024, 2});
     ops::HyperConnectionWeights weights{};

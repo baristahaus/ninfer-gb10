@@ -49,21 +49,37 @@ void launch_geometry(const Tensor& x, const Weight& weight, Tensor& out, cudaStr
     CUDA_CHECK(cudaGetLastError());
 }
 
-} // namespace
-
-void launch_bf16_hc_down_silu_decode(const Tensor& x, const Weight& weight, Tensor& out,
-                                     cudaStream_t stream) {
-    using Geometry = Bf16GemvGeometry<320, 10240>;
+// The instantiated HyperConnection decode down-SiLU geometries, [rank, hidden*kStreams]:
+// (320, 10240) for the Qwen3.8 Flash-Next 125B-A6B state and (256, 8192) for Qwen4-35B-A3B.
+template <class Geometry>
+void launch_hc_down_silu_exact(const Tensor& x, const Weight& weight, Tensor& out,
+                               cudaStream_t stream) {
     using Schedule = Bf16LinearDecodeSchedule<Geometry>;
-    if (x.ne[1] != 1 || weight.n != Geometry::kOutputRows || weight.k != Geometry::kInputRows) {
-        throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: invalid exact problem");
-    }
     constexpr int kBlocks = Geometry::kOutputRows / Schedule::kRowsPerCta;
     const Bf16ContiguousOutput output{static_cast<__nv_bfloat16*>(out.data)};
     bf16_gemv_kernel<Geometry, Schedule><<<kBlocks, Schedule::kThreads, 0, stream>>>(
         static_cast<const __nv_bfloat16*>(x.data), static_cast<const __nv_bfloat16*>(weight.qdata),
         output, HcDownSiluEpilogue{});
     CUDA_CHECK(cudaGetLastError());
+}
+
+} // namespace
+
+void launch_bf16_hc_down_silu_decode(const Tensor& x, const Weight& weight, Tensor& out,
+                                     cudaStream_t stream) {
+    if (x.ne[1] != 1) {
+        throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: invalid exact problem");
+    }
+    if (weight.n == 320 && weight.k == 10240) {
+        return launch_hc_down_silu_exact<Bf16GemvGeometry<320, 10240>>(x, weight, out, stream);
+    }
+    if (weight.n == 256 && weight.k == 8192) {
+        return launch_hc_down_silu_exact<Bf16GemvGeometry<256, 8192>>(x, weight, out, stream);
+    }
+    throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: unsupported exact problem "
+                                "(n=" +
+                                std::to_string(weight.n) + ", k=" + std::to_string(weight.k) +
+                                "); this route has (320, 10240) and (256, 8192)");
 }
 
 void launch_bf16_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
@@ -187,6 +203,9 @@ void launch_bf16_decode(const Tensor& x, const Weight& weight, Tensor& out, cuda
 
     NINFER_BF16_DECODE(320, 10240)
     NINFER_BF16_DECODE(10240, 320)
+    // The Qwen4-35B-A3B HyperConnection pair: [rank, hidden*4] and its transpose.
+    NINFER_BF16_DECODE(256, 8192)
+    NINFER_BF16_DECODE(8192, 256)
     NINFER_BF16_DECODE(12288, 2560)
     NINFER_BF16_DECODE(512, 2560)
     NINFER_BF16_DECODE(128, 2560)

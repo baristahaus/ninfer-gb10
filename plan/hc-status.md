@@ -1,8 +1,11 @@
 # HyperConnection at 2048/256 — status
 
-Branch `w/hc`, commits `f7aa1f2c9` (launcher) and `af6088fb0` (h2048 gated-residual mix leaves).
-Worktree clean. Hardware/toolchain for all runs below: RTX 5090 (`sm_120a`), CUDA 13.4, build tree
-`build/w-ops` (Release, Ninja).
+Branch `w/hc`, commits `f7aa1f2c9` (launcher), `af6088fb0` (h2048 gated-residual mix leaves) and
+`b65cb9fb9` (geometry dispatch on the engine-side BF16/FP8 down/up projections). Worktree clean.
+Hardware/toolchain for all runs below: RTX 5090 (`sm_120a`), CUDA 13.4, build tree `build/w-ops`
+(Release, Ninja, `NINFER_BUILD_ENGINE=ON` — it was configured with the engine off, and the
+HyperConnection Op test is registered under the engine-gated test block, so it had to be enabled to
+build and run that test).
 
 ## What changed
 
@@ -61,28 +64,54 @@ for both geometries.
 |---|---|
 | `ninja -C build/w-ops -k 0` (whole configured tree, sm_120a) | builds; only `ninfer_host_timing_test`'s dependency-scan step fails (`src/core/nvtx.h` → `nvtx3/nvToolsExt.h` not on that target's include path). Pre-existing and unrelated to these commits. |
 | `build/w-ops/tests/ninfer_hyperconnection_math_test` | `hyperconnection math: ok` — shared elementwise math and the fused FP8 up-mix epilogue, at 2560/320 |
-| `build/w-ops/tests/ninfer_gated_residual_test` | `OK 529 cases, 0 skipped, 26.05 s` — every mix case generated for both `2560/320` and `2048/256`, against the suite's FP64 oracle |
+| `build/w-ops/tests/ninfer_gated_residual_test` | `OK 529 cases, 0 skipped, 27.19 s` — every mix case generated for both `2560/320` and `2048/256`, against the suite's FP64 oracle (run again after `b65cb9fb9`: 529 cases, 26.7 s and 27.2 s, unchanged) |
+| `build/w-ops/tests/ninfer_hyperconnection_test` | `OK HyperConnection` — the launcher's own suite: both geometries × BF16 and FP8 projections × T ∈ {1, 2, 3, 8, 9, 16, 20, 24, 32, 33, 65} against the FP64 oracle, plus the geometry-rejection cases (uninstantiated pairs refused with the numbers in the message). This is the 2048/256 end-to-end mix/combine-mix evidence, and it is what `b65cb9fb9` was needed for |
+| `ninja -C build/w-ops -k 0` after `b65cb9fb9` | only the three experimental `qwen4_exp` PLE targets fail (`UploadSlots` constructor drift in `tests/models/qwen4_exp/ple/...` and `bench/.../ple/disk_prepare.cpp`); untouched by these commits |
+
+## The engine-side projection routes (commit `b65cb9fb9`)
+
+Independent verification found the last frozen shape: `launch_bf16_hc_down_silu_decode` hardcoded
+`Bf16GemvGeometry<320, 10240>` and the small-T family registered only `HcDown` (320, 10240), so a
+2048-wide state reached `finish_mix` (the `tokens == 1` branch and the T ≤ 16 fused branch) with no
+BF16 route at all. Fixing only those two entry points was not enough to run the route, and the
+committed change is wider than the reported defect in two ways:
+
+- The **up** projection is reached through the shared BF16 dispatch, not through a HyperConnection
+  entry point, so `(8192, 256)` had to be admitted in `bf16_dispatch.cpp`, the decode-GEMV table and
+  the MMA table, and registered as `HcUp2048` in the small-T family. The test failed with
+  `bf16 linear: unsupported shape or T (n=8192, k=256, t=1)` until that was done.
+- The **FP8** up projection at 2048/256 needs a generic shape outside the fused 2..64-token window
+  (decode and prefill widths), so `src/ops/linear/projection/fp8/shapes/n8192_k256.cu` adds
+  `kFp8ProjN8192K256` on the Flash-Next dense FP8 route, appended to the lookup table and
+  `sources.cmake`. Without it the same suite failed with
+  `fp8 linear: unsupported shape N8192K256`.
+
+The FP8 **down** projection needed no generic shape: `finish_mix` runs the fused FP8 down+SiLU at
+every token count, and that launch is already geometry-instantiated.
 
 ## What remains
 
-1. **The FP8 h2048 mix is not verified against real weights.** No test or bench binds artifact
-   weights: `tests/ops/gated_residual/` has no FP8 case at all (the 529 passing cases are BF16
-   patterns) and nothing in that suite reads a `.ninfer`. The FP8 down-SiLU / up-mix route at
-   2048/256 therefore compiles and is instantiated but has no numerical evidence — the item asked for
-   as commit (2) stays open. The 35B artifact is present
+1. **No artifact-weight evidence yet.** The 2048/256 FP8 mix and combine-mix are now numerically
+   qualified against the launcher suite's FP64 oracle (`ninfer_hyperconnection_test`,
+   `OK HyperConnection`), which is the semantic check the route needs. What is still missing is a run
+   on the real bindings: no test or bench reads a `.ninfer`, so the artifact's own
+   `fp8_e4m3fn_row_bf16` HyperConnection down/up tensors have not been pushed through the route. The
+   35B artifact is present
    (`~/qwen4/artifacts/qwen4_35b_a3b_q38fn.ninfer`, multi-volume) but its HC tensor names and
    quantization types were not inspected here: the accompanying conversion report is a 1.3 KB summary
    with no tensor inventory, so the first step of that verification is to read the artifact's own
-   descriptor for the `fp8_e4m3fn_row_bf16` HC down/up pair and bind it.
-2. **The launcher's own end-to-end mix test is not built here.**
-   `tests/ops/test_hyperconnection.cpp` (the legacy single-file suite, now parameterized over both
-   geometries × BF16/FP8 with a geometry-rejection case) is not in `build/w-ops`' target set, and the
-   shared reference table `tests/reference/hyperconnection_cases.json` has no geometry field. It is
-   committed in its updated form but uncompiled and unrun; the same cases under the harness table are
-   the intended live route.
-3. No post-change 125B timing. `bench/ops/flash_next_hc_bench` was updated for the new capacity
-   signature but not re-run; the 2560/320 code is the same instantiation, which is an argument, not a
+   descriptor for that HC down/up pair and bind it.
+2. No post-change 125B timing. `bench/ops/flash_next_hc_bench` was updated for the new capacity
+   signature but not re-run; the 2560/320 code is the same instantiation and the 529-case mix suite
+   and the launcher suite both still cover it at their previous counts, which is an argument, not a
    measurement.
-4. The 35B engine route is still absent: `src/models/qwen4_35b_a3b` is not in CMake and has no
+3. The experimental `qwen4_exp` PLE tests and bench do not compile on this branch
+   (`UploadSlots(DeviceContext&, int, int)` and `kEmbeddingBytes` no longer exist). Pre-existing,
+   outside this slice, and untouched by these commits.
+4. The shared reference table `tests/reference/hyperconnection_cases.json` still has no geometry
+   field, so the harness-driven cases remain single-geometry; the launcher's own suite now carries
+   both geometries directly.
+5. The 35B engine route is still absent at the family level: `src/models/qwen4_35b_a3b` is not in
+   CMake and has no
    HC/QSA/PLE/MoE leaves, so nothing exercises 2048/256 through the Program, and the 27B-class and
    125B regression baselines are untouched by these commits.

@@ -211,17 +211,29 @@ void Variant::gdn_norm_control_projection(const Tensor& residual, const Tensor& 
     ops::gdn_gating(a, b, weights.a_log, weights.dt_bias, g, beta, execution.stream());
 }
 
-void Variant::post_mixer(const Tensor&, const PostMixerWeights&, Tensor&,
-                         qwen3_8_flash_next::TextPhase, MemoryArena&, CudaExecutionView) {
-    pending_leaf("MoE post-mixer (256 experts x 512, NVFP4 A16/A4)");
+void Variant::post_mixer(const Tensor& hidden, const PostMixerWeights& weights, Tensor& residual,
+                         qwen3_8_flash_next::TextPhase, MemoryArena& workspace,
+                         CudaExecutionView execution) {
+    cudaStream_t stream = execution.stream();
+    auto scope          = workspace.scope();
+    Tensor delta        = workspace.alloc(DType::BF16, {TextConfig::hidden, hidden.ne[1]});
+    const auto* sparse = std::get_if<ops::SparseMoeWeights>(&weights);
+    if (sparse == nullptr) {
+        throw std::logic_error("Qwen4-35B post-mixer requires the native sparse_moe banks");
+    }
+    // sparse_moe's AddResidual epilogue adds the destination's incoming value, so the zeroed
+    // scratch turns the epilogue into the plain-overwrite contract the schedule expects.
+    CUDA_CHECK(cudaMemsetAsync(delta.data, 0, delta.bytes(), stream));
+    ops::sparse_moe(hidden, *sparse, ops::SparseMoeEpilogue::AddResidual, delta, workspace,
+                    stream);
+    ops::residual_add(delta, residual, execution);
 }
 
-void Variant::mtp_post_mixer(const Tensor& hidden, const MtpPostMixerWeights& weights,
-                             Tensor& residual, MemoryArena& workspace,
-                             CudaExecutionView execution) {
-    cudaStream_t stream = execution.stream();
-    post_mixer(hidden, weights, residual, qwen3_8_flash_next::TextPhase::Verify, workspace,
-               execution);
+void Variant::mtp_post_mixer(const Tensor&, const MtpPostMixerWeights&, Tensor&, MemoryArena&,
+                             CudaExecutionView) {
+    // The 35B recipe emits no MTP component (plan_artifact refuses the feature), so this
+    // hook never binds; refuse by name rather than run a foreign bank shape.
+    throw std::logic_error("Qwen4-35B artifact has no mtp component");
 }
 
 std::size_t Variant::mtp_attention_projection_workspace_capacity_bytes(std::int32_t first,
@@ -278,19 +290,16 @@ std::size_t Variant::gdn_norm_control_projection_workspace_capacity_bytes(std::i
            sizeof(std::uint16_t);
 }
 
-std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile profile,
+std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
                                                          qwen3_8_flash_next::TextPhase,
                                                          std::int32_t first, std::int32_t last) {
     const std::size_t delta = static_cast<std::size_t>(TextConfig::hidden) *
                               static_cast<std::size_t>(last) * sizeof(std::uint16_t);
-    if (profile == WeightsProfile::Exl3) {
-        // TODO(binding): the 35B routes are NVFP4 A16/A4; the EXL3 trellis route is not a 35B
-        // recipe. kSparseMoe125B is the only registered sparse-MoE shape today — replace with
-        // a 35B shape constant if an EXL3 35B recipe ever lands.
-        return delta + ops::sparse_moe_workspace_capacity_bytes(QType::EXL3, QType::EXL3, first,
-                                                                last, ops::kSparseMoe125B);
-    }
-    return delta + ops::flash_next_moe_workspace_capacity_bytes(last);
+    // The native route resolves this package's own 256x512 contract geometry from its
+    // hidden and expert-intermediate widths (no package-constant shape table involved).
+    return delta + ops::sparse_moe_workspace_capacity_bytes(
+                       QType::Q8_G32_FP16, QType::Q8_G32_FP16, first, last,
+                       ops::sparse_moe_shape(TextConfig::hidden, TextConfig::intermediate));
 }
 
 void Variant::flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
@@ -391,13 +400,10 @@ void Variant::hyperconnection_combine(Tensor& hyper, const Tensor& block_output,
 
 std::size_t Variant::mtp_post_mixer_workspace_capacity_bytes(std::int32_t first,
                                                              std::int32_t last) {
-    // The MTP banks' route (native flash_next_moe or EXL3 sparse_moe) is a load-time choice
-    // this signature cannot see; size for whichever route the artifact binds.
-    const std::size_t nvfp4 = post_mixer_workspace_capacity_bytes(
+    // The MTP hook refuses (no 35B MTP component); the capacity still sizes the same native
+    // route the plan structure binds, so planning never sees a foreign shape.
+    return post_mixer_workspace_capacity_bytes(
         WeightsProfile::Nvfp4, qwen3_8_flash_next::TextPhase::Verify, first, last);
-    const std::size_t exl3 = post_mixer_workspace_capacity_bytes(
-        WeightsProfile::Exl3, qwen3_8_flash_next::TextPhase::Verify, first, last);
-    return std::max(nvfp4, exl3);
 }
 
 } // namespace ninfer::models::qwen4_35b_a3b::detail

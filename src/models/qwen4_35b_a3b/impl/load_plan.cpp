@@ -54,51 +54,6 @@ Reference projection(artifact::Binder& binder, std::string_view name,
     return device(binder, name, format, shape, placement);
 }
 
-Reference expert_bank(artifact::Binder& binder, std::string_view name,
-                      std::initializer_list<std::uint64_t> shape,
-                      Placement placement = Placement::Device) {
-    if (placement == Placement::Disabled) { return {}; }
-    const auto& use = binder.use(name, std::string(name) + "/input");
-    const bool w4a4 = use.activation_policy == artifact::ActivationPolicy::AllowA4 &&
-                      use.auxiliaries.size() == 1 && use.auxiliaries.contains("activation_divisor");
-    const bool w4a16 = use.activation_policy == artifact::ActivationPolicy::AllowA16 &&
-                       use.auxiliaries.size() == 1 && use.auxiliaries.contains("weight_divisor");
-    if (!w4a4 && !w4a16) {
-        throw artifact::ArtifactError(
-            std::string(name) +
-            ": NVFP4 experts require AllowA4 with activation divisors or AllowA16 "
-            "with weight divisors");
-    }
-    auto reference = device(binder, name, QType::NVFP4, shape, placement);
-    if (!reference.binding.whole_object || reference.binding.parts.size() != 1 ||
-        binder.reader().directory().tensor(reference.binding.parts.front().object).layout !=
-            "expert_block_scale_k16_m128x4_v1") {
-        throw artifact::ArtifactError(std::string(name) +
-                                      ": unsupported expert-bank representation");
-    }
-    return reference;
-}
-
-Reference exl3_bank(artifact::Binder& binder, std::string_view name,
-                    std::initializer_list<std::uint64_t> shape) {
-    auto reference = device(binder, name, QType::EXL3, shape);
-    if (!reference.binding.whole_object || reference.binding.parts.size() != 1 ||
-        binder.reader().directory().tensor(reference.binding.parts.front().object).layout !=
-            "exl3_expert_bank") {
-        throw artifact::ArtifactError(std::string(name) +
-                                      ": unsupported EXL3 expert-bank representation");
-    }
-    return reference;
-}
-
-Reference expert_input_divisors(artifact::Binder& binder, const std::string& parameter) {
-    const auto& use = binder.use(parameter, parameter + "/input");
-    const std::string auxiliary =
-        use.auxiliaries.contains("activation_divisor") ? "activation_divisor" : "weight_divisor";
-    return binder.binding(parameter + "/" + auxiliary, use.auxiliaries.at(auxiliary), {256},
-                          artifact::Residency::Device, QType::FP32);
-}
-
 HyperConnectionPlan bind_hc(artifact::Binder& binder, const std::string& prefix,
                             Placement placement = Placement::Device) {
     // HC 4 streams over the residual width 8192 with lowrank 256 (125B: 10240/320).
@@ -123,42 +78,31 @@ FinalHyperConnectionPlan bind_final_hc(artifact::Binder& binder, const std::stri
 }
 
 MoePlan bind_main_moe(artifact::Binder& binder, const std::string& prefix) {
-    // The EXL3 recipe binds three separate trellis banks (`experts.gate`/`experts.up`/
-    // `experts.down`, logical shape [E*n, k]) and emits the router and the shared expert's
-    // gate row as one grouped BF16 object: `gate.weight` is [experts+1, hidden] with the
-    // router in rows [0, experts) and the shared-gate row in row `experts`.
-    if (binder.reader().directory().bindings.contains(prefix + "experts.gate")) {
-        if (binder.reader().directory().bindings.contains(prefix + "experts.gate_up")) {
-            throw artifact::ArtifactError(
-                prefix + "experts: the NVFP4 and EXL3 bank routes are mutually exclusive");
+    // The native ops::sparse_moe route: fused Q8 row-split expert banks and a BF16 shared
+    // expert; the router and the shared-expert score row compose into the op's [257,2048]
+    // router_shared_gate at view construction. The routed banks are bound directly (they are
+    // quantized objects, not A16 projections).
+    const auto routed = [&](const std::string& name, std::initializer_list<std::uint64_t> shape) {
+        auto reference = binder.parameter(name, shape, artifact::Residency::Device,
+                                          QType::Q8_G32_FP16);
+        const auto& object = binder.reader().directory().tensor(
+            reference.binding.parts.front().object);
+        if (object.format != "q8_g32_fp16" || object.layout != "row_split_k128_v1") {
+            throw artifact::ArtifactError(name + ": the routed bank must be q8_g32_fp16 "
+                                                "row_split_k128_v1");
         }
-        // The 35B MoE: 256 experts, intermediate 512, hidden 2048. The EXL3 trellis route is
-        // the 125B recipe's; the 35B routes are NVFP4 A16/A4 — kept for the shared plan
-        // structure and refused only by the artifact's recorded representation.
-        return {
-            .router = device(binder, prefix + "gate.weight", QType::BF16, {257, 2048}),
-            .shared_gate =
-                projection(binder, prefix + "shared_expert.gate_proj.weight", {512, 2048}),
-            .shared_up = projection(binder, prefix + "shared_expert.up_proj.weight", {512, 2048}),
-            .shared_down =
-                projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512}),
-            .routed_down = exl3_bank(binder, prefix + "experts.down", {256 * 2048, 512}),
-            .exl3_gate   = exl3_bank(binder, prefix + "experts.gate", {256 * 512, 2048}),
-            .exl3_up     = exl3_bank(binder, prefix + "experts.up", {256 * 512, 2048}),
-            .exl3        = true,
-        };
-    }
+        return reference;
+    };
     return {
         .router      = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}),
+        .shared_score =
+            device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048}),
         .shared_gate = projection(binder, prefix + "shared_expert.gate_proj.weight", {512, 2048}),
         .shared_up   = projection(binder, prefix + "shared_expert.up_proj.weight", {512, 2048}),
-        .shared_down = projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512}),
-        .shared_scale =
-            device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048}),
-        .routed_gate_up = expert_bank(binder, prefix + "experts.gate_up", {256, 1024, 2048}),
-        .routed_gate_up_input_divisors = expert_input_divisors(binder, prefix + "experts.gate_up"),
-        .routed_down = expert_bank(binder, prefix + "experts.down", {256, 2048, 512}),
-        .routed_down_input_divisors = expert_input_divisors(binder, prefix + "experts.down"),
+        .shared_down =
+            projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512}),
+        .routed_gate_up = routed(prefix + "experts.gate_up", {256 * 1024, 2048}),
+        .routed_down    = routed(prefix + "experts.down", {256 * 2048, 512}),
     };
 }
 
@@ -233,56 +177,28 @@ DFlash2Plan bind_dflash2(artifact::Binder& binder, Placement placement) {
     return out;
 }
 
-// The artifact's recorded parameter selects the route; the plan's `exl3` flag and the bank's
-// format select the consuming Op route.
+// The MTP layer's post-mixer binds the same native route as the main layers. The plan
+// refuses the mtp feature before this runs with a Device placement (the 35B recipe emits
+// no MTP component); the Disabled form keeps the shared plan structure.
 MoePlan bind_mtp_moe(artifact::Binder& binder, const std::string& prefix, Placement placement) {
-    const auto& bindings = binder.reader().directory().bindings;
-    const bool exl3      = bindings.contains(prefix + "experts.gate");
-    const bool nvfp4     = bindings.contains(prefix + "experts.gate_up");
-    const bool bf16      = bindings.contains(prefix + "experts.gate_up_proj");
-    MoePlan out{
-        .router = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}, placement),
+    // Unreachable with a Device placement: plan_artifact refuses the mtp feature (the 35B
+    // recipe emits no MTP component). The Disabled form keeps the shared plan structure.
+    const auto routed = [&](const std::string& name, std::initializer_list<std::uint64_t> shape) {
+        return binder.parameter(name, shape, artifact::Residency::Device, QType::Q8_G32_FP16);
+    };
+    return {
+        .router      = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}, placement),
+        .shared_score =
+            device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048}, placement),
         .shared_gate =
             projection(binder, prefix + "shared_expert.gate_proj.weight", {512, 2048}, placement),
         .shared_up =
             projection(binder, prefix + "shared_expert.up_proj.weight", {512, 2048}, placement),
         .shared_down =
             projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512}, placement),
-        .shared_scale =
-            device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048}, placement),
+        .routed_gate_up = routed(prefix + "experts.gate_up", {256 * 1024, 2048}),
+        .routed_down    = routed(prefix + "experts.down", {256 * 2048, 512}),
     };
-    if (placement == Placement::Disabled) { return out; }
-    const int routes = (exl3 ? 1 : 0) + (nvfp4 ? 1 : 0) + (bf16 ? 1 : 0);
-    if (routes != 1) {
-        throw artifact::ArtifactError(
-            "MTP experts must be exactly one BF16, NVFP4, or EXL3 gate/up and down bank pair");
-    }
-    if (exl3) {
-        // The EXL3 recipe's grouped `gate.weight` carries the router and the shared-gate
-        // row as one BF16 [257, 2048] object (see bind_main_moe).
-        out.router    = device(binder, prefix + "gate.weight", QType::BF16, {257, 2048}, placement);
-        out.exl3_gate = exl3_bank(binder, prefix + "experts.gate", {256 * 512, 2048});
-        out.exl3_up   = exl3_bank(binder, prefix + "experts.up", {256 * 512, 2048});
-        out.routed_down = exl3_bank(binder, prefix + "experts.down", {256 * 2048, 512});
-        out.exl3        = true;
-    } else if (nvfp4) {
-        if (!bindings.contains(prefix + "experts.down") ||
-            bindings.contains(prefix + "experts.down_proj")) {
-            throw artifact::ArtifactError(
-                "MTP experts must be one BF16, NVFP4, or EXL3 gate/up and down bank pair");
-        }
-        out.routed_gate_up = expert_bank(binder, prefix + "experts.gate_up", {256, 1024, 2048});
-        out.routed_gate_up_input_divisors =
-            expert_input_divisors(binder, prefix + "experts.gate_up");
-        out.routed_down = expert_bank(binder, prefix + "experts.down", {256, 2048, 512});
-        out.routed_down_input_divisors = expert_input_divisors(binder, prefix + "experts.down");
-    } else {
-        out.routed_gate_up =
-            device(binder, prefix + "experts.gate_up_proj", QType::BF16, {256, 1024, 2048});
-        out.routed_down =
-            device(binder, prefix + "experts.down_proj", QType::BF16, {256, 2048, 512});
-    }
-    return out;
 }
 
 FullAttentionPlan bind_attention(artifact::Binder& binder, const std::string& prefix,
@@ -330,39 +246,37 @@ Reference bind_ple_table(artifact::Binder& binder, const std::string& name) {
     }
     const auto& object = binder.reader().directory().tensor(binding.parts.front().object);
     binder.reader().validate_object(binding.parts.front().object);
-    const bool fp8_table   = object.format == "fp8_e4m3fn" && object.layout == "contiguous_le_v1";
-    const bool nvfp4_table = object.format == "nvfp4" && object.layout == "block_scale_k16_v1";
-    // TODO(binding): the 35B PLE recipe is NF4 128-wide; admit its representation here once
-    // the leaf worker names the QType/layout the disk path emits.
-    if (object.shape != shape || (!fp8_table && !nvfp4_table)) {
+    // The 35B recipe stores the table as the NF4 disk format (RowPagedG16_4K shards, each
+    // with its own trailing FP32 divisor); the representation itself is validated by the
+    // PleNf4Table constructor over the same binding.
+    if (object.shape != shape || object.format != "nf4_g16_e4m3fn" ||
+        object.layout != "row_paged_g16_4k_v1") {
         throw artifact::ArtifactError("PLE table representation is invalid");
     }
     // The row count and hash constants are family constants; the stored row format
-    // is recipe-dependent (FP8 128 B/row vs NVFP4 72 B/row + scale_2 at width 128).
+    // is recipe-dependent (final BF16 words at width 128 for this recipe).
     return {name, shape, binding, artifact::Residency::Host};
 }
 
-PlePlan bind_ple(artifact::Binder& binder, const std::string& prefix) {
-    const auto& bindings         = binder.reader().directory().bindings;
-    const std::string table_name = prefix + "ple_embedding.ngram_embedding.weight";
-    const bool nvfp4_table =
-        binder.reader().directory().tensor(bindings.at(table_name).parts.front().object).format ==
-        "nvfp4";
+PlePlan bind_ple(artifact::Binder& binder, const std::string& prefix, BindingPlan& bindings) {
     PlePlan out{};
-    if (!nvfp4_table) {
-        // Vendor FP8 recipes carry the table scale as its own object; the NVFP4
-        // recipe's scale_2 word lives in the table payload.
-        out.embedding_scale =
-            device(binder, prefix + "ple_embedding.ngram_embedding.weight_scale", QType::BF16, {1});
-    }
-    out.nvfp4_table      = nvfp4_table;
+    // The NF4 disk table stages final BF16 words whose divisors the host gather folds in
+    // through the exact decode LUT, so the leaf applies no further embedding scale (the
+    // device-side scale is a canonical 1.0f, mirroring the NVFP4 gather route).
+    out.nvfp4_table      = true;
+    out.embedding_table  = bind_ple_table(binder, prefix + "ple_embedding.ngram_embedding.weight");
+    bindings.ple_nf4_table =
+        std::make_unique<qwen3_8_flash_next::PleNf4Table>(binder.reader(),
+                                                          out.embedding_table.binding);
+    bindings.ple_hash = qwen3_8_flash_next::parse_ple_hash_controls(
+        binder.resource_bytes(binder.resource("text", "ple_hash_controls")),
+        detail::TextConfig::ple_rows);
     out.convolution      = device(binder, prefix + "conv1d.weight", QType::BF16, {4, 8192});
     out.key_projection   = device(binder, prefix + "key_proj.weight", QType::BF16, {8192, 2048});
     out.convolution_norm = device(binder, prefix + "norm_conv.weight", QType::BF16, {8192});
     out.key_norm         = device(binder, prefix + "norm_key.weight", QType::BF16, {8192});
     out.query_norm       = device(binder, prefix + "norm_query.weight", QType::BF16, {8192});
     out.value_projection = device(binder, prefix + "value_proj.weight", QType::BF16, {2048, 2048});
-    out.embedding_table  = bind_ple_table(binder, prefix + "ple_embedding.ngram_embedding.weight");
     return out;
 }
 
@@ -429,6 +343,10 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
         // runtime source to instantiate.
         throw artifact::ArtifactError("Qwen4-35B has no DFlash2 companion");
     }
+    if (features.mtp()) {
+        // The 35B recipe emits no MTP component; refuse instead of binding a placeholder.
+        throw artifact::ArtifactError("Qwen4-35B has no mtp component");
+    }
     if (features.vision) {
         const auto& vision = directory.component("vision");
         if (vision.target != "text" ||
@@ -494,14 +412,7 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
         }
         target.has_ple = layer == 1;
         if (target.has_ple) {
-            target.ple          = bind_ple(binder, prefix + "ple.");
-            const auto& binding = target.ple.embedding_table.binding;
-            const auto& object  = binder.reader().directory().tensor(binding.parts.front().object);
-            out.bindings.ple_mapping = binder.reader().map_range(object.offset, object.bytes);
-            // PLE rows are hashed n-gram lookups scattered over the ~19 GB table (160M rows
-            // at the recipe's bytes/row): readahead
-            // around a faulting row only evicts other rows. The gather prefetches what it reads.
-            out.bindings.ple_mapping.advise_random();
+            target.ple = bind_ple(binder, prefix + "ple.", out.bindings);
         }
         target.mlp_hc = bind_hc(binder, prefix + "mlp_hyper_connection.");
         target.moe    = bind_main_moe(binder, prefix + "mlp.");
@@ -509,24 +420,30 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
     out.bindings.final_hc = bind_final_hc(binder, "model.language_model.hyper_connection_mixer.");
     out.bindings.output_head = projection(binder, "lm_head.weight", {248320, 2048});
 
-    const Placement mtp_placement = features.mtp() ? Placement::Device : Placement::Disabled;
-    auto& mtp                     = out.bindings.mtp;
-    mtp.embedding_norm =
-        device(binder, "mtp.pre_fc_norm_embedding.weight", QType::BF16, {2048}, mtp_placement);
-    mtp.hidden_norm =
-        device(binder, "mtp.pre_fc_norm_hidden.weight", QType::BF16, {8192}, mtp_placement);
-    mtp.embedding_projection =
-        device(binder, "mtp.fc_embedding.weight", QType::BF16, {2048, 2048}, mtp_placement);
-    mtp.hidden_projection =
-        device(binder, "mtp.fc_hidden.weight", QType::BF16, {2048, 2048}, mtp_placement);
-    mtp.attention_hc = bind_hc(binder, "mtp.layers.0.attn_hyper_connection.", mtp_placement);
-    mtp.attention    = bind_attention(binder, "mtp.layers.0.self_attn.", mtp_placement);
-    mtp.mlp_hc       = bind_hc(binder, "mtp.layers.0.mlp_hyper_connection.", mtp_placement);
-    mtp.moe          = bind_mtp_moe(binder, "mtp.layers.0.mlp.", mtp_placement);
-    mtp.final_hc     = bind_final_hc(binder, "mtp.hyper_connection_mixer.", mtp_placement);
-    const Placement dflash2_placement =
-        features.dflash2() ? Placement::Device : Placement::Disabled;
-    out.bindings.dflash2             = bind_dflash2(binder, dflash2_placement);
+    // The 35B recipe emits no MTP component (features.mtp() is refused above); the bindings
+    // stay unbound rather than resolve names the artifact does not carry. The Disabled
+    // placements below only matter for recipes that do ship the component.
+    if (features.mtp()) {
+        auto& mtp = out.bindings.mtp;
+        mtp.embedding_norm =
+            device(binder, "mtp.pre_fc_norm_embedding.weight", QType::BF16, {2048});
+        mtp.hidden_norm =
+            device(binder, "mtp.pre_fc_norm_hidden.weight", QType::BF16, {8192});
+        mtp.embedding_projection =
+            device(binder, "mtp.fc_embedding.weight", QType::BF16, {2048, 2048});
+        mtp.hidden_projection =
+            device(binder, "mtp.fc_hidden.weight", QType::BF16, {2048, 2048});
+        mtp.attention_hc = bind_hc(binder, "mtp.layers.0.attn_hyper_connection.");
+        mtp.attention    = bind_attention(binder, "mtp.layers.0.self_attn.");
+        mtp.mlp_hc       = bind_hc(binder, "mtp.layers.0.mlp_hyper_connection.");
+        mtp.moe          = bind_mtp_moe(binder, "mtp.layers.0.mlp.", Placement::Device);
+        mtp.final_hc     = bind_final_hc(binder, "mtp.hyper_connection_mixer.");
+    }
+    // Same as MTP: the 35B recipe carries no DFlash2 objects, so the bindings stay unbound
+    // (the Disabled placements only matter for recipes that ship the component).
+    if (features.dflash2()) {
+        out.bindings.dflash2 = bind_dflash2(binder, Placement::Device);
+    }
     const Placement vision_placement = features.vision ? Placement::Device : Placement::Disabled;
     out.bindings.vision              = bind_vision(binder, vision_placement);
 

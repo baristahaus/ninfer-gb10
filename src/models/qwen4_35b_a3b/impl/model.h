@@ -8,6 +8,7 @@
 #include "ninfer/ops/flash_next_ple.h"
 #include "ninfer/ops/flash_next_qsa.h"
 #include "ninfer/ops/hyperconnection.h"
+#include "models/qwen3_8_flash_next/impl/ple_table.h"
 #include "models/qwen4_35b_a3b/impl/load_plan.h"
 #include <ninfer/models/qwen4_35b_a3b/package.h>
 #include <ninfer/models/qwen3_8_flash_next/frontend_resources.h>
@@ -16,6 +17,7 @@
 #include <ninfer/models/qwen3_8_flash_next/vision.h>
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
@@ -111,7 +113,12 @@ struct RuntimeModelView {
     std::optional<EmptyDFlashWeights> dflash;
     std::optional<DFlash2Weights> dflash2;
     std::optional<qwen3_8_flash_next::VisionWeights> vision;
-    const artifact::MappedRange* ple_table = nullptr;
+    // The file-backed NF4 disk table (the 35B recipe's format) the host gather decodes.
+    const qwen3_8_flash_next::PleNf4Table* ple_table = nullptr;
+    // The package's PLE n-gram hash constants. The 35B parses its artifact's
+    // frontend/ple_hash_controls resource at plan time and copies the parsed values in at
+    // view construction (the baked kPleHashControls125B is only a placeholder default).
+    qwen3_8_flash_next::PleHashControls ple_hash = qwen3_8_flash_next::kPleHashControls125B;
 };
 
 class LoadedModelData {
@@ -119,10 +126,16 @@ public:
     LoadedModelData(BindingPlan plan, artifact::MaterializedArtifact materialized);
 
     artifact::MaterializedArtifact backing;
-    artifact::MappedRange ple_mapping;
+    // The NF4 PLE disk table (host file-backed mappings), owned so RuntimeModelView's
+    // ple_table pointer stays valid for the model's lifetime.
+    std::unique_ptr<qwen3_8_flash_next::PleNf4Table> ple_nf4_table;
     // Decode-in-gather NVFP4 PLE route: the device BF16 one the consumer applies to the
     // rows whose scale_2 the host gather already folded in.
     std::optional<DeviceBuffer> ple_nvfp4_scale;
+    // Load-time MoE composition: the [257,2048] router/shared-score matrix and the Q8
+    // shared-expert banks quantized from the artifact's BF16 shared expert, one entry per
+    // MoE layer in model order.
+    std::vector<DeviceBuffer> moe_storage;
     qwen3_8_flash_next::FrontendResources frontend;
     RuntimeModelView runtime;
 };

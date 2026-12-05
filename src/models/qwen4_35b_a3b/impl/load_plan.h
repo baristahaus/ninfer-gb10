@@ -2,10 +2,12 @@
 
 #include "artifact/binder.h"
 #include "artifact/placement.h"
+#include "models/qwen3_8_flash_next/impl/ple_table.h"
 #include <ninfer/models/qwen3_8_flash_next/startup_features.h>
 
 #include <array>
 #include <cstddef>
+#include <memory>
 
 namespace ninfer::models::qwen4_35b_a3b {
 
@@ -27,20 +29,17 @@ struct HyperConnectionPlan {
 };
 
 struct MoePlan {
+    // The native sparse_moe route: the routed banks are the artifact's fused Q8 row-split
+    // objects; the router and the shared-expert score row compose into one [257,2048] BF16
+    // matrix at view construction, and the BF16 shared expert quantizes to the op's Q8
+    // shared banks at view construction.
     artifact::ParameterReference router;
+    artifact::ParameterReference shared_score;
     artifact::ParameterReference shared_gate;
     artifact::ParameterReference shared_up;
     artifact::ParameterReference shared_down;
-    artifact::ParameterReference shared_scale;
     artifact::ParameterReference routed_gate_up;
-    artifact::ParameterReference routed_gate_up_input_divisors;
     artifact::ParameterReference routed_down;
-    artifact::ParameterReference routed_down_input_divisors;
-    // EXL3 route: separate trellis banks for the routed gate and up projections; a set `exl3`
-    // marks the route and `routed_down` carries the EXL3 down bank.
-    artifact::ParameterReference exl3_gate;
-    artifact::ParameterReference exl3_up;
-    bool exl3 = false;
 };
 
 struct FullAttentionPlan {
@@ -169,7 +168,11 @@ struct VisionPlan {
 
 struct BindingPlan {
     qwen3_8_flash_next::StartupFeatures features;
-    artifact::MappedRange ple_mapping;
+    // The file-backed NF4 PLE disk table (bound for layer 1) and its parsed
+    // frontend/ple_hash_controls resource; LoadedModelData owns the table so the model
+    // view's ple_table pointer stays valid.
+    std::unique_ptr<qwen3_8_flash_next::PleNf4Table> ple_nf4_table;
+    qwen3_8_flash_next::PleHashControls ple_hash{};
     std::array<artifact::ObjectHandle, 6> frontend;
     artifact::ParameterReference token_embedding;
     std::array<TextLayerPlan, kTextLayers> text_layers;

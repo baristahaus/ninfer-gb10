@@ -378,7 +378,12 @@ void sparse_moe(const Tensor& x, const SparseMoeWeights& weights, SparseMoeEpilo
         workspace.used() > workspace.capacity() - required) {
         throw std::invalid_argument("sparse_moe: insufficient workspace capacity");
     }
-    ranges.push_back(address_range(workspace.storage().data, workspace.capacity(), "workspace"));
+    // The kernels touch only the [used, used + required) span of the arena (every internal
+    // view is allocated from a scope at the entry offset); the region below `used` belongs
+    // to the caller's live tensors, so the disjointness check covers exactly the written
+    // span rather than the whole storage.
+    ranges.push_back(address_range(workspace.storage().data + workspace.used(), required,
+                                   "workspace"));
     require_disjoint(ranges);
 
     auto scope = workspace.scope();

@@ -347,26 +347,37 @@ void Variant::flash_next_gdn_replay_record(const Tensor& input, const GdnProject
                                       stream, pending);
 }
 
-void Variant::flash_next_ple(const Tensor&, const Tensor&, const ops::FlashNextPleWeights&,
-                             const Tensor&, Tensor&, Tensor&, MemoryArena&, cudaStream_t,
-                             ops::Bf16GemmContext*) {
-    pending_leaf("PLE gather stage (128-wide NF4)");
+void Variant::flash_next_ple(const Tensor& hyper, const Tensor& gathered,
+                             const ops::FlashNextPleWeights& weights, const Tensor& source_state,
+                             Tensor& destination_state, Tensor& destination, MemoryArena& workspace,
+                             cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_ple(hyper, gathered, weights, source_state, destination_state, destination,
+                        workspace, stream, bf16_gemm);
 }
 
-void Variant::flash_next_ple_batch_update(const Tensor&, const Tensor&,
-                                          const ops::FlashNextPleWeights&, Tensor&, const Tensor&,
-                                          const Tensor&, const Tensor&, std::int32_t,
-                                          std::int32_t, Tensor&, MemoryArena&, cudaStream_t,
-                                          ops::Bf16GemmContext*) {
-    pending_leaf("PLE batch update (128-wide NF4)");
+void Variant::flash_next_ple_batch_update(const Tensor& hyper, const Tensor& gathered,
+                                          const ops::FlashNextPleWeights& weights, Tensor& states,
+                                          const Tensor& valid_columns,
+                                          const Tensor& source_slots,
+                                          const Tensor& destination_slots, std::int32_t width,
+                                          std::int32_t batch, Tensor& destination,
+                                          MemoryArena& workspace, cudaStream_t stream,
+                                          ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_ple_batch_update(hyper, gathered, weights, states, valid_columns,
+                                     source_slots, destination_slots, width, batch, destination,
+                                     workspace, stream, bf16_gemm);
 }
 
-void Variant::flash_next_ple_replay_record(const Tensor&, const Tensor&,
-                                           const ops::FlashNextPleWeights&, const Tensor&,
-                                           const Tensor&, const Tensor&, std::int32_t,
-                                           std::int32_t, Tensor&, Tensor&, MemoryArena&,
-                                           cudaStream_t, ops::Bf16GemmContext*) {
-    pending_leaf("PLE replay-record (128-wide NF4)");
+void Variant::flash_next_ple_replay_record(const Tensor& hyper, const Tensor& gathered,
+                                           const ops::FlashNextPleWeights& weights,
+                                           const Tensor& states, const Tensor& valid_columns,
+                                           const Tensor& source_slots, std::int32_t width,
+                                           std::int32_t batch, Tensor& records,
+                                           Tensor& destination, MemoryArena& workspace,
+                                           cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_ple_replay_record(hyper, gathered, weights, states, valid_columns,
+                                      source_slots, width, batch, records, destination, workspace,
+                                      stream, bf16_gemm);
 }
 
 void Variant::hyperconnection_repeat(const Tensor& input, Tensor& hyper, cudaStream_t stream) {

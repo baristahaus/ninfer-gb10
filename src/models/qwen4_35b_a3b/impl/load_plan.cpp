@@ -261,9 +261,9 @@ Reference bind_ple_table(artifact::Binder& binder, const std::string& name) {
 PlePlan bind_ple(artifact::Binder& binder, const std::string& prefix, BindingPlan& bindings) {
     PlePlan out{};
     // The NF4 disk table stages final BF16 words whose divisors the host gather folds in
-    // through the exact decode LUT, so the leaf applies no further embedding scale (the
-    // device-side scale is a canonical 1.0f, mirroring the NVFP4 gather route).
-    out.nvfp4_table      = true;
+    // through the exact decode LUT: the leaf's BF16 route applies no embedding scale, so the
+    // weights carry a null scale (unlike the FP8/NVFP4 tables' device one-scale).
+    out.nvfp4_table      = false;
     out.embedding_table  = bind_ple_table(binder, prefix + "ple_embedding.ngram_embedding.weight");
     bindings.ple_nf4_table =
         std::make_unique<qwen3_8_flash_next::PleNf4Table>(binder.reader(),

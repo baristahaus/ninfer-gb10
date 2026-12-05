@@ -1025,6 +1025,12 @@ public:
         if (thinking.budget && *thinking.budget == 0) {
             throw std::invalid_argument("thinking budget must be positive");
         }
+        for (std::string_view tag : {std::string_view{"<tool_call>"}, std::string_view{"<tool_call>..."}}) {
+            for (const TokenId id : tokenizer->encode(tag)) {
+                if (tokenizer->is_special_token(id)) { presenting_special.push_back(id); }
+            }
+        }
+        std::sort(presenting_special.begin(), presenting_special.end());
         state.in_reasoning        = split_reasoning;
         prefix_execution.tracking = starts_in_reasoning;
         semantic.budget           = thinking.budget;
@@ -1038,7 +1044,19 @@ public:
     StopPolicy policy;
     std::shared_ptr<const std::vector<TokenId>> thinking_control_tokens;
     bool preserve_special = false;
+    // Think tags the tokenizer marks special but the serving contract keys on (the Qwen4-35B
+    // tokenizer): the reasoning split and the tool-call output contract need their presented
+    // text, so they present in the output stream even under skip-special presentation.
+    std::vector<TokenId> presenting_special;
     bool split_reasoning  = false;
+
+    [[nodiscard]] std::string_view presentation(TokenId token,
+                                                const qf::DecodedTokenView& decoded) const {
+        if (preserve_special || !decoded.special) { return decoded.bytes; }
+        return std::binary_search(presenting_special.begin(), presenting_special.end(), token)
+                   ? decoded.bytes
+                   : std::string_view{};
+    }
     DecoderState state;
     DecoderState preview_state;
     SemanticThinkingState semantic;
@@ -1258,8 +1276,7 @@ runtime::OutputDecision OutputSession::preview_model(std::span<const TokenId> to
         }
 
         StopMatch match;
-        const std::string_view bytes =
-            !impl_->preserve_special && decoded.special ? std::string_view{} : decoded.bytes;
+        const std::string_view bytes = impl_->presentation(token, decoded);
         feed_token_bytes(impl_->preview_state, bytes, impl_->policy, impl_->preview_output, count,
                          &match);
 
@@ -1343,7 +1360,7 @@ runtime::OutputDecision OutputSession::preview_control(std::span<const TokenId> 
         if (impl_->preview_state.in_reasoning) { ++impl_->preview_state.reasoning_tokens; }
         feed_semantic_thinking(impl_->preview_semantic, decoded.bytes);
         const std::string_view presentation_bytes =
-            !impl_->preserve_special && decoded.special ? std::string_view{} : decoded.bytes;
+            impl_->presentation(token, decoded);
         feed_token_bytes(impl_->preview_state, presentation_bytes, impl_->policy,
                          impl_->preview_output, static_cast<std::uint32_t>(index + 1), nullptr);
     }

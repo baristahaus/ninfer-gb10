@@ -61,15 +61,18 @@ constexpr Work gdn(U t, U batch, bool record, bool prefill = false, bool fp8_pro
     return work;
 }
 
-constexpr Work qsa(U t, bool reuse, bool fp8_query_gate_output = false) {
+constexpr Work qsa(U t, bool reuse, bool fp8_query_gate_output = false, U hidden = 2560,
+                   U query_size = 6144, U kv_size = 512) {
     // Attention and selection depend on device-resident positions/valid extents and chosen
     // indices. Do not substitute a graph's maximum context for those values. This is the
     // projection floor only; the report identifies it as such and retains context metadata.
-    const U parameters   = 2560 * (12288 + 512 + 512 + 128 + (reuse ? 0 : 512) + 6144);
-    const U weight_bytes = projection_bytes(12288, 2560, fp8_query_gate_output) +
-                           projection_bytes(2560, 6144, fp8_query_gate_output) +
-                           2 * 2560 * (512 + 512 + 128 + (reuse ? 0 : 512));
-    return dense_stored(parameters, weight_bytes, t, 4 * 2560 * t);
+    // The defaults are the 125B instance; the op passes its shape's geometry.
+    const U parameters =
+        hidden * (2 * query_size + 2 * kv_size + 128 + (reuse ? 0 : 512) + query_size);
+    const U weight_bytes = projection_bytes(2 * query_size, hidden, fp8_query_gate_output) +
+                           projection_bytes(hidden, query_size, fp8_query_gate_output) +
+                           2 * hidden * (2 * kv_size + 128 + (reuse ? 0 : 512));
+    return dense_stored(parameters, weight_bytes, t, 4 * hidden * t);
 }
 
 constexpr Work hyper(U t, bool injection, bool combine, bool fp8_down, bool fp8_up) {

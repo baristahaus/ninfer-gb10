@@ -55,6 +55,11 @@ NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(PleProjection, 10240, 2048)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(QsaQueryGate, 12288, 2560)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(NarrowProjection, 512, 2560)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(IndexKey, 128, 2560)
+// The Qwen4-35B-A3B QSA narrow projections on the same schedules (the packed query/gate
+// shape 8192x2048 is the Gdn35BQkv instantiation above). These two shapes satisfy the same
+// divisibility as their 2560-column siblings.
+NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(NarrowProjection2048, 512, 2048)
+NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(IndexKey2048, 128, 2048)
 // DFlash2 draft: the selector's rank projection and the layer context key/value projections.
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(SelectorRank, 256, 2560)
 NINFER_FLASH_NEXT_SMALL_T_LAUNCHERS(ContextKV, 1024, 2560)
@@ -92,8 +97,7 @@ struct HcDownSiluOutput {
 template <class Geometry, int ActiveTokens>
 void launch_hc_down_silu_exact(const Tensor& x, const Weight& weight, Tensor& out,
                                cudaStream_t stream) {
-    using Schedule =
-        typename Bf16LinearSmallTProductionSchedule<Geometry, ActiveTokens>::Type;
+    using Schedule = typename Bf16LinearSmallTProductionSchedule<Geometry, ActiveTokens>::Type;
     constexpr int kBlocks = Geometry::kOutputRows / Schedule::kRowsPerCta;
     bf16_small_t_inner_kernel<Geometry, ActiveTokens, Schedule>
         <<<kBlocks, Schedule::kThreads, 0, stream>>>(
@@ -116,10 +120,9 @@ constexpr auto kHcDownSiluLaunchers = make_hc_down_silu_launchers<HcDownGeometry
 constexpr auto kHcDown2048SiluLaunchers = make_hc_down_silu_launchers<HcDown2048Geometry>(
     std::make_index_sequence<kFlashNextSmallTMax - kBf16SmallTMinTokens + 1>{});
 
-template <int ActiveTokens>
+template <class Geometry, int ActiveTokens>
 void launch_narrow_triple_exact(const Tensor& x, const Weight* const (&weights)[3],
                                 Tensor* const (&outs)[3], cudaStream_t stream) {
-    using Geometry = NarrowProjectionGeometry;
     using Schedule = typename Bf16LinearSmallTProductionSchedule<Geometry, ActiveTokens>::Type;
     Bf16SmallTProjections<3> projections{};
     for (int i = 0; i < 3; ++i) {
@@ -136,14 +139,17 @@ void launch_narrow_triple_exact(const Tensor& x, const Weight* const (&weights)[
 using NarrowTripleLaunch = void (*)(const Tensor&, const Weight* const (&)[3], Tensor* const (&)[3],
                                     cudaStream_t);
 
-template <std::size_t... Offsets>
+template <class Geometry, std::size_t... Offsets>
 constexpr auto make_narrow_triple_launchers(std::index_sequence<Offsets...>) {
     return std::array<NarrowTripleLaunch, sizeof...(Offsets)>{
-        &launch_narrow_triple_exact<kBf16SmallTMinTokens + static_cast<int>(Offsets)>...};
+        &launch_narrow_triple_exact<Geometry, kBf16SmallTMinTokens + static_cast<int>(Offsets)>...};
 }
 
-constexpr auto kNarrowTripleLaunchers = make_narrow_triple_launchers(
+constexpr auto kNarrowTripleLaunchers = make_narrow_triple_launchers<NarrowProjectionGeometry>(
     std::make_index_sequence<kFlashNextSmallTMax - kBf16SmallTMinTokens + 1>{});
+constexpr auto kNarrowTriple2048Launchers =
+    make_narrow_triple_launchers<NarrowProjection2048Geometry>(
+        std::make_index_sequence<kFlashNextSmallTMax - kBf16SmallTMinTokens + 1>{});
 
 } // namespace
 
@@ -154,16 +160,28 @@ bool launch_bf16_narrow_triple_small_t(const Tensor& x, const Weight& first, con
     if (tokens < kBf16SmallTMinTokens || tokens > kFlashNextSmallTMax) return false;
     const Weight* const weights[3]{&first, &second, &third};
     Tensor* const outs[3]{&first_out, &second_out, &third_out};
+    // One narrow-triple geometry per registered QSA narrow width: the 125B 512x2560 and the
+    // 35B 512x2048 key/value/index-query triple.
+    const bool is_2560 = first.qtype == QType::BF16 &&
+                         first.n == NarrowProjectionGeometry::kOutputRows &&
+                         first.k == NarrowProjectionGeometry::kInputRows;
+    const bool is_2048 = first.qtype == QType::BF16 &&
+                         first.n == NarrowProjection2048Geometry::kOutputRows &&
+                         first.k == NarrowProjection2048Geometry::kInputRows;
+    if (!is_2560 && !is_2048) return false;
+    const std::int32_t rows =
+        is_2560 ? NarrowProjectionGeometry::kOutputRows : NarrowProjection2048Geometry::kOutputRows;
+    const std::int32_t cols =
+        is_2560 ? NarrowProjectionGeometry::kInputRows : NarrowProjection2048Geometry::kInputRows;
     for (int i = 0; i < 3; ++i) {
         const Weight& w = *weights[i];
-        if (w.qtype != QType::BF16 || w.layout != QuantLayout::Contiguous ||
-            w.n != NarrowProjectionGeometry::kOutputRows ||
-            w.k != NarrowProjectionGeometry::kInputRows || outs[i]->ne[1] != tokens) {
+        if (w.qtype != QType::BF16 || w.layout != QuantLayout::Contiguous || w.n != rows ||
+            w.k != cols || outs[i]->ne[1] != tokens) {
             return false;
         }
     }
-    kNarrowTripleLaunchers[static_cast<std::size_t>(tokens - kBf16SmallTMinTokens)](x, weights,
-                                                                                    outs, stream);
+    const auto& table = is_2560 ? kNarrowTripleLaunchers : kNarrowTriple2048Launchers;
+    table[static_cast<std::size_t>(tokens - kBf16SmallTMinTokens)](x, weights, outs, stream);
     return true;
 }
 
@@ -183,7 +201,9 @@ void launch_bf16_small_t(const Tensor& x, const Weight& weight, Tensor& out, cud
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(PleProjection)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(QsaQueryGate)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(NarrowProjection)
+    NINFER_FLASH_NEXT_SMALL_T_DISPATCH(NarrowProjection2048)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(IndexKey)
+    NINFER_FLASH_NEXT_SMALL_T_DISPATCH(IndexKey2048)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(SelectorRank)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(ContextKV)
     NINFER_FLASH_NEXT_SMALL_T_DISPATCH(DraftFeature)
@@ -214,14 +234,12 @@ void launch_bf16_hc_down_silu_small_t(const Tensor& x, const Weight& weight, Ten
     if (weight.n == HcDownGeometry::kOutputRows && weight.k == HcDownGeometry::kInputRows) {
         return kHcDownSiluLaunchers[index](x, weight, out, stream);
     }
-    if (weight.n == HcDown2048Geometry::kOutputRows &&
-        weight.k == HcDown2048Geometry::kInputRows) {
+    if (weight.n == HcDown2048Geometry::kOutputRows && weight.k == HcDown2048Geometry::kInputRows) {
         return kHcDown2048SiluLaunchers[index](x, weight, out, stream);
     }
     throw std::invalid_argument(
-        "BF16 HyperConnection down-SiLU: unsupported exact problem (n=" +
-        std::to_string(weight.n) + ", k=" + std::to_string(weight.k) +
-        "); this route has (320, 10240) and (256, 8192)");
+        "BF16 HyperConnection down-SiLU: unsupported exact problem (n=" + std::to_string(weight.n) +
+        ", k=" + std::to_string(weight.k) + "); this route has (320, 10240) and (256, 8192)");
 }
 
 } // namespace ninfer::ops::detail::flash_next

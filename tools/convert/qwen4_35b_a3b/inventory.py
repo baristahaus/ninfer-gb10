@@ -27,15 +27,18 @@ FP32 = "fp32"
 NF4 = "nf4_g16_e4m3fn"
 NVFP4 = "nvfp4"
 Q8 = "q8_g32_fp16"
+Q4 = "q4_g64_fp16"
+Q5 = "q5_g64_fp16"
 I32 = "int32"
 CONTIGUOUS = "contiguous_le_v1"
 ROW_SPLIT = "row_split_k128_v1"
 EXPERT_NVFP4 = "expert_block_scale_k16_m128x4_v1"
 ROW_PAGED = "row_paged_g16_4k_v1"
 
-# Routed-expert emission: "q8" (the native ops::sparse_moe route, default) or "nvfp4"
-# (the frozen 125B-family bank layout, kept for the A4 route).
-MOE_MODES = ("q8", "nvfp4")
+# Routed-expert emission: "q8" (the native ops::sparse_moe route, default), "nvfp4"
+# (the frozen 125B-family bank layout, kept for the A4 route), or "gwi" (the
+# groupwise-int route the Qwen3.6-35B-A3B artifact uses: Q4_G64 gate_up, Q5_G64 down).
+MOE_MODES = ("q8", "nvfp4", "gwi")
 
 # Text geometry (the HF ``text_config`` values this recipe accepts).
 HIDDEN = 2048
@@ -179,6 +182,24 @@ def _routed_banks(prefix: str, moe: str) -> tuple[TensorSpec, ...]:
                 EXPERT_NVFP4,
             ),
             direct(prefix + "experts.down_input_divisors", (EXPERTS,), FP32),
+        )
+    # The groupwise-int route (the Qwen3.6-35B-A3B artifact's expert quant):
+    # flat row-split banks with Q4_G64_FP16 gate_up and Q5_G64_FP16 down —
+    # the sparse_moe "main" codec profile (decode + prefill).
+    if moe == "gwi":
+        return (
+            TensorSpec(
+                prefix + "experts.gate_up",
+                (EXPERTS * 2 * EXPERT_INTERMEDIATE, HIDDEN),
+                Q4,
+                ROW_SPLIT,
+            ),
+            TensorSpec(
+                prefix + "experts.down",
+                (EXPERTS * HIDDEN, EXPERT_INTERMEDIATE),
+                Q5,
+                ROW_SPLIT,
+            ),
         )
     # The native sparse_moe route admits flat row-split Q8_G32_FP16 banks:
     # routed_gate_up [experts * 2 * intermediate, hidden], routed_down

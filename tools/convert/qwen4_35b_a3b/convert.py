@@ -50,10 +50,18 @@ from . import descriptor, inventory
 OUTPUT_BASENAMES = {
     "q8": "qwen4_35b_a3b_q38fn_q8.ninfer",
     "nvfp4": "qwen4_35b_a3b_q38fn.ninfer",
+    "gwi": "qwen4_35b_a3b_q38fn_gwi.ninfer",
 }
 RECIPE_IDS = {
     "q8": "qwen4_35b_a3b_q38fn_q8_a16-v3",
     "nvfp4": "qwen4_35b_a3b_q38fn_nvfp4_a16-v3",
+    "gwi": "qwen4_35b_a3b_q38fn_gwi_a16-v3",
+}
+# Per-mode checkpoint weights identity (the conversion report's identity block).
+WEIGHTS_IDS = {
+    "q8": inventory.WEIGHTS_ID,
+    "nvfp4": inventory.WEIGHTS_ID,
+    "gwi": "groupwise-int-q4q5",
 }
 SOURCE_REPOSITORY = "Qwen/Qwen4-35B-A3B"
 NVFP4_REPOSITORY = "RadixArk/Qwen4-35B-A3B-NVFP4"
@@ -177,7 +185,7 @@ def base_signatures(moe: str = "q8") -> dict[str, tuple[tuple[int, ...], str]]:
         expected[name] = ((inventory.PLE_ROWS_PER_SHARD, inventory.PLE_WIDTH), "BF16")
     for name, rows in zip(_PLE_HASH, inventory.PLE_HASH_ROWS):
         expected[name] = ((rows,), "I64")
-    if moe == "q8":
+    if moe in ("q8", "gwi"):
         expected.update(q8_source_signatures())
     return expected
 
@@ -471,7 +479,7 @@ def ple_table_payload(
 
 
 def q8_bank_payload(base: SafetensorsSource, layer: int, role: str, spec, device) -> bytes:
-    """One fused BF16 checkpoint bank quantized to Q8_G32_FP16 row-split."""
+    """One fused BF16 checkpoint bank quantized to the spec's groupwise row-split format."""
     source = f"{_LAYERS}{layer}.mlp.experts.{role}_proj"
     tensor = read_tensor(base, source)
     if tensor.dtype != torch.bfloat16:
@@ -596,7 +604,7 @@ def convert(
     specs: list[ResourceSpec] = [
         ResourceSpec(name, len(data)) for name, data in resource_map.items()
     ]
-    if quantized is None and moe != "q8":
+    if quantized is None and moe == "nvfp4":
         raise ValueError(f"the {moe} route requires --nvfp4")
     with SafetensorsSource(source) as base, (SafetensorsSource(quantized) if quantized else _NullSource()) as experts:
         hash_controls = ple_hash_controls(base)
@@ -639,6 +647,9 @@ def convert(
                 "moe": (
                     "q8_g32_fp16 row-split banks from the fused BF16 checkpoint banks"
                     if moe == "q8"
+                    else "q4_g64_fp16 gate_up / q5_g64_fp16 down row-split banks from the "
+                    "fused BF16 checkpoint banks (the Qwen3.6-35B-A3B groupwise-int route)"
+                    if moe == "gwi"
                     else "preserve_codes_scales; RN_FP32(1/multiplier) divisors"
                 ),
                 "ple_encoding": "nf4_g16_e4m3fn stored-scale MSE, one object divisor",
@@ -662,7 +673,10 @@ def convert(
             file_bytes = artifact.file_bytes
 
     report = {
-        "identity": {"model_id": inventory.MODEL_ID, "weights_id": inventory.WEIGHTS_ID},
+        "identity": {
+            "model_id": inventory.MODEL_ID,
+            "weights_id": WEIGHTS_IDS[moe],
+        },
         "target_key": inventory.TARGET_KEY,
         "recipe_id": recipe_id,
         "moe_mode": moe,

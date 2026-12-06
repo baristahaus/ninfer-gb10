@@ -111,6 +111,34 @@ def test_nvfp4_variant_keeps_bank_objects():
         assert divisors.shape == (256,) and divisors.format == inventory.FP32
 
 
+def test_gwi_variant_matches_qwen36_groupwise_int_route():
+    """The gwi route reproduces the Qwen3.6-35B-A3B artifact's expert quant: Q4 gate_up,
+    Q5 down, flat row-split banks; no A4 divisors; shared expert stays the BF16 route."""
+    by_id = {spec.id: spec for spec in inventory.text_specs("gwi")}
+    gate_up = by_id["model.language_model.layers.0.mlp.experts.gate_up"]
+    assert gate_up.shape == (256 * 1024, 2048) and gate_up.format == inventory.Q4
+    assert gate_up.layout == inventory.ROW_SPLIT
+    down = by_id["model.language_model.layers.0.mlp.experts.down"]
+    assert down.shape == (256 * 2048, 512) and down.format == inventory.Q5
+    assert down.layout == inventory.ROW_SPLIT
+    assert "model.language_model.layers.0.mlp.experts.gate_up_input_divisors" not in by_id
+    shared = by_id["model.language_model.layers.0.mlp.shared_expert.gate_proj.weight"]
+    assert shared.format == inventory.BF16
+    # Every layer's banks carry the matched route.
+    for layer in (0, 20, 39):
+        by_layer = {s.id: s for s in inventory.text_specs("gwi")}
+        assert by_layer[f"model.language_model.layers.{layer}.mlp.experts.gate_up"].format == inventory.Q4
+        assert by_layer[f"model.language_model.layers.{layer}.mlp.experts.down"].format == inventory.Q5
+
+
+def test_gwi_source_signature_contract():
+    gwi = convert.base_signatures("gwi")
+    # The gwi route consumes the same fused BF16 checkpoint banks as q8.
+    assert gwi["model.language_model.layers.0.mlp.experts.gate_up_proj"] == ((256, 1024, 2048), "BF16")
+    assert gwi["model.language_model.layers.39.mlp.experts.down_proj"] == ((256, 2048, 512), "BF16")
+    assert "model.language_model.layers.0.mlp.experts.gate_up" not in gwi
+
+
 def test_source_signature_contracts():
     base = convert.base_signatures()
     # Convolutions arrive channel-major with a single-channel tap axis.

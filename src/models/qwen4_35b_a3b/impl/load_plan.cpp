@@ -78,18 +78,30 @@ FinalHyperConnectionPlan bind_final_hc(artifact::Binder& binder, const std::stri
 }
 
 MoePlan bind_main_moe(artifact::Binder& binder, const std::string& prefix) {
-    // The native ops::sparse_moe route: fused Q8 row-split expert banks and a BF16 shared
+    // The native ops::sparse_moe route: fused row-split expert banks and a BF16 shared
     // expert; the router and the shared-expert score row compose into the op's [257,2048]
     // router_shared_gate at view construction. The routed banks are bound directly (they are
-    // quantized objects, not A16 projections).
+    // quantized objects, not A16 projections). The bank format follows the artifact's
+    // recorded object format: q8_g32_fp16 (the native route) or the groupwise-int pair
+    // q4_g64_fp16 gate_up / q5_g64_fp16 down (the Qwen3.6-35B-A3B expert route); the
+    // sparse_moe plan resolver validates the pairing.
     const auto routed = [&](const std::string& name, std::initializer_list<std::uint64_t> shape) {
-        auto reference = binder.parameter(name, shape, artifact::Residency::Device,
-                                          QType::Q8_G32_FP16);
+        const auto& bindings = binder.reader().directory().bindings;
+        const auto found = bindings.find(name);
+        if (found == bindings.end() || found->second.parts.empty()) {
+            throw artifact::ArtifactError("missing logical parameter " + name);
+        }
+        const QType format = binder.reader().geometry(found->second.parts.front().object).format;
+        if (format != QType::Q8_G32_FP16 && format != QType::Q4_G64_FP16 &&
+            format != QType::Q5_G64_FP16) {
+            throw artifact::ArtifactError(
+                name + ": the routed bank must be q8_g32_fp16, q4_g64_fp16, or q5_g64_fp16");
+        }
+        auto reference = binder.parameter(name, shape, artifact::Residency::Device, format);
         const auto& object = binder.reader().directory().tensor(
             reference.binding.parts.front().object);
-        if (object.format != "q8_g32_fp16" || object.layout != "row_split_k128_v1") {
-            throw artifact::ArtifactError(name + ": the routed bank must be q8_g32_fp16 "
-                                                "row_split_k128_v1");
+        if (object.layout != "row_split_k128_v1") {
+            throw artifact::ArtifactError(name + ": the routed bank must be row_split_k128_v1");
         }
         return reference;
     };

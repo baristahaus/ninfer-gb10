@@ -235,7 +235,11 @@ public:
             tier_prefetch(prompt.tier_session_key());
             const std::string tier_session_capture(prompt.tier_session_key());
             auto output = instance_.frontend.make_output_session(
-                prompt, options.stop, options.output, options.execution.thinking);
+                prompt, options.stop, options.output, options.execution.thinking,
+                options.constraint, options.tool_choice);
+            // Constrained decoding is announced to the Program's admission plan so the sampler
+            // reads the graph-stable mask row; unconstrained lanes keep a null mask.
+            options.execution.grammar_constrained = output.constrained();
             const std::uint32_t capacity_output =
                 max_context_ - prompt_summary.prompt_tokens + static_cast<std::uint32_t>(1);
             try {
@@ -1945,6 +1949,9 @@ private:
         if (!request->sequence) {
             throw std::logic_error("prefill request has no sequence handle");
         }
+        // The final prefill chunk samples the first token: its mask must be resident before the
+        // chunk executes. Grammar state has not advanced since submit, so this is the submit mask.
+        stage_grammar_mask(request, *request->sequence);
         setup.finish();
         ProgramCallScope program_call(*this);
         auto progress =
@@ -2457,10 +2464,34 @@ private:
         }
     }
 
+    // Constrained rows stage a fresh grammar mask (position zero) before each sampling round:
+    // decode rounds here, and the sampled prefill that produces the first token. No-op for
+    // unconstrained rows, so unconstrained decoding is untouched.
+    void stage_grammar_mask(const std::shared_ptr<Request>& request,
+                            const SequenceHandle& sequence) {
+        if (!request->output.constrained()) { return; }
+        const std::size_t words = request->output.grammar_mask_words();
+        std::vector<std::uint32_t> mask(words);
+        (void)request->output.grammar_masks({}, mask);
+        instance_.program->stage_grammar_mask(sequence, mask);
+    }
+
+    void stage_round_grammar_masks(const RoundMembership& membership) {
+        for (std::size_t row = 0; row < membership.size; ++row) {
+            const auto& request = slots_[membership.lanes[row]];
+            if (request == nullptr || !request->sequence) { continue; }
+            stage_grammar_mask(request, membership.sequences[row]);
+        }
+    }
+
     void run_decode_round(const RoundMembership& membership,
                           const std::array<bool, kMaximumConcurrency>& cancelled_at_unit_start) {
         nvtx::ScopedRange decode_range(nvtx::Name::Decode, nvtx::Category::Decode,
                                        static_cast<std::uint64_t>(membership.size));
+        // Constrained rows consume a fresh grammar mask (position zero) each round, conditioned on
+        // the grammar state advanced at the previous commit. The mask is uploaded before the round
+        // enters the captured graph; unconstrained rows never touch the buffer.
+        stage_round_grammar_masks(membership);
         ProgramCallScope program_call(*this);
         auto pending = instance_.program->decode(
             membership.sequence_span(), membership.budget_span(), &program_call.failed_timing());

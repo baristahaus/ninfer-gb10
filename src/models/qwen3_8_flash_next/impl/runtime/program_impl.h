@@ -1134,6 +1134,17 @@ ProgramImplCore::ProgramImplCore(const LoadedModelData& model_in, const Sequence
     }
     token_counts    = plan.persistent.token_counts.bind(backing);
     sampling_config = plan.persistent.sampling_config.bind(backing);
+    grammar_masks   = plan.persistent.grammar_masks.bind(backing);
+    {
+        // Allocate pinned staging for engine-side mask uploads (one packed mask per lane).
+        const std::size_t words = static_cast<std::size_t>((TextConfig::token_domain + 31) / 32);
+        grammar_host.emplace(words * sizeof(std::uint32_t) * max_concurrency);
+        grammar_host_words = static_cast<std::uint32_t*>(grammar_host->data());
+        // Every vocabulary token is admitted until the engine stages a request mask.
+        CUDA_CHECK(cudaMemsetAsync(grammar_masks.data, 0xFF, grammar_masks.bytes(),
+                                   device.stream()));
+    }
+    grammar_lane_constrained.fill(false);
     active_continuations.fill(continuation_capacity);
     for (std::uint32_t lane = 0; lane < max_concurrency; ++lane) { lane_epochs[lane] = 1; }
     for (std::uint32_t index = 0; index < continuation_capacity; ++index) {
@@ -10325,7 +10336,8 @@ void ProgramImplCore::start_sequence(std::uint32_t lane, SequenceState& sequence
             : ninfer::models::is_masked_draft_backend(speculative_backend) ? prompt_tokens
                                                                            : 0U;
         materialize_sequence_kv(sequence, prompt_tokens, backend_materialized);
-        install_sampling(sequence, request, request_plan.sampling);
+        install_sampling(sequence, request, request_plan.sampling,
+                         request_plan.grammar_constrained);
         sequence.rope_delta = staged.prompt.rope_delta;
         set_device_i32(io.rope_delta, sequence.rope_delta);
 
@@ -11891,7 +11903,8 @@ void ProgramImplCore::prepare_graphs() {
 }
 
 void ProgramImplCore::install_sampling(SequenceState& sequence, RequestControl& request,
-                                       const ops::SamplingConfig& config) {
+                                       const ops::SamplingConfig& config,
+                                       bool grammar_constrained) {
     Tensor counts             = token_counts.slice(1, static_cast<std::int32_t>(sequence.lane), 1)
                                     .view({TextConfig::token_domain});
     request.sampling_host     = config;
@@ -11907,10 +11920,36 @@ void ProgramImplCore::install_sampling(SequenceState& sequence, RequestControl& 
     if (penalties) { CUDA_CHECK(cudaMemsetAsync(counts.data, 0, counts.bytes(), device.stream())); }
     request.sampling_host.token_counts =
         penalties ? static_cast<std::int32_t*>(counts.data) : nullptr;
+    grammar_lane_constrained[sequence.lane] = grammar_constrained;
+    if (grammar_constrained) {
+        // Graph-stable device row for this lane's packed vocabulary mask; contents are staged by
+        // the Engine before every sampling round.
+        request.sampling_host.mask = {
+            static_cast<const std::uint32_t*>(
+                grammar_masks.slice(1, static_cast<std::int32_t>(sequence.lane), 1).data),
+            static_cast<std::int32_t>(grammar_mask_stride())};
+    }
     Tensor config_lane = sampling_config.slice(1, static_cast<std::int32_t>(sequence.lane), 1);
     CUDA_CHECK(cudaMemcpyAsync(config_lane.data, &request.sampling_host,
                                sizeof(request.sampling_host), cudaMemcpyHostToDevice,
                                device.stream()));
+}
+
+void ProgramImplCore::stage_grammar_mask(std::uint32_t lane,
+                                         std::span<const std::uint32_t> words) {
+    if (lane >= max_concurrency || grammar_host_words == nullptr) {
+        throw std::invalid_argument("grammar mask staging lane is invalid");
+    }
+    const std::size_t stride = grammar_mask_stride();
+    if (words.size() != stride) {
+        throw std::invalid_argument("grammar mask has the wrong word count");
+    }
+    std::memcpy(grammar_host_words + std::size_t{lane} * stride, words.data(),
+                words.size_bytes());
+    CUDA_CHECK(cudaMemcpyAsync(grammar_masks.slice(1, static_cast<std::int32_t>(lane), 1).data,
+                               grammar_host_words + std::size_t{lane} * stride,
+                               words.size_bytes(), cudaMemcpyHostToDevice, device.stream()));
+    grammar_lane_constrained[lane] = true;
 }
 
 void ProgramImplCore::copy_tail(SequenceState& sequence, const Tensor& source,
@@ -12504,6 +12543,12 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             ordinary_host_ingress->state_source_slots[row]      = selectors.source;
             ordinary_host_ingress->state_destination_slots[row] = selectors.destination;
             ordinary_host_ingress->sampling[row]                = request.sampling_host;
+            if (grammar_lane_constrained[lanes[row]]) {
+                ordinary_host_ingress->sampling[row].mask = {
+                    static_cast<const std::uint32_t*>(
+                        grammar_masks.slice(1, static_cast<std::int32_t>(lanes[row]), 1).data),
+                    static_cast<std::int32_t>(grammar_mask_stride())};
+            }
 #ifdef NINFER_QWEN38_FLASH_NEXT
             if (!flash_ple_host || !flash_decode_ple) {
                 throw std::logic_error("Flash-Next ordinary PLE staging is unavailable");

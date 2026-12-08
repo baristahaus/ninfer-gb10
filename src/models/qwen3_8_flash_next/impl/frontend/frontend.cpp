@@ -9,7 +9,12 @@
 #include "models/qwen3_8_flash_next/impl/frontend/processor_types.h"
 #include "models/qwen3_8_flash_next/impl/frontend/test_access.h"
 #include "models/qwen3_8_flash_next/impl/frontend/tool_call_parser.h"
+#include "models/common/qwen/frontend/tool_contract.h"
+#include "models/common/qwen/frontend/tool_grammar.h"
+#include "text/grammar.h"
 #include "text/unicode.h"
+
+#include <mutex>
 
 #include <nlohmann/json.hpp>
 
@@ -946,7 +951,8 @@ public:
                                      .tokenizer_config_json  = resources.tokenizer_config_json,
                                      .generation_config_json = resources.generation_config_json})),
           processor(options.vision_enabled ? processor_options(resources) : qf::ProcessorOptions{}),
-          vision_enabled(options.vision_enabled), max_context(options.max_context) {
+          vision_enabled(options.vision_enabled), max_context(options.max_context),
+          grammar_cache_bytes(options.grammar_cache_bytes) {
         if (options.max_context == 0) {
             throw std::invalid_argument("frontend max_context must be nonzero");
         }
@@ -1019,6 +1025,23 @@ public:
     std::shared_ptr<const std::vector<TokenId>> thinking_control_tokens;
     bool vision_enabled       = true;
     std::uint32_t max_context = 0;
+    std::size_t grammar_cache_bytes = 0;
+    mutable std::once_flag grammar_once;
+    mutable std::unique_ptr<text::GrammarCompiler> grammar_compiler;
+
+    text::GrammarCompiler& grammars() const {
+        std::call_once(grammar_once, [&] {
+            std::vector<std::string> vocab(tokenizer->vocab_size());
+            for (std::size_t id = 0; id < vocab.size(); ++id) {
+                if (!tokenizer->is_valid_token(static_cast<TokenId>(id))) { continue; }
+                const auto decoded = tokenizer->decoded_token(static_cast<TokenId>(id));
+                if (!decoded.special) { vocab[id] = decoded.bytes; }
+            }
+            grammar_compiler = std::make_unique<text::GrammarCompiler>(
+                std::move(vocab), defaults.token_ids, grammar_cache_bytes);
+        });
+        return *grammar_compiler;
+    }
 };
 
 class OutputSession::Impl {
@@ -1027,14 +1050,16 @@ public:
          bool starts_in_reasoning, ThinkingControlOptions thinking,
          std::shared_ptr<const std::vector<TokenId>> thinking_control_tokens_,
          std::shared_ptr<const fi::ToolCallOutputContract> tool_call_output_,
-         bool bare_reasoning_close_)
+         bool bare_reasoning_close_, std::unique_ptr<text::GrammarSession> grammar_ = {},
+         bool combined_ = false)
         : tokenizer(std::move(tokenizer_)), policy(std::move(policy_)),
           thinking_control_tokens(std::move(thinking_control_tokens_)),
           preserve_special(output.raw || output.preserve_special_tokens),
           split_reasoning(starts_in_reasoning && !output.raw),
           tool_call_output(output.raw ? nullptr : std::move(tool_call_output_),
                            output.tool_name_max_length),
-          bare_reasoning_close(bare_reasoning_close_) {
+          bare_reasoning_close(bare_reasoning_close_), grammar(std::move(grammar_)),
+          combined(combined_) {
         if (thinking.budget && *thinking.budget == 0) {
             throw std::invalid_argument("thinking budget must be positive");
         }
@@ -1089,6 +1114,20 @@ public:
     std::vector<GeneratedToolCall> tool_calls;
     ToolCallParseDiagnostics tool_call_parse;
     bool preview_ready = false;
+    std::unique_ptr<text::GrammarSession> grammar;
+    bool combined                 = false;
+    bool saw_content              = false;
+    ConstraintOutputBranch branch = ConstraintOutputBranch::Undecided;
+
+    void accept_grammar(std::span<const TokenId> tokens) {
+        if (!grammar) { return; }
+        try {
+            grammar->accept(tokens);
+        } catch (...) {
+            grammar->discard();
+            throw;
+        }
+    }
 };
 
 std::span<const std::int32_t> PreparedPromptData::position_axis(int axis) const {
@@ -1256,6 +1295,7 @@ runtime::OutputDecision OutputSession::preview_model(std::span<const TokenId> to
         if (impl_->preview_execution_split_after && *impl_->preview_execution_split_after > count) {
             throw std::logic_error("prefix execution split exceeds the accepted token prefix");
         }
+        impl_->accept_grammar(tokens.first(count));
         impl_->preview_ready = true;
         return runtime::OutputDecision{
             .accepted_tokens              = count,
@@ -1390,6 +1430,7 @@ runtime::OutputDecision OutputSession::preview_control(std::span<const TokenId> 
     if (impl_->split_reasoning && impl_->preview_state.in_reasoning) {
         throw std::logic_error("canonical thinking control did not close the reasoning channel");
     }
+    impl_->accept_grammar(tokens);
     impl_->preview_semantic.control_pending = false;
     impl_->preview_semantic.applied         = true;
     impl_->preview_semantic.injected_tokens = static_cast<std::uint32_t>(tokens.size());
@@ -1445,14 +1486,23 @@ PublishedOutput OutputSession::commit_preview() {
     PublishedOutput output = std::move(impl_->preview_output);
     impl_->preview_output.clear();
     impl_->preview_ready = false;
+    if (impl_->grammar) { impl_->grammar->confirm(); }
 
     for (OutputDelta& delta : output) {
         if (delta.channel == OutputChannel::Content) {
-            delta.text                     = impl_->tool_call_output.feed(delta.text);
-            delta.tool_call_progress_bytes = impl_->tool_call_output.tool_call_progress_bytes();
+            if (impl_->combined && impl_->branch == ConstraintOutputBranch::Undecided &&
+                !delta.text.empty()) {
+                impl_->branch = delta.text.front() == '<' ? ConstraintOutputBranch::Tools
+                                                          : ConstraintOutputBranch::Content;
+            }
+            if (!impl_->combined || impl_->branch == ConstraintOutputBranch::Tools) {
+                delta.text                     = impl_->tool_call_output.feed(delta.text);
+                delta.tool_call_progress_bytes = impl_->tool_call_output.tool_call_progress_bytes();
+            }
         }
     }
-    if (impl_->state.terminal) {
+    if (impl_->state.terminal &&
+        (!impl_->combined || impl_->branch == ConstraintOutputBranch::Tools)) {
         fi::ToolCallOutputDecoder::Terminal terminal = impl_->tool_call_output.finish();
         impl_->tool_calls                            = std::move(terminal.tool_calls);
         impl_->tool_call_parse                       = terminal.diagnostics;
@@ -1470,6 +1520,29 @@ PublishedOutput OutputSession::commit_preview() {
         }
     }
     return output;
+}
+
+bool OutputSession::constrained() const noexcept {
+    return impl_ != nullptr && impl_->grammar != nullptr;
+}
+
+std::size_t OutputSession::grammar_mask_words() const noexcept {
+    return impl_ != nullptr && impl_->grammar ? impl_->grammar->mask_words() : 0;
+}
+
+std::uint32_t OutputSession::grammar_masks(std::span<const TokenId> drafts,
+                                           std::span<std::uint32_t> words) {
+    if (impl_ == nullptr || !impl_->grammar) {
+        throw std::logic_error("mask requested for unconstrained output");
+    }
+    return impl_->grammar->masks(drafts, words);
+}
+
+void OutputSession::discard_preview() {
+    if (impl_ == nullptr) { return; }
+    if (impl_->grammar) { impl_->grammar->discard(); }
+    impl_->preview_ready = false;
+    impl_->preview_output.clear();
 }
 
 std::vector<GeneratedToolCall> OutputSession::take_tool_calls() noexcept {
@@ -1581,6 +1654,9 @@ PreparedPrompt Frontend::prepare(PromptInput input, const PreparationControl& co
     auto prepared              = std::make_unique<PreparedPromptData>();
     PreparedPromptData& result = *prepared;
     result.tool_call_output    = tool_call_output;
+    if (!options.tool_jsons.empty()) {
+        result.tool_jsons = std::make_shared<const std::vector<std::string>>(options.tool_jsons);
+    }
     std::vector<std::optional<std::uint32_t>> message_boundaries;
     std::vector<std::optional<std::uint32_t>> cache_boundaries;
     if (has_media) {
@@ -1748,14 +1824,87 @@ std::string Frontend::detokenize_text(std::span<const TokenId> token_ids) const 
 OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
                                             const StopPolicy& caller_stop,
                                             const OutputOptions& output,
-                                            const ThinkingControlOptions& thinking) const {
+                                            const ThinkingControlOptions& thinking,
+                                            const std::optional<OutputConstraint>& constraint,
+                                            const ToolChoice& tool_choice) const {
     if (prompt.data_ == nullptr) { throw std::invalid_argument("prepared prompt is empty"); }
     StopPolicy policy = merge_stop_policy(*impl_->tokenizer, caller_stop);
     if (output.raw) { policy.publish_stop_token = true; }
+    const auto& data = *prompt.data_;
+
+    // Constrained decoding reuses the shared Qwen tool grammar: the Flash-Next artifact renders
+    // tool calls with the same `<tool_call>`/`<function=` byte layout the grammar emits, and the
+    // reasoning close is the artifact's bare `</think>`.
+    std::shared_ptr<const qf::ToolCallOutputContract> grammar_contract;
+    if (data.tool_jsons && !data.tool_jsons->empty()) {
+        grammar_contract = qf::build_tool_call_output_contract(*data.tool_jsons);
+    }
+    grammar_contract = qf::select_tool_call_contract(grammar_contract, tool_choice);
+    if (constraint && grammar_contract && grammar_contract->tools.empty()) {
+        grammar_contract.reset();
+    }
+    const bool combined = constraint && grammar_contract && !grammar_contract->tools.empty();
+    if (combined) {
+        if (constraint->kind != OutputConstraintKind::JsonObject &&
+            constraint->kind != OutputConstraintKind::JsonSchema)
+            throw RequestError(text::constraint_error_kind(constraint->kind),
+                               "active tools can be combined with JSON output constraints");
+        if (!grammar_contract->constrained) {
+            auto structured         = std::make_shared<qf::ToolCallOutputContract>(*grammar_contract);
+            structured->constrained = true;
+            grammar_contract        = std::move(structured);
+        }
+    }
+    const bool tool_constraint = grammar_contract && grammar_contract->constrained;
+    std::unique_ptr<text::GrammarSession> matcher;
+    if (constraint || tool_constraint) {
+        if (impl_->defaults.token_ids.empty() || !caller_stop.token_ids.empty() ||
+            !caller_stop.strings.empty() || !caller_stop.include_model_defaults ||
+            caller_stop.publish_stop_token || output.raw || output.preserve_special_tokens) {
+            throw RequestError(tool_constraint ? RequestErrorKind::InvalidToolConstraint
+                                               : text::constraint_error_kind(constraint->kind),
+                               "constraints require default EOS, text output, no custom stops, and "
+                               "one output language");
+        }
+        if (thinking.budget && data.starts_in_reasoning) {
+            // The artifact's thinking-control suffix closes with the canonical "\n</think>\n\n"
+            // serialization, not the bare close the constrained grammar admits.
+            throw RequestError(
+                tool_constraint ? RequestErrorKind::InvalidToolConstraint
+                                : text::constraint_error_kind(constraint->kind),
+                "constraints with a thinking budget require the canonical reasoning close "
+                "serialization, which this artifact does not produce");
+        }
+        try {
+            const auto close = data.starts_in_reasoning ? kThinkClose : std::string_view{};
+            if (tool_constraint) {
+                for (const auto& tool : grammar_contract->tools) {
+                    if (tool.name.size() > output.tool_name_max_length ||
+                        !std::all_of(tool.name.begin(), tool.name.end(), [](unsigned char c) {
+                            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                   (c >= '0' && c <= '9') || c == '_' || c == '-';
+                        }))
+                        throw RequestError(RequestErrorKind::InvalidToolConstraint,
+                                           "tool name is outside the output contract: " +
+                                               tool.name);
+                }
+                matcher = qf::compile_tool_grammar(impl_->grammars(), *grammar_contract, close, {},
+                                                   constraint);
+            } else {
+                matcher = impl_->grammars().compile(*constraint, close, {});
+            }
+        } catch (const RequestError&) { throw; } catch (const std::invalid_argument& error) {
+            throw RequestError(tool_constraint ? RequestErrorKind::InvalidToolConstraint
+                                               : text::constraint_error_kind(constraint->kind),
+                               error.what());
+        }
+    }
+
     return OutputSession(std::make_unique<OutputSession::Impl>(
-        impl_->tokenizer, std::move(policy), output, prompt.data_->starts_in_reasoning, thinking,
-        impl_->thinking_control_tokens, prompt.data_->tool_call_output,
-        impl_->chat_template.semantics() == fi::ChatTemplateSemantics::Qwen4ReasoningEffort));
+        impl_->tokenizer, std::move(policy), output, data.starts_in_reasoning, thinking,
+        impl_->thinking_control_tokens, data.tool_call_output,
+        impl_->chat_template.semantics() == fi::ChatTemplateSemantics::Qwen4ReasoningEffort,
+        std::move(matcher), combined));
 }
 
 const StopPolicy& Frontend::default_stop_policy() const noexcept { return impl_->defaults; }

@@ -26,6 +26,7 @@ struct FrontendOptions {
     std::size_t media_cache_bytes          = kDefaultMediaCacheBytes;
     std::size_t media_live_bytes           = kDefaultMediaLiveBytes;
     std::uint32_t media_preprocess_threads = 0;
+    std::size_t grammar_cache_bytes        = 256ULL * 1024 * 1024;
 };
 
 struct FrontendResources;
@@ -120,6 +121,16 @@ public:
     void validate_generation_capacity(std::uint32_t effective_output_tokens) const;
     [[nodiscard]] runtime::OutputDecision preview_terminal(FinishReason reason);
     [[nodiscard]] PublishedOutput commit_preview();
+    void discard_preview();
+    // Constrained decoding: true when the request carries an output grammar (tool_choice or
+    // response_format). The mask words are packed vocabulary bitmasks, one position per decode
+    // round; a set bit admits the token.
+    [[nodiscard]] bool constrained() const noexcept;
+    [[nodiscard]] std::size_t grammar_mask_words() const noexcept;
+    // Fills `words` with the mask for the next sampled token given pending speculative drafts
+    // (empty for ordinary rounds). Returns the dead-position bitmask (bit i = draft i unreachable).
+    [[nodiscard]] std::uint32_t grammar_masks(std::span<const TokenId> drafts,
+                                              std::span<std::uint32_t> words);
     [[nodiscard]] std::vector<GeneratedToolCall> take_tool_calls() noexcept;
     [[nodiscard]] ToolCallParseDiagnostics tool_call_parse_diagnostics() const noexcept;
     [[nodiscard]] std::uint32_t reasoning_tokens() const noexcept;
@@ -159,7 +170,9 @@ public:
     [[nodiscard]] OutputSession
     make_output_session(const PreparedPrompt& prompt, const StopPolicy& caller_stop,
                         const OutputOptions& output            = {},
-                        const ThinkingControlOptions& thinking = {}) const;
+                        const ThinkingControlOptions& thinking = {},
+                        const std::optional<OutputConstraint>& constraint = {},
+                        const ToolChoice& tool_choice                     = {}) const;
     [[nodiscard]] const StopPolicy& default_stop_policy() const noexcept;
 
 private:

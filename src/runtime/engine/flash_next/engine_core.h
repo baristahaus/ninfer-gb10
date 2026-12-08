@@ -2470,9 +2470,19 @@ private:
     void stage_grammar_mask(const std::shared_ptr<Request>& request,
                             const SequenceHandle& sequence) {
         if (!request->output.constrained()) { return; }
+        // The grammar emits one bit per tokenizer id (248077); the program row is one bit per
+        // sampling token_domain (248320). Pad with zero words — ids beyond the tokenizer domain
+        // are invalid and must stay masked out.
         const std::size_t words = request->output.grammar_mask_words();
         std::vector<std::uint32_t> mask(words);
         (void)request->output.grammar_masks({}, mask);
+        const std::size_t stride = instance_.program->grammar_mask_stride();
+        if (words > stride) {
+            throw std::invalid_argument("grammar mask exceeds the vocabulary row stride");
+        }
+        if (words < stride) {
+            mask.resize(stride, 0);
+        }
         instance_.program->stage_grammar_mask(sequence, mask);
     }
 

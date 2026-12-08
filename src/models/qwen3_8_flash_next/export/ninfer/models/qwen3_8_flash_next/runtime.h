@@ -963,6 +963,9 @@ public:
     // its next sampling round. The device buffer address is graph-stable; only contents change.
     void stage_grammar_mask(SequenceHandle<Variant> sequence,
                             std::span<const std::uint32_t> words);
+    // Packed-vocabulary row stride (one bit per sampling token_domain) of the grammar mask
+    // buffer; the grammar's tokenizer-domain mask is padded to this width when staged.
+    [[nodiscard]] std::size_t grammar_mask_stride() const noexcept;
     // Advance each live sequence with its exact target-owned token row. This does not sample or
     // advance sampler RNG/occurrence state; callers own output publication and budget accounting.
     // Each optional execution split is relative to its row's forced-token span.

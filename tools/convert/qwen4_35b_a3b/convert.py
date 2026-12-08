@@ -50,7 +50,9 @@ from . import descriptor, inventory
 OUTPUT_BASENAMES = {
     "q8": "qwen4_35b_a3b_q38fn_q8.ninfer",
     "nvfp4": "qwen4_35b_a3b_q38fn.ninfer",
-    "gwi": "qwen4_35b_a3b_q38fn_gwi.ninfer",
+    # The gwi expert quant (q4_g64_fp16 gate_up / q5_g64_fp16 down) is the all-resident
+    # 5090 route; the delivered artifact is named for its expert quant, not the internal mode.
+    "gwi": "qwen4_35b_a3b_q38fn_q4g64.ninfer",
 }
 RECIPE_IDS = {
     "q8": "qwen4_35b_a3b_q38fn_q8_a16-v3",

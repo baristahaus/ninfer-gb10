@@ -3,12 +3,16 @@ import json
 import struct
 from math import prod
 
+import numpy as np
 import pytest
 import torch
 
-from tools.artifact.layouts import encoded_size
+from tools.artifact.codecs.row_split import encode_row_split
+from tools.artifact.formats import get_format
+from tools.artifact.layouts import encoded_size, row_split_geometry
 from tools.artifact.schema import TensorSpec, plan_objects
 from tools.convert.qwen4_35b_a3b import convert, descriptor, inventory
+from tools.convert.quantization.groupwise import quantize_matrix
 from tools.convert.sources.safetensors import SafetensorsSource
 
 
@@ -137,6 +141,101 @@ def test_gwi_source_signature_contract():
     assert gwi["model.language_model.layers.0.mlp.experts.gate_up_proj"] == ((256, 1024, 2048), "BF16")
     assert gwi["model.language_model.layers.39.mlp.experts.down_proj"] == ((256, 2048, 512), "BF16")
     assert "model.language_model.layers.0.mlp.experts.gate_up" not in gwi
+
+
+def test_gwi_output_is_named_for_its_expert_quant():
+    # The delivered all-resident 5090 artifact is the q4_g64_fp16 re-emit (RC-3 Slice C).
+    assert convert.OUTPUT_BASENAMES["gwi"] == "qwen4_35b_a3b_q38fn_q4g64.ninfer"
+
+
+def test_gwi_emits_no_tier_plan_all_experts_hot():
+    # Slice C's whole point: the q4/q5 artifact must carry no tier plan, so the loader
+    # binds every expert hot (tier_pinned=0). The tier planner matches only q8 banks.
+    gwi_objects = plan_objects(
+        [inventory.TensorSpec(s.id, s.shape, s.format, s.layout)
+         for s in inventory.text_specs("gwi")]
+    )
+    assert convert.expert_tier_plan(gwi_objects, convert.DEVICE_BUDGET_MIB) is None
+    # And it still fits the 5090 device fully hot: every non-file-backed object is
+    # device-resident and stays below the dry-run obtainable budget.
+    resident = sum(
+        encoded_size(o.layout, o.format, o.shape)
+        for o in inventory.text_specs("gwi")
+        if o.format != inventory.NF4  # the PLE table is file-backed, not device-resident
+    )
+    q8_resident = sum(
+        encoded_size(o.layout, o.format, o.shape)
+        for o in inventory.text_specs("q8")
+        if o.format != inventory.NF4
+    )
+    mib = 1 << 20
+    assert resident < 24_000 * mib, resident / mib
+    assert resident < q8_resident  # q4/q5 is strictly smaller than the tiered q8 footprint
+
+
+def _oracle_decode_row_split(payload: bytes, spec, n: int, k: int):
+    """Independent FP64 dequantization straight from the stored row-split bytes.
+
+    Reads the signed grouped code (two's-complement low nibble + high-bit plane) and
+    multiplies by the exact stored binary16 group scale in FP64. This path deliberately
+    shares no code with the row_split codec decoders or the sparse_moe CUDA kernel; it
+    only uses the registered plane geometry to locate the bytes.
+    """
+    geo = row_split_geometry(spec, (n, k))
+    buf = np.frombuffer(payload, dtype=np.uint8)
+    groups = n * geo.groups_per_row
+    scales = (
+        buf[geo.scale_offset:geo.scale_offset + geo.scale_bytes]
+        .view(np.float16).reshape(n, geo.groups_per_row).astype(np.float64)
+    )
+    if spec.bits == 4:
+        packed = buf[geo.base_offset:geo.base_offset + geo.base_bytes].reshape(groups, 32)
+        unsigned = np.stack((packed & 0x0F, (packed >> 4) & 0x0F), axis=-1).reshape(groups, 64)
+    elif spec.bits == 5:
+        packed = buf[geo.base_offset:geo.base_offset + geo.base_bytes].reshape(groups, 32)
+        low = np.stack((packed & 0x0F, (packed >> 4) & 0x0F), axis=-1).reshape(groups, 64)
+        high = buf[geo.high_offset:geo.high_offset + geo.high_bytes].reshape(groups, 8)
+        positions = np.arange(64)
+        high_bits = (high[:, positions // 8] >> (positions % 8)) & 1
+        unsigned = low | (high_bits << 4)
+    else:
+        raise AssertionError(f"oracle covers the gwi q4/q5 pair, got {spec.bits} bits")
+    unsigned = unsigned.astype(np.int64)
+    sign = 1 << (spec.bits - 1)
+    codes = np.where((unsigned & sign) != 0, unsigned - (1 << spec.bits), unsigned)
+    dequantized = (codes.reshape(n, geo.groups_per_row, 64) * scales[:, :, None]).reshape(
+        n, geo.k_pad
+    )
+    return codes.reshape(n, geo.groups_per_row, 64), scales, dequantized[:, :k]
+
+
+@pytest.mark.parametrize("fmt,n,k", [(inventory.Q4, 128, 2048), (inventory.Q5, 128, 512)])
+def test_q4_q5_g64_independent_dequant_oracle(fmt, n, k):
+    """The q4_g64_fp16/q5_g64_fp16 route decodes to the BF16 reference within the
+    symmetric half-LSB bound, with an independent FP64 oracle (AGENTS.md numerical
+    rule) rather than the production row_split decoder or the sparse_moe kernel."""
+    spec = get_format(fmt)
+    torch.manual_seed(1234 + spec.bits)
+    reference = torch.randn(n, k, dtype=torch.float32).bfloat16()
+    quantized = quantize_matrix(reference, fmt, device="cpu")
+    payload = encode_row_split(quantized.codes, quantized.scales, fmt, (n, k))
+
+    codes, scales, reconstructed = _oracle_decode_row_split(payload, spec, n, k)
+    # Packing is lossless: the oracle codes/scales equal the converter's words exactly.
+    assert np.array_equal(codes, quantized.codes.numpy().astype(np.int64))
+    assert np.array_equal(scales, quantized.scales.numpy().astype(np.float16).astype(np.float64))
+
+    # Numerical fidelity: signed code times the exact stored scale reconstructs the
+    # BF16 source within half a least-significant step of each group's scale.
+    reference64 = reference.double().numpy()
+    error = np.abs(reference64 - reconstructed)
+    group_scale = np.repeat(scales, spec.group_size, axis=1)  # [n, k_pad] -> column per element
+    bound = 0.5 * group_scale + 1e-3
+    assert (error <= bound).all(), float(error.max())
+    # The round-trip is a real approximation, not a degenerate all-zero match.
+    assert np.abs(reference64).max() > 1.0
+    assert np.abs(reconstructed).max() > 0.5
+
 
 
 def test_source_signature_contracts():

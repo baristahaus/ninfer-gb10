@@ -1032,10 +1032,19 @@ public:
     text::GrammarCompiler& grammars() const {
         std::call_once(grammar_once, [&] {
             std::vector<std::string> vocab(tokenizer->vocab_size());
+            // The Qwen4-35B tokenizer marks the structural tags special, but the grammar must
+            // still be able to emit them (the reasoning close and the tool-call region); a
+            // special token whose content is a structural tag keeps its tag bytes.
+            const auto structural_tag = [](std::string_view bytes) {
+                return bytes == "<think>" || bytes == "</think>" || bytes == "<tool_call>" ||
+                       bytes == "</tool_call>";
+            };
             for (std::size_t id = 0; id < vocab.size(); ++id) {
                 if (!tokenizer->is_valid_token(static_cast<TokenId>(id))) { continue; }
                 const auto decoded = tokenizer->decoded_token(static_cast<TokenId>(id));
-                if (!decoded.special) { vocab[id] = decoded.bytes; }
+                if (!decoded.special || structural_tag(decoded.bytes)) {
+                    vocab[id] = decoded.bytes;
+                }
             }
             grammar_compiler = std::make_unique<text::GrammarCompiler>(
                 std::move(vocab), defaults.token_ids, grammar_cache_bytes);

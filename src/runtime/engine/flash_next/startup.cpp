@@ -261,14 +261,20 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
         const auto tier_pinned  = storage.tier_pinned_bytes;
         const auto host_backing = storage.host_capacity_bytes;
         if (std::getenv("NINFER_BUDGET_DRY_RUN") != nullptr) {
+            // The verdict mirrors the admission checks below: on an integrated device the
+            // device arena, the pinned tiered warm mini-banks, and the Host-resident weights
+            // all draw from one MemAvailable pool, so the full resident set must fit. On a
+            // discrete GPU the pinned tier and Host backing live in host memory, so only the
+            // device footprint is budgeted.
+            const auto fits = rank_device.properties().integrated
+                                  ? storage.device_capacity_bytes + tier_pinned + host_backing
+                                        <= obtainable
+                                  : storage.device_capacity_bytes <= obtainable;
             std::fprintf(stderr,
                          "budget-dry-run: rank=%d device=%zu MiB tier_pinned=%zu MiB "
                          "host=%zu MiB obtainable=%zu MiB verdict=%s\n",
                          rank, storage.device_capacity_bytes >> 20, tier_pinned >> 20,
-                         host_backing >> 20, obtainable >> 20,
-                         storage.device_capacity_bytes + tier_pinned + host_backing <= obtainable
-                             ? "FITS"
-                             : "DOES_NOT_FIT");
+                         host_backing >> 20, obtainable >> 20, fits ? "FITS" : "DOES_NOT_FIT");
             throw std::invalid_argument("budget dry run complete");
         }
         if (rank_device.properties().integrated &&

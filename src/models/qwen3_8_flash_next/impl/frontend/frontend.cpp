@@ -1885,7 +1885,15 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
                 "serialization, which this artifact does not produce");
         }
         try {
-            const auto close = data.starts_in_reasoning ? kThinkClose : std::string_view{};
+            // An auto-mode tool contract is a tag dispatch: every token is allowed until the
+            // `<tool_call>` tag, so the reasoning close needs no grammar prefix — and a
+            // byte-level close prefix would re-route reasoning-phase sampling around tokens
+            // sharing characters with the close. Only required/JSON-constrained regions need
+            // the explicit close.
+            const bool auto_tag_dispatch =
+                tool_constraint && !grammar_contract->required && !constraint;
+            const auto close = data.starts_in_reasoning && !auto_tag_dispatch ? kThinkClose
+                                                                              : std::string_view{};
             if (tool_constraint) {
                 for (const auto& tool : grammar_contract->tools) {
                     if (tool.name.size() > output.tool_name_max_length ||

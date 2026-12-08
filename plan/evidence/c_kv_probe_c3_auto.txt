@@ -1,0 +1,6 @@
+# q4g64 KV gate probe: --max-concurrency 3 (engine-argv line below is the probe server; GPU lock held, 2026-12-08 00:44)
+2026-12-08 00:44:34.112  INFO  weights ready | 22.5 GiB | 11.8s | 1.91 GiB/s
+2026-12-08 00:44:34.125  INFO  weights ready | 11.8s
+2026-12-08 00:44:35.616  INFO  engine ready | qwen4-35b-a3b-q38fn | total 13.4s | weights 22.5 GiB | CUDA sync 
+2026-12-08 00:44:35.616  INFO  capacity | KV 98,304 tokens, fp8 | 4 device states | 1 ranks
+2026-12-08 00:44:35.669  INFO  listening on http://127.0.0.1:18099 | model qwen4-35b-a3b-q38fn | auth disabled

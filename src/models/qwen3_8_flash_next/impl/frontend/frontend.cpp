@@ -520,13 +520,11 @@ struct ReasoningCloseScan {
 // the reasoning channel. Markers at the end of the available bytes stay pending until their
 // following byte arrives, which keeps a quoted marker from closing the channel across a token
 // round.
-ReasoningCloseScan scan_reasoning_close(std::string_view text, bool implicit_end,
-                                        bool bare_close) {
+ReasoningCloseScan scan_reasoning_close(std::string_view text, bool implicit_end) {
     std::size_t search = 0;
     for (;;) {
         const std::size_t marker = text.find(kThinkClose, search);
         if (marker == std::string_view::npos) { break; }
-        if (bare_close) { return ReasoningCloseScan{.close = marker}; }
         const std::size_t after = marker + kThinkClose.size();
         if (after == text.size()) {
             if (implicit_end) { return ReasoningCloseScan{.close = marker}; }
@@ -584,8 +582,6 @@ struct DecoderState {
     std::array<std::string, 2> stop_pending;
     bool in_reasoning              = false;
     bool strip_content_leading     = false;
-    // Bare-tag semantics (Qwen4-35B): the reasoning close needs no trailing whitespace.
-    bool bare_reasoning_close      = false;
     bool terminal                  = false;
     std::uint64_t decoded_bytes    = 0;
     std::uint32_t reasoning_tokens = 0;
@@ -599,14 +595,13 @@ struct SemanticThinkingState {
     std::uint32_t injected_tokens       = 0;
     bool in_reasoning                   = false;
     bool control_pending                = false;
-    bool bare_reasoning_close           = false;
     bool applied                        = false;
 };
 
 void feed_semantic_thinking(SemanticThinkingState& state, std::string_view bytes) {
     if (!state.in_reasoning || bytes.empty()) { return; }
     state.close_pending.append(bytes);
-    const ReasoningCloseScan scan = scan_reasoning_close(state.close_pending, false, state.bare_reasoning_close);
+    const ReasoningCloseScan scan = scan_reasoning_close(state.close_pending, false);
     if (scan.close != std::string::npos) {
         state.close_pending.clear();
         state.in_reasoning    = false;
@@ -708,7 +703,7 @@ void feed_decoded_text(DecoderState& state, std::string_view text, const StopPol
     }
 
     state.think_marker_pending.append(text);
-    const ReasoningCloseScan scan = scan_reasoning_close(state.think_marker_pending, false, state.bare_reasoning_close);
+    const ReasoningCloseScan scan = scan_reasoning_close(state.think_marker_pending, false);
     if (scan.close != std::string::npos) {
         feed_channel(state, OutputChannel::Reasoning,
                      std::string_view(state.think_marker_pending).substr(0, scan.close), policy,
@@ -748,7 +743,7 @@ void terminalize(DecoderState& state, const StopPolicy& policy, PublishedOutput&
     }
     if (state.in_reasoning) {
         // A close marker still pending at the end of the turn is the model's implicit close.
-        const ReasoningCloseScan scan = scan_reasoning_close(state.think_marker_pending, true, state.bare_reasoning_close);
+        const ReasoningCloseScan scan = scan_reasoning_close(state.think_marker_pending, true);
         const std::size_t split =
             scan.close != std::string::npos ? scan.close : state.think_marker_pending.size();
         feed_channel(state, OutputChannel::Reasoning,
@@ -1059,7 +1054,7 @@ public:
          bool starts_in_reasoning, ThinkingControlOptions thinking,
          std::shared_ptr<const std::vector<TokenId>> thinking_control_tokens_,
          std::shared_ptr<const fi::ToolCallOutputContract> tool_call_output_,
-         bool bare_reasoning_close_, std::unique_ptr<text::GrammarSession> grammar_ = {},
+         std::unique_ptr<text::GrammarSession> grammar_ = {},
          bool combined_ = false)
         : tokenizer(std::move(tokenizer_)), policy(std::move(policy_)),
           thinking_control_tokens(std::move(thinking_control_tokens_)),
@@ -1067,7 +1062,7 @@ public:
           split_reasoning(starts_in_reasoning && !output.raw),
           tool_call_output(output.raw ? nullptr : std::move(tool_call_output_),
                            output.tool_name_max_length),
-          bare_reasoning_close(bare_reasoning_close_), grammar(std::move(grammar_)),
+          grammar(std::move(grammar_)),
           combined(combined_) {
         if (thinking.budget && *thinking.budget == 0) {
             throw std::invalid_argument("thinking budget must be positive");
@@ -1087,10 +1082,6 @@ public:
         semantic.in_reasoning = starts_in_reasoning && thinking.budget.has_value();
         // The Qwen4-35B bare-tag format closes reasoning without trailing whitespace, so the
         // close marker itself closes the channel as soon as it is decoded.
-        state.bare_reasoning_close           = bare_reasoning_close;
-        preview_state.bare_reasoning_close = bare_reasoning_close;
-        semantic.bare_reasoning_close        = bare_reasoning_close;
-        preview_semantic.bare_reasoning_close = bare_reasoning_close;
     }
 
     std::shared_ptr<const qf::Tokenizer> tokenizer;
@@ -1102,7 +1093,6 @@ public:
     // text, so they present in the output stream even under skip-special presentation.
     std::vector<TokenId> presenting_special;
     bool split_reasoning  = false;
-    bool bare_reasoning_close = false;
 
     [[nodiscard]] std::string_view presentation(TokenId token,
                                                 const qf::DecodedTokenView& decoded) const {
@@ -1926,9 +1916,7 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
 
     return OutputSession(std::make_unique<OutputSession::Impl>(
         impl_->tokenizer, std::move(policy), output, data.starts_in_reasoning, thinking,
-        impl_->thinking_control_tokens, data.tool_call_output,
-        impl_->chat_template.semantics() == fi::ChatTemplateSemantics::Qwen4ReasoningEffort,
-        std::move(matcher), combined));
+        impl_->thinking_control_tokens, data.tool_call_output, std::move(matcher), combined));
 }
 
 const StopPolicy& Frontend::default_stop_policy() const noexcept { return impl_->defaults; }

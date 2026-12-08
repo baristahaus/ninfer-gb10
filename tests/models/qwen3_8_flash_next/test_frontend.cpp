@@ -66,7 +66,11 @@ void check_tool_call_recovery(const flash::Frontend& frontend) {
     const auto prompt = user_prompt(
         frontend, false,
         {R"({"type":"function","function":{"name":"bash","parameters":{"type":"object","properties":{"command":{"type":"string"}}}}})"});
-    auto session = frontend.make_output_session(prompt, {});
+    // The malformed quoted call is inadmissible under the default Basic tool grammar (the mask
+    // can never produce it); the decoder-level recovery is exercised unconstrained.
+    ninfer::ToolChoice unconstrained;
+    unconstrained.constraints = ninfer::ToolConstraintMode::Automatic;
+    auto session              = frontend.make_output_session(prompt, {}, {}, {}, {}, unconstrained);
     const std::string quoted =
         "<tool_call>\\n<function=shell>\\n<function=command>\\nbroken\\n</parameter>\\n"
         "</function>\\n</tool_call>";

@@ -154,6 +154,9 @@ struct PreparedPromptData {
     // Raw tool declarations, retained for constrained-decoding grammar compilation.
     std::shared_ptr<const std::vector<std::string>> tool_jsons;
     bool starts_in_reasoning = false;
+    // The conversation ends with tool results: the following assistant turn answers with the
+    // output constraint (e.g. the response_format JSON), not with the tool-call region.
+    bool follows_tool_results = false;
     PrepareStats prepare;
 
     [[nodiscard]] std::span<const std::int32_t> position_axis(int axis) const;

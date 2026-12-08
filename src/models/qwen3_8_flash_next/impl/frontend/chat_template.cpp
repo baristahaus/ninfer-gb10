@@ -271,17 +271,16 @@ std::string tojson_text(const OrderedJson& value) {
         return rendered;
     }
     if (value.is_object()) {
-        // The artifact templates render tool JSON through HF's `tojson`, which sorts keys.
-        std::vector<std::string> keys;
-        keys.reserve(value.size());
-        for (auto it = value.begin(); it != value.end(); ++it) { keys.push_back(it.key()); }
-        std::sort(keys.begin(), keys.end());
+        // HF's `tojson` (transformers chat_template_utils) defaults to sort_keys=False, and the
+        // official lane passes the parsed tool object through unchanged: preserve insertion
+        // order.
         std::string rendered = "{";
-        for (std::size_t index = 0; index < keys.size(); ++index) {
+        std::size_t index    = 0;
+        for (auto it = value.begin(); it != value.end(); ++it, ++index) {
             if (index != 0) { rendered += ", "; }
-            rendered += OrderedJson(keys[index]).dump();
+            rendered += OrderedJson(it.key()).dump();
             rendered += ": ";
-            rendered += tojson_text(value.at(keys[index]));
+            rendered += tojson_text(it.value());
         }
         rendered += "}";
         return rendered;
@@ -389,7 +388,12 @@ std::string_view resolve_reasoning_instructions(ChatTemplateSemantics semantics,
             throw std::invalid_argument(
                 "reasoning effort cannot be combined with disabled thinking");
         }
-        switch (options.reasoning_effort.value_or(ReasoningEffort::High)) {
+        // The template's own defaulting: an omitted effort is 'high' while thinking is on and
+        // 'off' when enable_thinking=false (jinja: effort = 'off' in the enable_thinking-else
+        // branch, so no explicit effort means the off ladder).
+        const ReasoningEffort default_effort =
+            options.enable_thinking ? ReasoningEffort::High : ReasoningEffort::None;
+        switch (options.reasoning_effort.value_or(default_effort)) {
         case ReasoningEffort::None:
             return "Reasoning effort is set to off.";
         case ReasoningEffort::Low:
@@ -606,8 +610,13 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         std::vector<std::size_t> raw_part_boundaries;
         const RenderedFragment raw_content = message.rendered_content(
             options.add_vision_id, &image_count, &video_count, &media_count, &raw_part_boundaries);
+        // The Qwen4-35B template renders system, user and tool content verbatim and only
+        // `| trim`s assistant bodies (and reasoning). The other compiled semantics trim every
+        // message, matching their templates.
         const auto [content_trim_begin, content_trim_end] =
-            trim_ascii_whitespace_bounds(raw_content.text);
+            qwen4_template && message.role != ChatRole::Assistant
+                ? std::pair<std::size_t, std::size_t>{0, raw_content.text.size()}
+                : trim_ascii_whitespace_bounds(raw_content.text);
         const RenderedFragment content =
             slice_fragment(raw_content, content_trim_begin, content_trim_end);
         const auto resolve_part_boundaries = [&](std::size_t content_begin) {

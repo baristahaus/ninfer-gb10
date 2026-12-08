@@ -65,6 +65,9 @@ ninfer_add_test(ninfer_qwen3_8_flash_next_tool_call_parser_test
 ninfer_add_test(ninfer_qwen3_8_flash_next_chat_template_test
   SOURCES models/qwen3_8_flash_next/test_chat_template.cpp NEEDS_SOURCE_DIR
   LIBRARIES ninfer_model_control ninfer_core)
+ninfer_add_test(ninfer_qwen3_8_flash_next_qwen4_oracle_test
+  SOURCES models/qwen3_8_flash_next/test_qwen4_oracle.cpp NEEDS_SOURCE_DIR
+  LIBRARIES ninfer_model_control ninfer_core)
 ninfer_add_test(ninfer_qwen3_8_flash_next_frontend_test
   SOURCES models/qwen3_8_flash_next/test_frontend.cpp LIBRARIES ninfer_model_loading ninfer_model_control ninfer_model_execution)
 set_tests_properties(ninfer_qwen3_8_flash_next_frontend_test PROPERTIES SKIP_RETURN_CODE 77)

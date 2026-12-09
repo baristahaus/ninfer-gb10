@@ -514,13 +514,14 @@ struct ReasoningCloseScan {
     std::size_t hold  = 0;
 };
 
-// Generated prose can quote the close marker while discussing the protocol, so a marker counts as
-// the reasoning close only when it is followed by format whitespace, or by the implicit end of the
-// turn. A marker inside quoted text is followed by punctuation or an escaped newline and stays in
-// the reasoning channel. Markers at the end of the available bytes stay pending until their
-// following byte arrives, which keeps a quoted marker from closing the channel across a token
-// round.
+// Generated prose can quote the close marker while discussing the protocol, so a marker wrapped
+// in a quote character is discussion, not a close. A real close is followed by format whitespace,
+// the tool-call tag, or — the Qwen4-35B bare format — content directly: the artifact closes
+// reasoning without trailing whitespace, so any other byte opens the content channel. Markers at
+// the end of the available bytes stay pending until their following byte arrives, which keeps a
+// quoted marker from closing the channel across a token round.
 ReasoningCloseScan scan_reasoning_close(std::string_view text, bool implicit_end) {
+    constexpr auto is_quote = [](char byte) noexcept { return byte == '\'' || byte == '"'; };
     std::size_t search = 0;
     for (;;) {
         const std::size_t marker = text.find(kThinkClose, search);
@@ -530,11 +531,15 @@ ReasoningCloseScan scan_reasoning_close(std::string_view text, bool implicit_end
             if (implicit_end) { return ReasoningCloseScan{.close = marker}; }
             return ReasoningCloseScan{.hold = text.size() - marker};
         }
+        if (is_quote(text[after])) {
+            search = after;
+            continue;
+        }
         if (is_close_separator(text[after]) ||
             text.compare(after, kToolCallOpen.size(), kToolCallOpen) == 0) {
             return ReasoningCloseScan{.close = marker};
         }
-        search = after;
+        return ReasoningCloseScan{.close = marker};
     }
     return ReasoningCloseScan{.hold = longest_suffix_prefix(text, kThinkClose, true)};
 }

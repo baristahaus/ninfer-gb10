@@ -13,6 +13,9 @@ struct ResolvedExecutionOptions {
     ResolvedSamplingParameters sampling;
     std::uint32_t requested_output_tokens = 0;
     bool allow_prefix_reuse               = true;
+    // The request carries an output grammar (tool_choice or response_format). Engines that cannot
+    // honour it must reject the request instead of silently ignoring it.
+    bool grammar_constrained = false;
     ThinkingControlOptions thinking;
 };
 

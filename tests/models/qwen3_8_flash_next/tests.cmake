@@ -25,6 +25,19 @@ target_compile_definitions(ninfer_qwen3_8_flash_next_engine_fault_test PRIVATE
 set_tests_properties(ninfer_qwen3_8_flash_next_engine_fault_test PROPERTIES
   SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 
+# Grammar A->B->unconstrained under graph capture, plus the tier_prefetch on/off interaction
+# (the same binary, one mode per process: NINFER_TEST_TIER_POLICY latches before engine start).
+# Loads a full Flash-Next artifact; needs the GPU to itself and NINFER_QWEN38_FLASH_NEXT_WEIGHTS.
+ninfer_add_test(ninfer_qwen3_8_flash_next_grammar_graph_test
+  SOURCES models/qwen3_8_flash_next_125b_a6b/test_grammar_graph.cpp
+  LIBRARIES ninfer_engine ninfer_artifact)
+set_tests_properties(ninfer_qwen3_8_flash_next_grammar_graph_test PROPERTIES
+  SKIP_RETURN_CODE 77 RUN_SERIAL TRUE ENVIRONMENT "NINFER_TEST_TIER_POLICY=1")
+add_test(NAME ninfer_qwen3_8_flash_next_grammar_graph_tier_off_test
+  COMMAND ninfer_qwen3_8_flash_next_grammar_graph_test)
+set_tests_properties(ninfer_qwen3_8_flash_next_grammar_graph_tier_off_test PROPERTIES
+  SKIP_RETURN_CODE 77 RUN_SERIAL TRUE ENVIRONMENT "NINFER_TEST_TIER_POLICY=0")
+
 add_test(NAME ninfer_flash_next_performance_report_test
   COMMAND ${Python3_EXECUTABLE} -m unittest tests/test_flash_next_performance.py)
 set_tests_properties(ninfer_flash_next_performance_report_test PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

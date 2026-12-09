@@ -151,6 +151,8 @@ struct PreparedPromptData {
     bool tier_session_hash_valid = false;
     PreparedContextCache context_cache;
     std::shared_ptr<const frontend_internal::ToolCallOutputContract> tool_call_output;
+    // Raw tool declarations, retained for constrained-decoding grammar compilation.
+    std::shared_ptr<const std::vector<std::string>> tool_jsons;
     bool starts_in_reasoning = false;
     PrepareStats prepare;
 

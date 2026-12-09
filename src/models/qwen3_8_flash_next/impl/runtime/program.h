@@ -197,6 +197,7 @@ struct RequestBasePlanImpl<NINFER_QWEN38_FLASH_NEXT_VARIANT> {
     qwen::PrefixShortlistDigestsT<PreparedPromptData> prefix_digests;
     std::uint32_t prefix_identity_tag = 0;
     bool allow_prefix_reuse           = false;
+    bool grammar_constrained          = false;
 };
 
 // Program-owned physical planning state shared by request materialization and active capture.
@@ -256,6 +257,7 @@ struct AdmissionCandidateImpl<NINFER_QWEN38_FLASH_NEXT_VARIANT> : ResourceCandid
     ops::SamplingConfig sampling;
     std::uint32_t text_kv_page_entitlement    = 0;
     std::uint32_t backend_kv_page_entitlement = 0;
+    bool grammar_constrained                  = false;
     runtime::LaneId destination{};
     std::uint64_t destination_epoch = 0;
     runtime::PrefillWork root_rebuild_work;
@@ -719,6 +721,13 @@ public:
     std::optional<Tensor> score_hidden;
     Tensor sampling_config;
     Tensor token_counts;
+    // Graph-stable constrained-decoding vocabulary masks, one packed row per lane. The address is
+    // baked into captured decode graphs via the ingress sampling configs; only the contents are
+    // rewritten (same stream, before the graph launch).
+    Tensor grammar_masks;
+    std::optional<PinnedHostBuffer> grammar_host;
+    std::uint32_t* grammar_host_words = nullptr;
+    std::array<bool, kMaximumConcurrency> grammar_lane_constrained{};
 
     std::vector<SequenceState> continuation_states;
     std::vector<ContinuationSlot> continuation_slots;
@@ -1262,7 +1271,17 @@ private:
     void release_sequence_state(SequenceState& sequence) noexcept;
     void prepare_graphs();
     void install_sampling(SequenceState& sequence, RequestControl& request,
-                          const ops::SamplingConfig& config);
+                          const ops::SamplingConfig& config, bool grammar_constrained);
+
+public:
+    // Engine-side constrained-decoding staging: `words` is one packed vocabulary mask for the
+    // lane's next sampled token. Uploads on the device stream; the device address never changes.
+    void stage_grammar_mask(std::uint32_t lane, std::span<const std::uint32_t> words);
+    [[nodiscard]] std::size_t grammar_mask_stride() const noexcept {
+        return static_cast<std::size_t>((TextConfig::token_domain + 31) / 32);
+    }
+
+private:
     void set_device_i32(Tensor& tensor, std::int32_t value);
     void copy_tail(SequenceState& sequence, const Tensor& source,
                    const Tensor* mtp_source = nullptr);

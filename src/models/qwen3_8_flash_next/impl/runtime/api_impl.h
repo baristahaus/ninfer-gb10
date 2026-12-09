@@ -528,6 +528,18 @@ PendingBatch<Variant> Program<Variant>::decode(std::span<const SequenceHandle<Va
 }
 
 template <>
+void Program<Variant>::stage_grammar_mask(SequenceHandle<Variant> sequence,
+                                          std::span<const std::uint32_t> words) {
+    impl_->stage_grammar_mask(detail::RuntimeContractAccess<Variant>::lane(sequence).value,
+                              words);
+}
+
+template <>
+std::size_t Program<Variant>::grammar_mask_stride() const noexcept {
+    return impl_->grammar_mask_stride();
+}
+
+template <>
 runtime::ExecutionTiming Program<Variant>::append_forced_tokens(
     std::span<const SequenceHandle<Variant>> sequences, std::span<const TokenId> row_major_tokens,
     std::uint32_t row_stride, std::span<const std::optional<std::uint32_t>> prefix_execution_splits,

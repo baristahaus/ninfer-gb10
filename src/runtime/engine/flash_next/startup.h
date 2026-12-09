@@ -16,7 +16,8 @@ namespace ninfer::flashnext_runtime {
 using ConstructedFlashNextModel = runtime::ConstructedModel;
 
 // Resolves the master-generation context-cache defaults for the Flash-Next route on `options`.
-void normalize_flash_next_cache_options(EngineOptions& options);
+// `integrated_device` selects the lane's Host quota default (8 GiB discrete / 1 GiB integrated).
+void normalize_flash_next_cache_options(EngineOptions& options, bool integrated_device);
 
 // Reads the artifact, materializes the weights, and constructs the Flash-Next instance. The
 // returned model carries its own DeviceContext (ConstructedModel::device); the Engine keeps it

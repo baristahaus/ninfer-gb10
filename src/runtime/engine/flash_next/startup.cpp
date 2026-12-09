@@ -105,7 +105,7 @@ void wait_for_integrated_memory_release(const DeviceContext& device) {
 // to the concurrency, private continuations to twice the concurrency, shared prefixes to the
 // larger of concurrency and the marker cap, and two long anchors per continuation. A disabled
 // cache accepts only root-only capacities.
-void normalize_flash_next_cache_options(EngineOptions& options) {
+void normalize_flash_next_cache_options(EngineOptions& options, bool integrated_device) {
     ContextCacheOptions& cache      = options.context_cache;
     const std::uint32_t concurrency = options.max_concurrency;
     if (!cache.enabled) {
@@ -131,14 +131,20 @@ void normalize_flash_next_cache_options(EngineOptions& options) {
     cache.max_shared_prefixes = cache.max_shared_prefixes.value_or(
         std::max(concurrency, static_cast<std::uint32_t>(kMaximumExplicitPromptCacheMarkers)));
     cache.max_long_anchors_per_continuation = cache.max_long_anchors_per_continuation.value_or(2U);
-    // Integrated-lane Host quota defaults: the demote-then-restore compound needs a Host
-    // destination, and a zero quota makes multi-turn pressure reuse impossible (drop wins by
-    // construction). Four Host state slots plus a 1 GiB Host KV arena carry roughly 2400-token
-    // conversation checkpoints (69 MB class); explicit options override.
-    if (!cache.host_capacity_bytes && cache.host_state_slots == 0 &&
-        cache.host_kv_capacity_bytes == 0) {
-        cache.host_state_slots       = 4;
-        cache.host_kv_capacity_bytes = 1ULL << 30;
+    // Host quota: `--host-cache-capacity` names the Host KV arena on this lane (it is the shared
+    // `host_capacity_bytes` option; the Flash-Next Program consumes `host_kv_capacity_bytes`), and
+    // an explicit `--host-state-slots` overrides the lane default. Without either, the documented
+    // serve-profile defaults apply: 8 GiB + 8 StateImages on a discrete Host (the official lane
+    // pins 8.48 GiB = 8 GiB + 8 image strides) and 1 GiB + 4 StateImages on integrated graphics,
+    // where the demote-then-restore compound needs a Host destination and a zero quota makes
+    // multi-turn pressure reuse impossible (drop wins by construction).
+    if (cache.host_capacity_bytes.value_or(0) != 0) {
+        if (cache.host_kv_capacity_bytes == 0)
+            cache.host_kv_capacity_bytes = *cache.host_capacity_bytes;
+        if (cache.host_state_slots == 0) cache.host_state_slots = integrated_device ? 4U : 8U;
+    } else if (cache.host_state_slots == 0 && cache.host_kv_capacity_bytes == 0) {
+        cache.host_state_slots       = integrated_device ? 4U : 8U;
+        cache.host_kv_capacity_bytes = integrated_device ? 1ULL << 30 : 8ULL << 30;
     }
     if (*cache.max_private_continuations < concurrency) {
         throw std::invalid_argument(
@@ -188,7 +194,7 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
         options.prefill_chunk =
             device.properties().integrated ? kIntegratedPrefillChunk : kDiscretePrefillChunk;
     }
-    normalize_flash_next_cache_options(options);
+    normalize_flash_next_cache_options(options, device.properties().integrated);
 
     // The geometry dispatch happened in construct_flash_next; this body only refuses what the
     // lane cannot do per contract.

@@ -116,6 +116,43 @@ struct Bf16LinearDecodeScheduleSelector {
                          Bf16PhaseOrder::RowSwizzled, 1, 1, 1, 2>;
 };
 
+// Batch-1 decode reschedules measured on the RTX 5090 q4g64 lane (ncu, all kernels; see
+// plan/evidence/nvfp4-scope-dense-ncu-q4g64.md). The default schedule's 32 rows per CTA turns the
+// narrow decode geometries into 4..16-block grids -- under 10 % SM coverage, latency-bound
+// (Geometry<256, 8192> moved 4.19 MB in 19.55 us = 215 GB/s on 8 blocks). One row per CTA with all
+// four warps on the K phases restores a full-width grid: 256 blocks for <256, 8192>, 512 for
+// <512, 2048>, 128 for <128, 2048>, and 2048 for <2048, 2048> (which the dispatch routes to the
+// decode GEMV at T=1 instead of the 32-block MMA GEMM). The reduction tree changes with
+// kWarpsPerRow, so results are not bitwise the default schedule's; the hyperconnection and linear
+// oracles are the criterion.
+template <>
+struct Bf16LinearDecodeScheduleSelector<Bf16GemvGeometry<256, 8192>> {
+    using Type =
+        Bf16GemvSchedule<4, 4, 1, 8, 4, Bf16ActivationAccess::Direct, Bf16WeightCache::Default,
+                         Bf16PhaseOrder::RowSwizzled, 1, 2, 1, 2>;
+};
+
+template <>
+struct Bf16LinearDecodeScheduleSelector<Bf16GemvGeometry<512, 2048>> {
+    using Type =
+        Bf16GemvSchedule<4, 4, 1, 8, 4, Bf16ActivationAccess::Direct, Bf16WeightCache::Default,
+                         Bf16PhaseOrder::RowSwizzled, 1, 2, 1, 2>;
+};
+
+template <>
+struct Bf16LinearDecodeScheduleSelector<Bf16GemvGeometry<128, 2048>> {
+    using Type =
+        Bf16GemvSchedule<4, 4, 1, 8, 4, Bf16ActivationAccess::Direct, Bf16WeightCache::Default,
+                         Bf16PhaseOrder::RowSwizzled, 1, 2, 1, 2>;
+};
+
+template <>
+struct Bf16LinearDecodeScheduleSelector<Bf16GemvGeometry<2048, 2048>> {
+    using Type =
+        Bf16GemvSchedule<4, 4, 1, 8, 4, Bf16ActivationAccess::Direct, Bf16WeightCache::Default,
+                         Bf16PhaseOrder::RowSwizzled, 1, 2, 1, 2>;
+};
+
 template <>
 struct Bf16LinearDecodeScheduleSelector<Bf16GemvGeometry<2560, 640>> {
     using Type =

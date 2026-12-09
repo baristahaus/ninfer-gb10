@@ -407,8 +407,11 @@ xgrammar::Grammar build_json_grammar(const OutputConstraint& constraint) {
         else
             throw RequestError(Kind::InvalidJsonSchema,
                                "expected JSON object or schema constraint");
+        // Spaced separators match the model's natural serialization (and the official lane's
+        // constrained output): the compact form makes the model's own `": "` token admissible
+        // at value positions, where it lands as junk string content (`{"location":": "}`).
         return xgrammar::Grammar::FromJSONSchema(source, false, std::nullopt,
-                                                 std::pair<std::string, std::string>{",", ":"},
+                                                 std::pair<std::string, std::string>{", ", ": "},
                                                  false, std::nullopt, false, false);
     } catch (const xgrammar::JSONSchemaCompileError& error) {
         const auto kind = error.kind == xgrammar::SchemaErrorType::kUnsupportedSchema

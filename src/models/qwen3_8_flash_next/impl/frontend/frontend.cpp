@@ -1729,8 +1729,6 @@ PreparedPrompt Frontend::prepare(PromptInput input, const PreparationControl& co
         checked_token_count(result.token_ids.size()));
     result.starts_in_reasoning = options.continuation == PromptContinuationMode::NewAssistantTurn &&
                                  options.enable_thinking.value_or(true);
-    result.follows_tool_results = !message_roles.empty() &&
-                                  message_roles.back() == ChatRole::Tool;
     result.prepare.seconds     = std::chrono::duration<double>(Clock::now() - start).count();
     return PreparedPrompt(std::move(prepared));
 }
@@ -1846,12 +1844,7 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
         grammar_contract = qf::build_tool_call_output_contract(*data.tool_jsons);
     }
     grammar_contract = qf::select_tool_call_contract(grammar_contract, tool_choice);
-    if (constraint && grammar_contract &&
-        (grammar_contract->tools.empty() ||
-         (data.follows_tool_results && !grammar_contract->required))) {
-        // A turn that follows tool results answers with the JSON constraint alone: the tool-call
-        // region belongs to the earlier assistant turn, so its grammar must not shape this one.
-        // A required choice still forces the tool-call region.
+    if (constraint && grammar_contract && grammar_contract->tools.empty()) {
         grammar_contract.reset();
     }
     const bool combined = constraint && grammar_contract && !grammar_contract->tools.empty();
@@ -1887,14 +1880,15 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
                 "serialization, which this artifact does not produce");
         }
         try {
-            // A tool-constrained session is a tag dispatch: every token is allowed until the
+            // An auto-mode tool contract is a tag dispatch: every token is allowed until the
             // `<tool_call>` tag, so the reasoning close needs no grammar prefix — and a
             // byte-level close prefix would re-route reasoning-phase sampling around tokens
-            // sharing characters with the close. Only required regions and the JSON-only
-            // constraint sessions need the explicit close. The JSON constraint itself is never
-            // unioned into the tool grammar: the turn after tool results compiles a fresh
-            // JSON-only session, so string values are never sampled under tool-argument states.
-            const bool auto_tag_dispatch = tool_constraint && !grammar_contract->required;
+            // sharing characters with the close. Only required/JSON-constrained regions need
+            // the explicit close. The JSON constraint is unioned with the tool-call region:
+            // TEB multi-tool scenarios call further tools on turns after tool results, and a
+            // JSON-only session there would force the final answer without them.
+            const bool auto_tag_dispatch =
+                tool_constraint && !grammar_contract->required && !constraint;
             const auto close = data.starts_in_reasoning && !auto_tag_dispatch ? kThinkClose
                                                                               : std::string_view{};
             if (tool_constraint) {
@@ -1908,7 +1902,8 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
                                            "tool name is outside the output contract: " +
                                                tool.name);
                 }
-                matcher = qf::compile_tool_grammar(impl_->grammars(), *grammar_contract, close, {});
+                matcher = qf::compile_tool_grammar(impl_->grammars(), *grammar_contract, close,
+                                                   {}, constraint);
             } else {
                 matcher = impl_->grammars().compile(*constraint, close, {});
             }

@@ -1947,7 +1947,7 @@ int test_tools_and_json_output() {
     auto prompt     = frontend.prepare(input);
     const auto body = ninfer::OutputConstraint::json_schema(
         R"({"type":"object","properties":{"text":{"const":"<tool_call>"}},"required":["text"],"additionalProperties":false})");
-    const std::string json = R"({"text":"<tool_call>"})";
+    const std::string json = R"({"text": "<tool_call>"})";
     const std::string call = "<tool_call>\n<function=record>\n<parameter=x>\nready\n</"
                              "parameter>\n</function>\n</tool_call>";
     ninfer::ToolChoice choice;
@@ -2039,7 +2039,7 @@ int test_tools_and_json_output() {
     input.options.continuation = ninfer::PromptContinuationMode::ContinueFinalAssistant;
     input.messages.push_back(
         {.role  = ninfer::ChatRole::Assistant,
-         .parts = {{.kind = ninfer::MessagePartKind::Text, .text = "{\"text\":\""}}});
+         .parts = {{.kind = ninfer::MessagePartKind::Text, .text = "{\"text\": \""}}});
     auto continued    = frontend.prepare(input);
     auto session      = frontend.make_output_session(continued, {}, {}, {}, body, choice);
     const auto suffix = fixture_tokenizer().encode("<tool_call>\"}");

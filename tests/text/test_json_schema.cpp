@@ -69,9 +69,9 @@ void length_boundaries(ninfer::text::GrammarCompiler& compiler) {
         "a":{"type":"string","minLength":1,"maxLength":2},
         "b":{"type":"string","minLength":3,"maxLength":4}},
         "required":["a","b"],"additionalProperties":false})");
-    check(accepts(compiler, shared, R"({"a":"你","b":"a\nb"})") &&
-              !accepts(compiler, shared, R"({"a":"abc","b":"abc"})") &&
-              !accepts(compiler, shared, R"({"a":"a","b":"ab"})"),
+    check(accepts(compiler, shared, R"({"a": "你", "b": "a\nb"})") &&
+              !accepts(compiler, shared, R"({"a": "abc", "b": "abc"})") &&
+              !accepts(compiler, shared, R"({"a": "a", "b": "ab"})"),
           "shared JSON scalar rules confused field length bounds");
 }
 
@@ -103,15 +103,15 @@ void dense_length_masks() {
 
 void contracts(ninfer::text::GrammarCompiler& compiler) {
     auto object = Constraint::json_object();
-    for (const std::string text : {"{}", R"({"x":[1,true,null,{"y":"你好"}]})"})
+    for (const std::string text : {"{}", R"({"x": [1, true, null, {"y": "你好"}]})"})
         check(accepts(compiler, object, text), "JSON object rejected valid content");
     for (const std::string text : {"[]", "1", "{}{}", R"({"x":})"})
         check(!accepts(compiler, object, text), "JSON object admitted invalid content");
     auto schema = Constraint::json_schema(
         R"({"type":"object","properties":{"description":{"const":"first"},"second":{"const":{"description":"second"}}},"required":["description","second"],"additionalProperties":false})");
-    check(accepts(compiler, schema, R"({"description":"first","second":{"description":"second"}})"),
+    check(accepts(compiler, schema, R"({"description": "first", "second": {"description":"second"}})"),
           "annotation-named properties were lost");
-    check(!accepts(compiler, schema, R"({"description":"first","second":{"description":"first"}})"),
+    check(!accepts(compiler, schema, R"({"description": "first", "second": {"description":"first"}})"),
           "literal data was aliased in schema cache");
     auto length = Constraint::json_schema(R"({"type":"string","minLength":1,"maxLength":1})");
     for (const std::string value :

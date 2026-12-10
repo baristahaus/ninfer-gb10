@@ -321,30 +321,41 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
         .gate_up_layout = QuantLayout::RowSplit,
         .down_layout   = QuantLayout::RowSplit};
     // One capacity query has to cover every artifact this package serves, and the grouped
-    // expert kernel's layout differs between the q8/q8 and the q4/q5 routed pair, so the
-    // answer is the maximum of the registered row-split profiles. The NVFP4 bank adds a third
-    // term when the h2048 block-scaled profile registers (slice S3); until then the plan
-    // refuses that artifact, so no call can ask for a profile this misses.
+    // expert kernel's layout differs between the routes, so the answer is the maximum of the
+    // registered profiles: the q8/q8 and q4/q5 row-split pairs and, since S3 registered the
+    // h2048_i512_e256_k8 block-scaled profile, the rank-3 NVFP4 bank.
     // The trailing 256 is the realignment pad `moe_into` takes from the arena so the Op's
     // scratch begins on the 256-byte boundary its workspace contract requires.
-    const auto capacity = [&](QType gate_up, QType down) {
+    const auto capacity = [&](ops::SwiGLUProfile routed_ffn) {
         const ops::MoeProfile profile{
             .routed =
-                ops::RoutedSwiGLUProfile{
-                    .ffn     = ops::SwiGLUProfile{.hidden        = TextConfig::hidden,
-                                                  .intermediate  = TextConfig::intermediate,
-                                                  .gate_up_type  = gate_up,
-                                                  .down_type     = down,
-                                                  .gate_up_layout = QuantLayout::RowSplit,
-                                                  .down_layout   = QuantLayout::RowSplit},
-                    .experts = TextConfig::moe_experts,
-                    .top_k   = TextConfig::moe_top_k},
+                ops::RoutedSwiGLUProfile{.ffn     = routed_ffn,
+                                         .experts = TextConfig::moe_experts,
+                                         .top_k   = TextConfig::moe_top_k},
             .shared = shared};
         return ops::topk_softmax_swiglu_moe_workspace_capacity_bytes(
             profile, ops::ExpertSubsetKind::All, ops::MoeEpilogue::AddResidual, first, last);
     };
-    return delta + std::max(capacity(QType::Q4_G64_FP16, QType::Q5_G64_FP16),
-                            capacity(QType::Q8_G32_FP16, QType::Q8_G32_FP16)) + 256;
+    const auto row_split = [&](QType gate_up, QType down) {
+        return ops::SwiGLUProfile{.hidden         = TextConfig::hidden,
+                                  .intermediate   = TextConfig::intermediate,
+                                  .gate_up_type   = gate_up,
+                                  .down_type      = down,
+                                  .gate_up_layout = QuantLayout::RowSplit,
+                                  .down_layout    = QuantLayout::RowSplit};
+    };
+    return delta +
+           std::max({capacity(row_split(QType::Q4_G64_FP16, QType::Q5_G64_FP16)),
+                     capacity(row_split(QType::Q8_G32_FP16, QType::Q8_G32_FP16)),
+                     capacity(ops::SwiGLUProfile{.hidden         = TextConfig::hidden,
+                                                 .intermediate   = TextConfig::intermediate,
+                                                 .gate_up_type   = QType::NVFP4,
+                                                 .down_type      = QType::NVFP4,
+                                                 .gate_up_layout = QuantLayout::BlockScaleK16M128x4,
+                                                 .down_layout    = QuantLayout::BlockScaleK16M128x4,
+                                                 .gate_up_policy = ops::LinearPolicy::AllowA4,
+                                                 .down_policy    = ops::LinearPolicy::AllowA4})}) +
+           256;
 }
 
 void Variant::flash_next_qsa(const Tensor& input, const Tensor& cache_positions,

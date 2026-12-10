@@ -323,8 +323,14 @@ MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifa
         throw std::logic_error("Qwen4-35B MoE: activation divisors on the A16 row-split route");
     }
 
+    // Route policy: the row-split pair is an A16 route (its Uses grant A16Only); the NVFP4
+    // bank's Uses grant A4 with the per-role divisors above. The layout/format come from the
+    // banks' own geometry; the policy is the route's activation permission.
+    const ops::LinearPolicy routed_policy = plan.route == MoeRoute::BlockScaled
+                                                ? ops::LinearPolicy::AllowA4
+                                                : ops::LinearPolicy::A16Only;
     const ops::RoutedSwiGLUProfile routed = ops::routed_swiglu_profile(
-        gate_up_bank, down_bank, kTopK, ops::LinearPolicy::A16Only, ops::LinearPolicy::A16Only);
+        gate_up_bank, down_bank, kTopK, routed_policy, routed_policy);
     return MoeWeights{
         .weights =
             ops::MoeWeights{

@@ -90,6 +90,10 @@ __global__ void mean_streams_kernel(const __nv_bfloat16* hyper, __nv_bfloat16* o
 // latency about once rather than once per element.
 constexpr int kGroupThreads = 256;
 
+// The down partials are laid out per token with the token stride taken from the launch grid, so
+// both decode kernels share one indexing rule (the route fires at tokens == 1).
+__device__ constexpr int down_token_stride(int grid_tokens) { return grid_tokens; }
+
 // Each group keeps its whole stream slice in registers, so the per-thread count follows from the
 // geometry: ten elements for 2560, eight for 2048.
 template <class G>
@@ -312,6 +316,116 @@ __global__ void gate_mix_injection_decode_kernel(const __nv_bfloat16* normalized
     if (threadIdx.x < kStreams) {
         detail::hyperconnection::finish_injection(partials, injection,
                                                   static_cast<int>(threadIdx.x), token);
+    }
+}
+
+// S7 L3 (status-s5b.md §1): the decode HC block in two launches, the official's
+// combine_stream_down / up_stream_mma shape. Launch A commits the branch (combine routes),
+// normalizes, publishes the injection partials, and produces the low-rank projection's
+// per-stream fp32 partials; launch B reduces them into the materialized BF16 boundary, runs the
+// up projection as gate logits, mixes block_input, and finishes the injection. The standalone
+// combine_grouped_rmsnorm and gate_mix_injection launches disappear on this route.
+
+// A: down+combine+norm (grid (kStreams, tokens), kGroupThreads threads). Thread r owns rank row r's
+// dot over this stream's normalized slice; the four stream partials are reduced in launch B.
+template <class G, bool Inject, bool Combine>
+__global__ void __launch_bounds__(kGroupThreads)
+    hc_combine_stream_down_decode_kernel(__nv_bfloat16* hyper, const __nv_bfloat16* block,
+                                         const __nv_bfloat16* previous_injection,
+                                         const __nv_bfloat16* weight,
+                                         const __nv_bfloat16* injection_weight,
+                                         const __nv_bfloat16* down_weight,
+                                         __nv_bfloat16* normalized, float* partials,
+                                         float* down_partials) {
+    const int stream        = static_cast<int>(blockIdx.x);
+    const int token         = static_cast<int>(blockIdx.y);
+    const int tid           = static_cast<int>(threadIdx.x);
+    const std::int64_t base = static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream;
+    float values[kGroupPerThread<G>];
+    float sum = 0.0F;
+    if constexpr (Combine) {
+        __nv_bfloat16 state[kGroupPerThread<G>];
+        __nv_bfloat16 branch[kGroupPerThread<G>];
+#pragma unroll
+        for (int i = 0; i < kGroupPerThread<G>; ++i) {
+            state[i]  = hyper[base + tid + i * kGroupThreads];
+            branch[i] = block[tid + i * kGroupThreads + G::kHidden * token];
+        }
+        const float logit        = __bfloat162float(previous_injection[stream + kStreams * token]) * 0.25F;
+        const float branch_scale = 2.0F / (1.0F + expf(-logit));
+#pragma unroll
+        for (int i = 0; i < kGroupPerThread<G>; ++i) {
+            const __nv_bfloat16 represented = __float2bfloat16_rn(
+                __bfloat162float(state[i]) + branch_scale * __bfloat162float(branch[i]));
+            hyper[base + tid + i * kGroupThreads] = represented;
+            values[i]                             = __bfloat162float(represented);
+            sum                                   = fmaf(values[i], values[i], sum);
+        }
+    } else {
+#pragma unroll
+        for (int i = 0; i < kGroupPerThread<G>; ++i) {
+            values[i] = __bfloat162float(hyper[base + tid + i * kGroupThreads]);
+            sum       = fmaf(values[i], values[i], sum);
+        }
+    }
+    normalize_group<G, Inject>(values, weight, injection_weight, normalized, partials, stream,
+                               token, sum);
+    __syncthreads();
+    for (int row = tid; row < G::kRank; row += kGroupThreads) {
+        const __nv_bfloat16* weight_row = down_weight + static_cast<std::int64_t>(row) * G::kHyper +
+                                          static_cast<std::int64_t>(G::kHidden) * stream;
+        const __nv_bfloat16* normalized_row = normalized + base;
+        float acc = 0.0F;
+        for (int i = 0; i < G::kHidden; ++i) {
+            acc = fmaf(__bfloat162float(weight_row[i]), __bfloat162float(normalized_row[i]), acc);
+        }
+        down_partials[(static_cast<std::int64_t>(stream) * G::kRank + row) *
+                          down_token_stride(gridDim.y) +
+                      token] = acc;
+    }
+}
+
+// B: up+injection (grid (kHidden / kGroupThreads, tokens)). Each thread reduces the four stream
+// partials into the BF16 low-rank boundary, produces its up row's four gate logits, and mixes
+// block_input; block 0 also finishes the injection from the normalization partials.
+template <class G, bool Inject>
+__global__ void __launch_bounds__(kGroupThreads)
+    hc_up_stream_mma_decode_kernel(const float* down_partials, const __nv_bfloat16* up_weight,
+                                   const __nv_bfloat16* normalized, const float* partials,
+                                   __nv_bfloat16* block_input, __nv_bfloat16* injection) {
+    const int token = static_cast<int>(blockIdx.y);
+    const int tid   = static_cast<int>(threadIdx.x);
+    __shared__ __nv_bfloat16 low_rank[G::kRank];
+    for (int row = tid; row < G::kRank; row += kGroupThreads) {
+        float acc = 0.0F;
+#pragma unroll
+        for (int stream = 0; stream < kStreams; ++stream) {
+            acc += down_partials[(static_cast<std::int64_t>(stream) * G::kRank + row) *
+                                     down_token_stride(gridDim.y) +
+                                 token];
+        }
+        const float represented = __bfloat162float(__float2bfloat16_rn(acc)) * 0.25F;
+        low_rank[row] = __float2bfloat16_rn(represented / (1.0F + expf(-represented)));
+    }
+    __syncthreads();
+    const int position = static_cast<int>(blockIdx.x) * kGroupThreads + tid;
+    float logits[kStreams];
+#pragma unroll
+    for (int stream = 0; stream < kStreams; ++stream) {
+        const __nv_bfloat16* row =
+            up_weight + static_cast<std::int64_t>(stream * G::kHidden + position) * G::kRank;
+        float acc = 0.0F;
+#pragma unroll
+        for (int r = 0; r < G::kRank; ++r) {
+            acc = fmaf(__bfloat162float(row[r]), __bfloat162float(low_rank[r]), acc);
+        }
+        logits[stream] = acc;
+    }
+    detail::hyperconnection::gate_mix_position<G>(logits, normalized, block_input, position, token);
+    if constexpr (Inject) {
+        if (blockIdx.x == 0 && tid < kStreams) {
+            detail::hyperconnection::finish_injection(partials, injection, tid, token);
+        }
     }
 }
 
@@ -575,7 +689,11 @@ std::size_t capacity_bytes_impl(std::int32_t tokens, bool with_injection) {
     const std::uint64_t partials = with_injection ? static_cast<std::uint64_t>(tokens) *
                                                         kInjectionPartialsPerToken * sizeof(float)
                                                   : 0;
-    const std::uint64_t bytes    = elements * sizeof(__nv_bfloat16) + partials;
+    // Headroom for the decode route's per-stream down partials (kStreams * kRank fp32 at
+    // tokens == 1); flat, so the token envelope is not inflated.
+    const std::uint64_t down_partials =
+        with_injection ? static_cast<std::uint64_t>(kStreams) * G::kRank * sizeof(float) : 0;
+    const std::uint64_t bytes = elements * sizeof(__nv_bfloat16) + partials + down_partials;
     if (bytes > std::numeric_limits<std::size_t>::max()) {
         throw std::overflow_error("HyperConnection workspace size overflow");
     }
@@ -596,12 +714,70 @@ static void wdump_c(const char* dd, const char* name, const void* p, std::size_t
     }
 }
 
+// The S7 L3 decode route (status-s5b.md §1): the whole injected HC mix in two launches. Requires
+// the decode shape (tokens == 1) and BF16 contiguous down/up projections; every other route keeps
+// its existing launch structure.
+template <class G>
+void fused_decode_mix_impl(const Tensor& hyper, const __nv_bfloat16* block,
+                           const __nv_bfloat16* previous_injection,
+                           const HyperConnectionWeights& weights, Tensor& block_input,
+                           Tensor& injection, MemoryArena& workspace, cudaStream_t stream) {
+    const int tokens = hyper.ne[1];
+    auto scope       = workspace.scope();
+    Tensor normalized = workspace.alloc(DType::BF16, {G::kHyper, tokens});
+    Tensor partials   = workspace.alloc(DType::FP32, {kInjectionPartialsPerToken, tokens});
+    Tensor down_partials = workspace.alloc(DType::FP32, {G::kStreams * G::kRank, tokens});
+    const dim3 grid(kStreams, static_cast<unsigned int>(tokens));
+    if (block != nullptr) {
+        hc_combine_stream_down_decode_kernel<G, true, true><<<grid, kGroupThreads, 0, stream>>>(
+            static_cast<__nv_bfloat16*>(hyper.data), block, previous_injection,
+            static_cast<const __nv_bfloat16*>(weights.norm.data),
+            static_cast<const __nv_bfloat16*>(weights.injection.qdata),
+            static_cast<const __nv_bfloat16*>(weights.down.qdata),
+            static_cast<__nv_bfloat16*>(normalized.data), static_cast<float*>(partials.data),
+            static_cast<float*>(down_partials.data));
+    } else {
+        hc_combine_stream_down_decode_kernel<G, true, false><<<grid, kGroupThreads, 0, stream>>>(
+            static_cast<__nv_bfloat16*>(hyper.data), nullptr, nullptr,
+            static_cast<const __nv_bfloat16*>(weights.norm.data),
+            static_cast<const __nv_bfloat16*>(weights.injection.qdata),
+            static_cast<const __nv_bfloat16*>(weights.down.qdata),
+            static_cast<__nv_bfloat16*>(normalized.data), static_cast<float*>(partials.data),
+            static_cast<float*>(down_partials.data));
+    }
+    hc_up_stream_mma_decode_kernel<G, true>
+        <<<dim3(G::kHidden / kGroupThreads, static_cast<unsigned int>(tokens)), kGroupThreads, 0,
+           stream>>>(static_cast<const float*>(down_partials.data),
+                     static_cast<const __nv_bfloat16*>(weights.up.qdata),
+                     static_cast<const __nv_bfloat16*>(normalized.data),
+                     static_cast<const float*>(partials.data),
+                     static_cast<__nv_bfloat16*>(block_input.data),
+                     static_cast<__nv_bfloat16*>(injection.data));
+    CUDA_CHECK(cudaGetLastError());
+}
+
+// The decode-route guard: single token, an injection consumer, and BF16 contiguous projections —
+// the only shape whose four-launch block the fusion replaces.
+template <class G>
+bool fused_decode_route(const Tensor& hyper, const HyperConnectionWeights& weights,
+                        const Tensor* injection) {
+    return hyper.ne[1] == 1 && injection != nullptr &&
+           weights.down.qtype == QType::BF16 &&
+           weights.down.layout == QuantLayout::Contiguous &&
+           weights.up.qtype == QType::BF16 && weights.up.layout == QuantLayout::Contiguous;
+}
+
 template <class G>
 void mix_impl(const Tensor& hyper, const HyperConnectionWeights& weights,
               Tensor& block_input, Tensor* injection, MemoryArena& workspace, cudaStream_t stream,
               Bf16GemmContext* bf16_gemm) {
     static std::atomic<int> mix_dump_n{0};
     validate<G>(hyper, weights, block_input, injection);
+    if (fused_decode_route<G>(hyper, weights, injection)) {
+        fused_decode_mix_impl<G>(hyper, nullptr, nullptr, weights, block_input, *injection,
+                                 workspace, stream);
+        return;
+    }
     const int tokens = hyper.ne[1];
     {
         int capt = 0;
@@ -709,6 +885,13 @@ void combine_mix_impl(Tensor& hyper, const Tensor& previous_block_output,
                       cudaStream_t stream, Bf16GemmContext* bf16_gemm) {
     validate<G>(hyper, weights, block_input, injection);
     validate_combine_inputs<G>(hyper, previous_block_output, previous_injection);
+    if (fused_decode_route<G>(hyper, weights, injection)) {
+        fused_decode_mix_impl<G>(hyper,
+                                 static_cast<const __nv_bfloat16*>(previous_block_output.data),
+                                 static_cast<const __nv_bfloat16*>(previous_injection.data),
+                                 weights, block_input, *injection, workspace, stream);
+        return;
+    }
     const int tokens = hyper.ne[1];
     {
         static std::atomic<int> cmix_dump_n{0};

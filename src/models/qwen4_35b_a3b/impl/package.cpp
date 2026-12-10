@@ -46,10 +46,13 @@ LoadedModel::LoadedModel(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(
 LoadedModel::~LoadedModel() = default;
 
 namespace {
-// One MoE layer's tiered banks; the variant's non-FlashNext route has no tier state.
-const ops::FlashNextMoeWeights* tier_moe(const MoeWeights& moe) noexcept {
-    return std::get_if<ops::FlashNextMoeWeights>(&moe);
-}
+// S2 (scope §5, §8.1) replaced the 35B's SP-4 tiered `sparse_moe` route with the general
+// `ops::moe` route, which has no tier state; the parked/q4g64/q8 artifacts are untiered
+// (`tier_plan: null`), so no tiering capability is in use on this lane. The accessors stay
+// because the shared Flash-Next runtime asks every Flash-Next package for them; a 35B tiered
+// artifact is refused at load (model.cpp `moe`), so these can never report a partial bank.
+// Future 35B tiering goes through `src/models/common/moe`, not a second hot path.
+const ops::FlashNextMoeWeights* tier_moe(const MoeWeights&) noexcept { return nullptr; }
 } // namespace
 
 int LoadedModel::tier_bank_count() const noexcept {

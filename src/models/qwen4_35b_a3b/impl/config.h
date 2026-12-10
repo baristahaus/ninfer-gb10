@@ -24,6 +24,9 @@ struct TextConfig {
     static constexpr int hidden                   = 2048;
     static constexpr int layers                   = 40;
     static constexpr int intermediate             = 512;
+    // The post-mixer MoE geometry the ops::moe h2048_i512_e256_k8 profile registers.
+    static constexpr int moe_experts              = 256;
+    static constexpr int moe_top_k                = 8;
     static constexpr int output_rows              = 248320;
     static constexpr int token_domain             = 248320;
     static constexpr int residual_width           = hidden * 4;

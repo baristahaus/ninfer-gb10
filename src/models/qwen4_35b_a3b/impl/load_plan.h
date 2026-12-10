@@ -7,7 +7,9 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace ninfer::models::qwen4_35b_a3b {
 
@@ -28,11 +30,20 @@ struct HyperConnectionPlan {
     artifact::ParameterReference up;
 };
 
+// The 35B post-mixer route, selected by the routed bank's recorded object format. The
+// general ops::moe route owns both: RowSplit is the fused q8_g32_fp16 / q4_g64_fp16+q5_g64_fp16
+// pair (the current serving lanes), BlockScaled is the rank-3 NVFP4 bank with A4 activations
+// (bound by this plan, executed once the ops-side h2048 NVFP4 profile registers — slice S3).
+enum class MoeRoute : std::uint8_t { RowSplit, BlockScaled };
+
 struct MoePlan {
-    // The native sparse_moe route: the routed banks are the artifact's fused Q8 row-split
-    // objects; the router and the shared-expert score row compose into one [257,2048] BF16
-    // matrix at view construction, and the BF16 shared expert quantizes to the op's Q8
-    // shared banks at view construction.
+    // Route discriminator: the format `bind_main_moe` resolved from the artifact, so the view
+    // builder never re-reads the directory.
+    MoeRoute route = MoeRoute::RowSplit;
+    // The routed banks are the artifact's fused expert objects (2-D row-split pair, or one
+    // rank-3 NVFP4 bank per role); the router and the shared-expert score row compose into one
+    // [257,2048] BF16 matrix at view construction, and the BF16 shared expert quantizes to the
+    // op's Q8 shared banks at view construction.
     artifact::ParameterReference router;
     artifact::ParameterReference shared_score;
     artifact::ParameterReference shared_gate;
@@ -40,6 +51,12 @@ struct MoePlan {
     artifact::ParameterReference shared_down;
     artifact::ParameterReference routed_gate_up;
     artifact::ParameterReference routed_down;
+    // BlockScaled route only: the per-expert FP32 activation divisors the expert Use names
+    // through its `activation_divisor` auxiliary, read host-side at plan time (256 values per
+    // role). The Op's activation divisor is one scalar per role, so the view builder validates
+    // that a role's values are all equal and takes element 0. Empty on the RowSplit route.
+    std::vector<float> routed_gate_up_divisors;
+    std::vector<float> routed_down_divisors;
 };
 
 struct FullAttentionPlan {

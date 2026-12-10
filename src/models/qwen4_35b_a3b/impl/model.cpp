@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace ninfer::models::qwen4_35b_a3b {
@@ -26,15 +27,6 @@ Tensor tensor(const artifact::MaterializedArtifact& artifact,
 Weight weight(const artifact::MaterializedArtifact& artifact,
               const artifact::ParameterReference& reference, QType, int, int) {
     return native_weight(artifact::bind_view(reference, artifact));
-}
-
-const std::byte* data(const artifact::MaterializedArtifact& artifact,
-                      const artifact::ParameterReference& reference) {
-    const auto view = artifact::bind_view(reference, artifact);
-    if (!is_complete_weight(view)) {
-        throw std::logic_error("expert bank requires complete storage");
-    }
-    return view.parts.front().parent->data;
 }
 
 Weight bf16(const artifact::MaterializedArtifact& artifact,
@@ -217,36 +209,33 @@ std::vector<std::uint16_t> host_rows(const artifact::MaterializedArtifact& artif
     return out;
 }
 
-// One Q8_G32_FP16 RowSplit Weight over an existing device bank: codes at the parent base,
-// one binary16 scale per 32-element group in row-major [groups_per_row, rows] order.
-Weight row_split_weight(const Device& device, const void* codes, std::size_t payload_bytes,
-                        const void* scales, std::size_t rows, std::size_t columns) {
-    Weight out;
-    out.device        = device;
-    out.payload       = const_cast<void*>(codes);
-    out.payload_bytes = payload_bytes;
-    out.qtype         = QType::Q8_G32_FP16;
-    out.layout        = QuantLayout::RowSplit;
-    out.ndim          = 2;
-    out.n = out.shape[0] = out.padded_shape[0] = static_cast<std::int32_t>(rows);
-    out.k = out.shape[1] = out.padded_shape[1] = static_cast<std::int32_t>(columns);
-    out.qdata      = const_cast<void*>(codes);
-    out.scales     = static_cast<const std::uint8_t*>(scales);
-    out.group_size = 32;
-    out.group      = 32;
-    out.scale_dtype = DType::FP16;
-    const auto groups_per_row = columns / 32;
-    out.scale_ne[0] = static_cast<std::int32_t>(groups_per_row);
-    out.scale_ne[1] = static_cast<std::int32_t>(rows);
-    out.scale_nb[0] = 2;
-    out.scale_nb[1] = static_cast<std::int64_t>(groups_per_row) * 2;
-    out.scale_nb[2] = out.scale_nb[3] = out.scale_nb[1] * static_cast<std::int64_t>(rows);
-    return out;
+// The Op's activation divisor is one scalar per role; the artifact's A4 calibration is one
+// value per expert. A role whose per-expert calibration is not bit-identical cannot be
+// expressed as one divisor, so it is refused by name at load rather than averaged silently.
+float uniform_activation_divisor(const std::vector<float>& divisors, std::size_t experts,
+                                 const char* role) {
+    if (divisors.size() != experts || divisors.empty()) {
+        throw std::logic_error(std::string("Qwen4-35B MoE: ") + role +
+                               " expects one activation divisor per expert");
+    }
+    const float first = divisors.front();
+    for (const float value : divisors) {
+        if (std::bit_cast<std::uint32_t>(value) != std::bit_cast<std::uint32_t>(first)) {
+            throw std::logic_error(std::string("Qwen4-35B MoE: non-uniform ") + role +
+                                   " activation divisors are not expressible on this route");
+        }
+    }
+    return first;
 }
 
-// The native sparse_moe route: the artifact's fused Q8 banks bind whole; the router and the
-// shared-expert score row compose into one [257,2048] BF16 device matrix; the BF16 shared
-// expert quantizes to the op's Q8 shared banks at load.
+// The general `ops::moe` route (slice S2). The router and the shared-expert score row compose
+// into one [257,2048] BF16 control matrix; the BF16 shared expert quantizes to the Op's Q8
+// shared banks at load; the routed banks bind whole and are described as affine expert banks
+// over their materialized parents, so the Op addresses expert `e` as `base + e * stride`.
+//
+// The SP-4 tiered expert route is gone with this cutover (scope §8.1): the current artifacts
+// are untiered (`tier_plan: null`), and a tiered 35B artifact is refused by name below rather
+// than silently served without tiering. Future 35B tiering goes through `src/models/common/moe`.
 MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifact,
                std::vector<DeviceBuffer>& storage) {
     const Device device =
@@ -255,9 +244,7 @@ MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifa
     constexpr std::size_t kIntermediate = 512;
     constexpr std::size_t kExpertRows = 2 * kIntermediate; // gate_up rows per expert
     constexpr std::size_t kExperts = 256;
-    const std::uint32_t* expert_residency = nullptr;
-    std::uint32_t* expert_activations     = nullptr;
-    std::uint32_t tiered_hot_experts      = 0;
+    constexpr std::int32_t kTopK = 8;
 
     // Router rows [0, 256) then the shared-expert score row: one [257, 2048] device matrix.
     auto& router_buffer = storage.emplace_back();
@@ -294,50 +281,59 @@ MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifa
     const Weight shared_down =
         quantized_bank_weight(storage, device, quantized_down, kHidden, kIntermediate);
 
-    // Routed banks: an untiered artifact binds the whole object; a tiered one (SP-4) remaps
-    // the binding to the compacted hot mini-bank and pins a warm twin on the host, so the
-    // view no longer spans the declared shape. Compose from the materializer's tier parents.
-    const auto routed = [&](const artifact::ParameterReference& handle, std::size_t rows_per_expert,
-                            std::size_t columns) {
-        const auto object = handle.binding.parts.front().object;
-        const auto* state = artifact.tier_state(object);
-        if (state == nullptr) {
-            return std::pair{native_weight(artifact::bind_view(handle, artifact)), Weight{}};
-        }
-        const auto& hot   = artifact.device_parent(object);
-        const auto& warm  = artifact.host_parent(object);
-        // The warm mini-bank is the compacted warm count; the device one also carries the
-        // tier cache slots, so the hot count derives from the experts minus the warm.
-        const auto warm_experts =
-            warm.geometry.shape.front() / static_cast<std::uint64_t>(rows_per_expert);
-        const auto hot_experts = kExperts - warm_experts;
-        const auto* state_base = static_cast<const std::uint32_t*>(state->data());
-        expert_residency       = state_base;
-        // The counters are the state buffer's second half; the kernels atomically arm them.
-        expert_activations = const_cast<std::uint32_t*>(state_base) + kExperts;
-        tiered_hot_experts = static_cast<std::uint32_t>(hot_experts);
-        return std::pair{
-            row_split_weight(hot.device, hot.data, hot.geometry.bytes,
-                             static_cast<const std::byte*>(hot.data) + hot.geometry.scale_offset,
-                             hot_experts * rows_per_expert, columns),
-            row_split_weight(warm.device, warm.data, warm.geometry.bytes,
-                             static_cast<const std::byte*>(warm.data) + warm.geometry.scale_offset,
-                             warm_experts * rows_per_expert, columns)};
-    };
-    const auto gate_up_banks = routed(plan.routed_gate_up, kExpertRows, kHidden);
-    const auto down_banks    = routed(plan.routed_down, kHidden, kIntermediate);
+    // Shared expert as the Op's prepared operands: the two Q8 row-split banks, gate rows first.
+    // A16 activation, which is what this route's shared-expert kernel consumes.
+    const ops::SwiGLUWeights shared{
+        .gate_up = ops::SingleProjectionWeight{.weight = shared_gate_up},
+        .down    = ops::SingleProjectionWeight{.weight = shared_down}};
 
-    return ops::SparseMoeWeights{
-        .router_shared_gate = router_shared_gate,
-        .routed_gate_up     = gate_up_banks.first,
-        .routed_down        = down_banks.first,
-        .shared_gate_up     = shared_gate_up,
-        .shared_down        = shared_down,
-        .warm_routed_gate_up = gate_up_banks.second,
-        .warm_routed_down    = down_banks.second,
-        .tiered_hot_experts  = tiered_hot_experts,
-        .expert_activations  = expert_activations,
-        .expert_residency    = expert_residency,
+    // One affine expert bank over a whole materialized object: expert `e` occupies rows
+    // [e * rows_per_expert, (e + 1) * rows_per_expert) of the flattened parent. The layout is
+    // derived from the parent's own geometry, so the plane offsets and strides the Op reads are
+    // the artifact's, not a re-derivation of them here.
+    const auto bank = [&](const artifact::ParameterReference& handle, std::size_t rows_per_expert,
+                          const char* role) {
+        if (artifact.tier_state(handle.binding.parts.front().object) != nullptr) {
+            throw std::logic_error(std::string("Qwen4-35B ") + role +
+                                   ": the ops::moe route has no tiered expert bank");
+        }
+        const auto view = artifact::bind_view(handle, artifact);
+        if (!is_complete_weight(view)) {
+            throw std::logic_error(std::string("Qwen4-35B ") + role +
+                                   ": the routed expert bank requires complete storage");
+        }
+        const auto& parent = *view.parts.front().parent;
+        return bind_weight_bank(parent,
+                                describe_weight_bank(parent.geometry, {0, kExperts,
+                                                                       rows_per_expert,
+                                                                       rows_per_expert}));
+    };
+    const auto gate_up_bank = bank(plan.routed_gate_up, kExpertRows, "gate_up");
+    const auto down_bank    = bank(plan.routed_down, kHidden, "down");
+
+    // Activation calibration. The row-split pair is an A16 route and carries none; the NVFP4
+    // bank's Use grants A4 with one divisor per expert, and the Op takes one per role.
+    ops::ExpertActivationDivisors activation_divisors;
+    if (plan.route == MoeRoute::BlockScaled) {
+        activation_divisors.gate_up =
+            uniform_activation_divisor(plan.routed_gate_up_divisors, kExperts, "gate_up");
+        activation_divisors.down =
+            uniform_activation_divisor(plan.routed_down_divisors, kExperts, "down");
+    } else if (!plan.routed_gate_up_divisors.empty() || !plan.routed_down_divisors.empty()) {
+        throw std::logic_error("Qwen4-35B MoE: activation divisors on the A16 row-split route");
+    }
+
+    const ops::RoutedSwiGLUProfile routed = ops::routed_swiglu_profile(
+        gate_up_bank, down_bank, kTopK, ops::LinearPolicy::A16Only, ops::LinearPolicy::A16Only);
+    return MoeWeights{
+        .weights =
+            ops::MoeWeights{
+                .control = router_shared_gate,
+                .routed  = ops::CudaSwiGLUExperts{
+                    .bank = device_expert_bank(gate_up_bank, down_bank),
+                    .activation_divisors = activation_divisors},
+                .shared  = shared},
+        .profile = ops::MoeProfile{.routed = routed, .shared = ops::swiglu_profile(shared)},
     };
 }
 

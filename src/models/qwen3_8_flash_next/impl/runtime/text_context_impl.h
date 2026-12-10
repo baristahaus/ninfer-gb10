@@ -69,11 +69,29 @@ void copy_i32(const std::int32_t* source, Tensor& destination, cudaStream_t stre
                                cudaMemcpyHostToDevice, stream));
 }
 
+// A package that owns its post-mixer route declares `owns_post_mixer_route` on its Variant and
+// implements `Variant::post_mixer_moe` with the same overwrite contract. The Qwen4-35B cut over
+// to the general `ops::moe` route (scope §5 S2) and therefore owns its route; the Flash-Next
+// packages that keep the family's two routes fall through to the dispatch below, unchanged.
+template <class V> inline constexpr bool variant_owns_post_mixer_v = false;
+template <class V> requires requires { V::owns_post_mixer_route; }
+inline constexpr bool variant_owns_post_mixer_v<V> = V::owns_post_mixer_route;
+
+// The package-owned route, wrapped so the call depends on a template parameter: a package that
+// does not declare the hook never instantiates it.
+template <class Route, class Weights>
+void owned_post_mixer_route(const Tensor& input, const Weights& weights, Tensor& destination,
+                            MemoryArena& workspace, CudaExecutionView execution) {
+    Route::post_mixer_moe(input, weights, destination, workspace, execution);
+}
+
 // The Flash-Next MoE overwrites its destination. The EXL3 sparse-MoE route adds the
 // destination's incoming value as the AddResidual residual, so the zeroed destination keeps
-// the same overwrite contract.
-void post_mixer_moe(const Tensor& input, const MlpWeights& weights, Tensor& destination,
-                    MemoryArena& workspace, CudaExecutionView execution) {
+// the same overwrite contract. Wrapped on the weight type for the same reason: a package whose
+// post-mixer weights are not the family's two-route variant never instantiates this.
+template <class Weights>
+void family_post_mixer_route(const Tensor& input, const Weights& weights, Tensor& destination,
+                             MemoryArena& workspace, CudaExecutionView execution) {
     if (const auto* sparse = std::get_if<ops::SparseMoeWeights>(&weights)) {
         // sparse_moe's AddResidual epilogue adds the destination's incoming value, so the
         // zeroed destination keeps flash_next_moe's plain-overwrite contract.
@@ -84,6 +102,17 @@ void post_mixer_moe(const Tensor& input, const MlpWeights& weights, Tensor& dest
     }
     ops::flash_next_moe(input, std::get<ops::FlashNextMoeWeights>(weights), destination, workspace,
                         execution);
+}
+
+// The layer loop's MoE: writes the complete MoE contribution into `destination` (overwrite).
+template <class Weights = MlpWeights>
+void post_mixer_moe(const Tensor& input, const Weights& weights, Tensor& destination,
+                    MemoryArena& workspace, CudaExecutionView execution) {
+    if constexpr (variant_owns_post_mixer_v<Variant>) {
+        owned_post_mixer_route<Variant>(input, weights, destination, workspace, execution);
+    } else {
+        family_post_mixer_route(input, weights, destination, workspace, execution);
+    }
 }
 
 void require_tensor_shape(const Tensor& t, DType dtype, std::initializer_list<std::int32_t> shape,

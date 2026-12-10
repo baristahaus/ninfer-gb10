@@ -50,102 +50,6 @@ void discard_capture(cudaStream_t stream) noexcept {
     destroy_graph(discard);
 }
 
-// S7: stream capture drops the programmatic-stream-serialization launch attribute (measured:
-// an eager launch of the S7 chain shows 295 overlap-starts per capture window, the captured
-// graph zero), so the attribute is re-applied to the captured kernel nodes by name. Every
-// kernel named here waits via pdl::wait_for_dependencies() before its first read of producer
-// data; a name added here without the matching body wait is a race.
-constexpr std::string_view kProgrammaticKernels[] = {
-    "router_vector", "select_routes", "nvfp4_vector_gate", "nvfp4_vector_down",
-    "shared_vector_gate", "shared_vector_down"};
-
-bool programmatic_consumer(const cudaKernelNodeParams& params) {
-    const char* name = nullptr;
-    if (cudaFuncGetName(&name, params.func) != cudaSuccess || name == nullptr) { return false; }
-    const std::string_view view{name};
-    for (const auto candidate : kProgrammaticKernels) {
-        if (view.find(candidate) != std::string_view::npos) { return true; }
-    }
-    return false;
-}
-
-void apply_programmatic_launch(cudaGraph_t graph) {
-    std::size_t count = 0;
-    if (cudaGraphGetNodes(graph, nullptr, &count) != cudaSuccess || count == 0) { return; }
-    std::vector<cudaGraphNode_t> nodes(count);
-    if (cudaGraphGetNodes(graph, nodes.data(), &count) != cudaSuccess) { return; }
-    cudaLaunchAttributeValue value{};
-    value.programmaticStreamSerializationAllowed = 1;
-    int applied = 0, refused = 0;
-    for (const auto node : nodes) {
-        cudaGraphNodeType type;
-        if (cudaGraphNodeGetType(node, &type) != cudaSuccess || type != cudaGraphNodeTypeKernel) {
-            continue;
-        }
-        cudaKernelNodeParams params{};
-        if (cudaGraphKernelNodeGetParams(node, &params) != cudaSuccess) { continue; }
-        if (!programmatic_consumer(params)) { continue; }
-        if (cudaGraphKernelNodeSetAttribute(
-                node, cudaLaunchAttributeProgrammaticStreamSerialization, &value) == cudaSuccess) {
-            ++applied;
-        } else {
-            // Swallowed errors would surface at an unrelated cudaGetLastError later.
-            (void)cudaGetLastError();
-            ++refused;
-        }
-    }
-    // Edges: every kernel->kernel edge into a consumer becomes a programmatic dependency on
-    // the producer's launch-completion port (the semantics an eager PSS launch gets).
-    std::size_t edge_count = 0;
-    if (cudaGraphGetEdges(graph, nullptr, nullptr, nullptr, &edge_count) != cudaSuccess ||
-        edge_count == 0) {
-        return;
-    }
-    std::vector<cudaGraphNode_t> from(edge_count), to(edge_count);
-    std::vector<cudaGraphEdgeData> data(edge_count);
-    if (cudaGraphGetEdges(graph, from.data(), to.data(), data.data(), &edge_count) !=
-        cudaSuccess) {
-        return;
-    }
-    int converted = 0;
-    for (std::size_t i = 0; i < edge_count; ++i) {
-        cudaGraphNodeType to_type, from_type;
-        cudaKernelNodeParams params{};
-        if (cudaGraphNodeGetType(to[i], &to_type) != cudaSuccess ||
-            to_type != cudaGraphNodeTypeKernel ||
-            cudaGraphKernelNodeGetParams(to[i], &params) != cudaSuccess ||
-            !programmatic_consumer(params)) {
-            continue;
-        }
-        if (cudaGraphNodeGetType(from[i], &from_type) != cudaSuccess ||
-            from_type != cudaGraphNodeTypeKernel) {
-            continue;
-        }
-        cudaGraphEdgeData edge{};
-        edge.from_port = cudaGraphKernelNodePortLaunchCompletion;
-        edge.type      = cudaGraphDependencyTypeProgrammatic;
-        if (cudaGraphRemoveDependencies(graph, &from[i], &to[i], &data[i], 1) == cudaSuccess) {
-            if (cudaGraphAddDependencies(graph, &from[i], &to[i], &edge, 1) == cudaSuccess) {
-                ++converted;
-            } else {
-                (void)cudaGetLastError();
-                // Restore the plain edge; a missing dependency is worse than a plain one.
-                cudaGraphEdgeData plain{};
-                if (cudaGraphAddDependencies(graph, &from[i], &to[i], &plain, 1) != cudaSuccess) {
-                    (void)cudaGetLastError();
-                }
-            }
-        } else {
-            (void)cudaGetLastError();
-        }
-    }
-    if (const char* flag = std::getenv("NINFER_GRAPH_DUMP");
-        flag != nullptr && std::string_view{flag} == "1") {
-        std::fprintf(stderr, "[graphdump] PSS nodes=%d refused=%d programmatic edges=%d\n",
-                     applied, refused, converted);
-    }
-}
-
 } // namespace
 
 DecodeGraphDefinition::~DecodeGraphDefinition() { reset(); }
@@ -194,8 +98,7 @@ DecodeGraphChild DecodeGraphDefinition::append_to(cudaStream_t stream) const {
     return child;
 }
 
-DecodeGraphCapture::DecodeGraphCapture(cudaStream_t stream, bool programmatic)
-    : stream_(stream), programmatic_(programmatic) {
+DecodeGraphCapture::DecodeGraphCapture(cudaStream_t stream) : stream_(stream) {
     check_graph(cudaStreamBeginCapture(stream_, cudaStreamCaptureModeThreadLocal),
                 "cudaStreamBeginCapture");
 }
@@ -210,7 +113,6 @@ DecodeGraphDefinition DecodeGraphCapture::finish() {
     const auto error = cudaStreamEndCapture(stream_, &definition.graph_);
     stream_          = nullptr;
     check_graph(error, "cudaStreamEndCapture");
-    if (programmatic_) { apply_programmatic_launch(definition.graph_); }
     return definition;
 }
 

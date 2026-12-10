@@ -36,7 +36,9 @@ struct Q8Matrix {
 template <int Intermediate, class Output>
 __global__ void shared_vector_gate(const __nv_bfloat16* x, Q8Matrix weights, float* activation,
                                    bool programmatic) {
-    // Programmatic dependent of the route selection: `beta` (the shared score) is its output.
+    // Programmatic dependent of the route selection (`beta` is its output), and itself a
+    // producer for the shared down kernel.
+    if (programmatic) { pdl::trigger_dependents(); }
     if (programmatic) { pdl::wait_for_dependencies(); }
     const int row   = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y, lane = threadIdx.x & 31;
     const auto* gate = weights.codes + std::int64_t(row) * kHidden;
@@ -68,7 +70,8 @@ template <int Intermediate, class Output>
 __global__ void shared_vector_down(const float* activation, Q8Matrix weights, Storage storage,
                                    const float* coefficients, const float* beta, Output output,
                                    bool programmatic) {
-    // Programmatic dependent of the shared gate: `activation` is its output.
+    // Programmatic dependent of the shared gate (`activation` is its output).
+    if (programmatic) { pdl::trigger_dependents(); }
     if (programmatic) { pdl::wait_for_dependencies(); }
     const int row   = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y, lane = threadIdx.x & 31;
     const auto* w   = weights.codes + std::int64_t(row) * Intermediate;

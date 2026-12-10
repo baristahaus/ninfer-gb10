@@ -367,7 +367,9 @@ __device__ __forceinline__ void expand_group(Matrix weight, int row, int group, 
 __global__ void nvfp4_vector_gate(const __nv_bfloat16* x, ExpertMatrixDeviceView bank,
                                   const int* ids, ExpertSubsetKind kind, const int* mask,
                                   float* activation, bool programmatic) {
-    // Programmatic dependent of the route selection: ids/coefficients are its output.
+    // Programmatic dependent of the route selection (ids/coefficients are its output), and
+    // itself a producer for the down kernel.
+    if (programmatic) { pdl::trigger_dependents(); }
     if (programmatic) { pdl::wait_for_dependencies(); }
     const int assignment = blockIdx.y, expert = ids[assignment];
     if (!includes(kind, mask, expert)) { return; }
@@ -401,7 +403,9 @@ template <int Rows, int Warps = kTopK, class Output>
 __global__ void nvfp4_vector_down(const float* activation, ExpertMatrixDeviceView bank,
                                   const int* ids, const float* coefficients, ExpertSubsetKind kind,
                                   const int* mask, Output output, bool programmatic) {
-    // Programmatic dependent of the routed gate: `activation` is its output.
+    // Programmatic dependent of the routed gate (`activation` is its output), and itself a
+    // producer for the shared-down kernel's routed contribution.
+    if (programmatic) { pdl::trigger_dependents(); }
     if (programmatic) { pdl::wait_for_dependencies(); }
     __shared__ float values[Warps][Rows];
     const int token = blockIdx.y, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;

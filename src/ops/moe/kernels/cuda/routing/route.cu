@@ -42,8 +42,10 @@ __global__ void shared_gate(const __nv_bfloat16* x, const __nv_bfloat16* weight,
 template <class Shape>
 __global__ void router_vector(const __nv_bfloat16* x, const __nv_bfloat16* weights, float* scores,
                               MoeExecutionHints hints, bool programmatic) {
-    // Launched as a programmatic dependent of the preceding dense/norm kernel: the grid
-    // dispatch hides behind the producer; x is producer output, so wait before the first read.
+    // Launched as a programmatic dependent of the preceding dense/norm kernel, and itself a
+    // producer for the route selection: release the dependent's dispatch at entry, then wait
+    // for x (producer output) before the first read.
+    if (programmatic) { pdl::trigger_dependents(); }
     if (programmatic) { pdl::wait_for_dependencies(); }
     __shared__ float partial[8];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;

@@ -215,11 +215,12 @@ void launch_vector(const Tensor& x, const CudaSwiGLUExperts& experts, const Expe
     const auto* coefficients = static_cast<const float*>(routes.coefficients.data);
     nvfp4_vector_gate<<<dim3(kIntermediate / 4, x.ne[1] * kTopK), 128, 0, stream>>>(
         static_cast<const __nv_bfloat16*>(x.data), experts.bank.gate_up, ids, subset.kind, mask,
-        s.vector_activation);
+        s.vector_activation, false);
     CUDA_CHECK(cudaGetLastError());
     const auto down = [&](auto output) {
         nvfp4_vector_down<8, 2><<<dim3(kHidden / 8, x.ne[1]), 2 * 32, 0, stream>>>(
-            s.vector_activation, experts.bank.down, ids, coefficients, subset.kind, mask, output);
+            s.vector_activation, experts.bank.down, ids, coefficients, subset.kind, mask, output,
+            false);
         CUDA_CHECK(cudaGetLastError());
     };
     if (shared) {

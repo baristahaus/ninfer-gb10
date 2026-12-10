@@ -49,6 +49,9 @@ struct Plan {
 
     SharedAlgorithm shared_algorithm = SharedAlgorithm::Vector;
     bool shared_split_activation     = true;
+    // Programmatic dependent launch on the vector (T=1) chain: every consumer kernel is
+    // launched with the PSS attribute and waits before its first read of producer data.
+    bool programmatic        = false;
     // Complete may widen shared/control tiles independently of routed-shared.
     bool network_topk      = false;
     int shared_columns     = 32;

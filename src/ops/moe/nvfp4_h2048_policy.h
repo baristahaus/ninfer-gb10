@@ -34,6 +34,7 @@ inline void select_block_scaled(kernel::block_scaled::h2048_i512_e256_k8::Plan& 
                          .shared_algorithm      = tokens < 8
                                                      ? kernel::block_scaled::SharedAlgorithm::Vector
                                                      : kernel::block_scaled::SharedAlgorithm::Mma,
+                         .programmatic          = tokens <= 16,
                          .queued_ctas_per_sm    = 6};
 }
 

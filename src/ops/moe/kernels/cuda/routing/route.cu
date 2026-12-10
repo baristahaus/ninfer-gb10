@@ -41,7 +41,10 @@ __global__ void shared_gate(const __nv_bfloat16* x, const __nv_bfloat16* weight,
 
 template <class Shape>
 __global__ void router_vector(const __nv_bfloat16* x, const __nv_bfloat16* weights, float* scores,
-                              MoeExecutionHints hints) {
+                              MoeExecutionHints hints, bool programmatic) {
+    // Launched as a programmatic dependent of the preceding dense/norm kernel: the grid
+    // dispatch hides behind the producer; x is producer output, so wait before the first read.
+    if (programmatic) { pdl::wait_for_dependencies(); }
     __shared__ float partial[8];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
     const auto* row = weights + std::int64_t(blockIdx.x) * Shape::hidden;
@@ -105,8 +108,8 @@ __global__ void select_routes(const float* scores, int* ids, float* alpha, float
     __shared__ float reduced[Shape::control_rows], selected[Shape::top_k];
     const int token = blockIdx.x, tid = threadIdx.x;
     if (!tid && programmatic) { pdl::trigger_dependents(); }
+    if (programmatic) { pdl::wait_for_dependencies(); }
     if constexpr (Partial) {
-        if (programmatic) { pdl::wait_for_dependencies(); }
         for (int row = tid; row < Shape::control_rows; row += blockDim.x) {
             float sum = 0;
 #pragma unroll
@@ -176,8 +179,16 @@ void launch_route_shape(const Tensor& x, const Weight& control, const ExpertRout
     const auto stream   = execution.stream();
     const int tokens    = x.ne[1];
     if (plan.algorithm == RouterAlgorithm::Vector) {
-        router_vector<S>
-            <<<S::control_rows, 256, 0, stream>>>(input, weights, storage.scores, hints);
+        if (plan.programmatic) {
+            CUDA_CHECK(pdl::launch_dependent({S::control_rows, 256, 0, stream}, router_vector<S>,
+                                             input, weights, storage.scores, hints,
+                                             plan.programmatic));
+        } else {
+            router_vector<S>
+                <<<S::control_rows, 256, 0, stream>>>(input, weights, storage.scores, hints,
+                                                      plan.programmatic);
+            CUDA_CHECK(cudaGetLastError());
+        }
     } else if (plan.algorithm == RouterAlgorithm::TokenTile) {
         if constexpr (S::hidden == 2048) {
             token_extent(tokens, [&]<int T>() {
@@ -223,12 +234,24 @@ void launch_route_shape(const Tensor& x, const Weight& control, const ExpertRout
             CUDA_CHECK(cudaGetLastError());
         }
     } else {
-        if (plan.network_topk) {
-            select_routes<S, false, true>
-                <<<tokens, 32, 0, stream>>>(storage.scores, ids, alpha, beta, plan.programmatic);
+        if (plan.programmatic) {
+            if (plan.network_topk) {
+                CUDA_CHECK(pdl::launch_dependent({dim3(tokens), dim3(32), 0, stream},
+                                                 select_routes<S, false, true>, storage.scores, ids,
+                                                 alpha, beta, plan.programmatic));
+            } else {
+                CUDA_CHECK(pdl::launch_dependent({dim3(tokens), dim3(32), 0, stream},
+                                                 select_routes<S, false>, storage.scores, ids, alpha,
+                                                 beta, plan.programmatic));
+            }
         } else {
-            select_routes<S, false>
-                <<<tokens, 32, 0, stream>>>(storage.scores, ids, alpha, beta, plan.programmatic);
+            if (plan.network_topk) {
+                select_routes<S, false, true>
+                    <<<tokens, 32, 0, stream>>>(storage.scores, ids, alpha, beta, plan.programmatic);
+            } else {
+                select_routes<S, false>
+                    <<<tokens, 32, 0, stream>>>(storage.scores, ids, alpha, beta, plan.programmatic);
+            }
         }
         CUDA_CHECK(cudaGetLastError());
     }

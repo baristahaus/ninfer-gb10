@@ -21,9 +21,8 @@ template <class Hc>
 using HcDownGeometry = Fp8Geometry<Hc::kRank, Hc::kHyper>;
 template <class Hc>
 using HcUpGeometry = Fp8Geometry<Hc::kHyper, Hc::kRank>;
-using HcDownGemv        = Fp8A16GemvSchedule<4, 1, 16, 4, Fp8CodeCache::Streaming, 4, 4>;
-using QueryGateGeometry = Fp8Geometry<12288, 2560>;
-using QueryGateGemv     = Fp8A16GemvSchedule<8, 2, 16, 4, Fp8CodeCache::Default, 1, 2>;
+using HcDownGemv    = Fp8A16GemvSchedule<4, 1, 16, 4, Fp8CodeCache::Streaming, 4, 4>;
+using QueryGateGemv = Fp8A16GemvSchedule<8, 2, 16, 4, Fp8CodeCache::Default, 1, 2>;
 
 // The BF16 route rounds the projection to BF16 before the 0.25-scaled SiLU; this epilogue keeps
 // that represented boundary.
@@ -170,12 +169,14 @@ template void launch_fp8_hc_up_mix<hyperconnection::Hc2048>(const Tensor&, const
                                                             const Tensor&, const Tensor*, Tensor&,
                                                             Tensor*, cudaStream_t);
 
+template <int PackedRows, int Hidden, int QuerySize>
 void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
                                   Tensor& gate, cudaStream_t stream) {
+    using QueryGateGeometry = Fp8Geometry<PackedRows, Hidden>;
     validate_input<QueryGateGeometry>(x, weight, "FP8 query/gate decode");
     if (x.ne[1] != 1 || query.dtype != DType::BF16 || gate.dtype != DType::BF16 ||
-        !query.is_contiguous() || !gate.is_contiguous() || query.numel() != 6144 ||
-        gate.numel() != 6144) {
+        !query.is_contiguous() || !gate.is_contiguous() || query.numel() != QuerySize ||
+        gate.numel() != QuerySize) {
         throw std::invalid_argument("FP8 query/gate decode: invalid outputs");
     }
     launch_fp8_a16_gemv<Fp8ScheduleInstance<QueryGateGemv, QueryGateGeometry::kInputRows>>(
@@ -184,5 +185,12 @@ void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor&
                            static_cast<__nv_bfloat16*>(gate.data)},
         LinearIdentityEpilogue{}, stream);
 }
+
+// The instantiated QSA query/gate geometries: the 125B lane and the Qwen4-35B-A3B lane.
+template void launch_fp8_query_gate_decode<12288, 2560, 6144>(const Tensor&, const Weight&,
+                                                              Tensor&, Tensor&, cudaStream_t);
+template void launch_fp8_query_gate_decode<8192, 2048, 4096>(const Tensor&, const Weight&,
+                                                             Tensor&, Tensor&, cudaStream_t);
+
 
 } // namespace ninfer::ops::detail::flash_next

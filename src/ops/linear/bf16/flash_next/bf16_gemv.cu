@@ -223,6 +223,10 @@ void launch_bf16_decode(const Tensor& x, const Weight& weight, Tensor& out, cuda
     // The Qwen4-35B-A3B HyperConnection pair: [rank, hidden*4] and its transpose.
     NINFER_BF16_DECODE(256, 8192)
     NINFER_BF16_DECODE(8192, 256)
+    // The Qwen4-35B-A3B final HyperConnection down projection: at T=1 the decode GEMV's full-width
+    // grid beats the 32-block MMA GEMM (see the schedule note in bf16_config.h); the dispatch
+    // sends T>1 to the MMA GEMM as before.
+    NINFER_BF16_DECODE(2048, 2048)
     NINFER_BF16_DECODE(12288, 2560)
     NINFER_BF16_DECODE(512, 2560)
     NINFER_BF16_DECODE(128, 2560)

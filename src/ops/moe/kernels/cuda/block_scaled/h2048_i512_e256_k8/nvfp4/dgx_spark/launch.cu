@@ -69,7 +69,15 @@ template <bool Gate, int Columns, bool Atomic, int Stages, int KStep, int Evicti
 void launch_mma(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertRoutes& routes,
                 const Storage& s, const Plan& plan, CudaExecutionView execution,
                 int minimum_expert_count = 0, int maximum_expert_count = 0x7fffffff) {
-    using S               = Schedule<Columns, Gate, Stages, KStep, Eviction>;
+    // The tuning layer clamps stages against the shared-memory budget only; a
+    // stage must also fit the reduction extent. At this shape the down
+    // direction is k=512, so K256Deep (3 stages x 256) would leave an empty
+    // stage behind — grouped_mma's static_assert rejects it. Clamp per
+    // direction (gate k=2048 keeps the requested depth).
+    constexpr int k_dim         = Gate ? kHidden : kIntermediate;
+    constexpr int kMaxStages    = (k_dim + KStep - 1) / KStep;
+    constexpr int StagesUsed    = Stages < kMaxStages ? Stages : kMaxStages;
+    using S               = Schedule<Columns, Gate, StagesUsed, KStep, Eviction>;
     constexpr int rows    = Gate ? kIntermediate : kHidden;
     const int job_columns = plan.job_columns();
     const int subtiles    = job_columns / Columns;
@@ -77,7 +85,7 @@ void launch_mma(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertR
     const int blocks      = std::min(max_jobs * (rows / S::rows),
                                      execution.multiprocessor_count() * plan.queued_ctas_per_sm);
     constexpr auto kernel =
-        grouped_mma<Columns, Gate, Atomic, Stages, KStep, Eviction, CachedExpertMajor>;
+        grouped_mma<Columns, Gate, Atomic, StagesUsed, KStep, Eviction, CachedExpertMajor>;
     constexpr int bytes = sizeof(TileStorage<S>) > 48 * 1024 ? sizeof(TileStorage<S>) : 0;
     if constexpr (bytes) {
         static const auto status =
@@ -188,8 +196,11 @@ void launch_experts(const Tensor& x, const CudaSwiGLUExperts& experts, const Exp
     };
     phase.template operator()<true>();
     if (plan.column_major_down) {
-        launch_column_jobs(s.groups, x.ne[1], plan.job_columns(), plan.preserve_balanced_down,
-                           execution);
+        // Qualified: unqualified finds block_scaled::launch_column_jobs too
+        // (ADL on the aliased Groups type) and is ambiguous — only the
+        // sm_121a standalone compile catches it, never the rtx5090 build.
+        h2048_i512_e256_k8::launch_column_jobs(s.groups, x.ne[1], plan.job_columns(),
+                                               plan.preserve_balanced_down, execution);
     }
     phase.template operator()<false>();
 }

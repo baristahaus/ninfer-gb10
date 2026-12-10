@@ -112,9 +112,16 @@ void topk_softmax_swiglu_moe(const Tensor& x, const MoeProfile& profile, const M
         const ScaledSwiGLUTerm shared{weights.shared, storage.shared};
         if (plan.implementation == kernel::ExpertImplementation::BlockScaledH2048) {
             // Routing is a separate op at this shape; it also produces the shared
-            // gate that the shared-expert term is scaled by.
-            routing::launch_route(input, weights.control, storage.routes, storage.shared,
-                                  plan.router, storage.route, MoeExecutionHints{}, execution);
+            // gate that the shared-expert term is scaled by. Without routed
+            // experts there are no routes to compute — route storage is not even
+            // allocated — so only the shared gate is produced (same contract as
+            // the integer lane's None branch).
+            if (subset.kind == ExpertSubsetKind::None) {
+                routing::launch_shared_gate(input, weights.control, storage.shared, execution);
+            } else {
+                routing::launch_route(input, weights.control, storage.routes, storage.shared,
+                                      plan.router, storage.route, MoeExecutionHints{}, execution);
+            }
             h2048::launch(input, weights.routed, storage.routes, subset, &shared, mode, output,
                           plan.block_scaled_h2048, storage.block_scaled_h2048, execution);
             continue;

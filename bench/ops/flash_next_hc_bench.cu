@@ -28,17 +28,18 @@ using namespace ninfer;
 
 namespace {
 
-constexpr int kHidden     = 2560;
-constexpr int kStreams    = 4;
-constexpr int kHyper      = kStreams * kHidden;
-constexpr int kRank       = 320;
-constexpr double kDramGBs = 246.0; // tools/bench/hardware/gb10.json, measured streaming read
+constexpr int kStreams = 4;
+constexpr double kDefaultDramGBs = 246.0; // tools/bench/hardware/gb10.json, measured streaming read
 
 struct Options {
     std::vector<int> tokens{2, 4, 8, 16};
     int layers = 48;
     int warmup = 5;
     int repeat = 30;
+    // The runtime instantiates (2560,320) for the 125B lane and (2048,256) for Qwen4-35B-A3B.
+    int hidden  = 2560;
+    int rank    = 320;
+    double dram = kDefaultDramGBs;
 };
 
 Options parse(int argc, char** argv) {
@@ -65,12 +66,21 @@ Options parse(int argc, char** argv) {
             options.warmup = std::stoi(value());
         } else if (arg == "--repeat") {
             options.repeat = std::stoi(value());
+        } else if (arg == "--hidden") {
+            options.hidden = std::stoi(value());
+        } else if (arg == "--rank") {
+            options.rank = std::stoi(value());
+        } else if (arg == "--dram-gbs") {
+            options.dram = std::stod(value());
         } else {
             throw std::invalid_argument("unknown argument " + std::string(arg));
         }
     }
     for (const int t : options.tokens) {
         if (t < 2 || t > 64) { throw std::invalid_argument("--tokens values in 2..64"); }
+    }
+    if (options.hidden <= 0 || options.rank <= 0 || options.dram <= 0) {
+        throw std::invalid_argument("--hidden, --rank and --dram-gbs must be positive");
     }
     return options;
 }
@@ -118,6 +128,10 @@ __global__ void __launch_bounds__(256)
 int main(int argc, char** argv) {
     try {
         const Options options = parse(argc, argv);
+        const int kHidden     = options.hidden;
+        const int kRank       = options.rank;
+        const int kHyper      = kStreams * kHidden;
+        const double kDramGBs = options.dram;
         cudaStream_t stream   = nullptr;
         CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
         int device = 0;
@@ -167,7 +181,9 @@ int main(int argc, char** argv) {
         std::printf("flash_next HyperConnection combine+mix, FP8 down/up: %d layers, %.2f MB of "
                     "projection bytes per layer, %d SMs\n",
                     options.layers, projection_bytes / 1e6, sms);
-        std::printf("%-4s %-34s %10s %10s %8s\n", "T", "case", "us/layer", "GB/s", "% 246");
+        std::printf("geometry hidden=%d rank=%d streams=%d, DRAM reference %.1f GB/s\n", kHidden,
+                    kRank, kStreams, kDramGBs);
+        std::printf("%-4s %-34s %10s %10s %8s\n", "T", "case", "us/layer", "GB/s", "% DRAM");
         const auto report = [&](int tokens, const char* name, double bytes, const auto& body) {
             bench::TimedGraph graph;
             graph.capture(stream, [&](cudaStream_t s) { body(s); });

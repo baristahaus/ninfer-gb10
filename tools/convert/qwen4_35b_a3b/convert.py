@@ -40,7 +40,7 @@ from tools.artifact.codecs.row_split import encode_row_split
 from tools.artifact.layouts import encoded_size, row_paged_geometry
 from tools.artifact.reader import Artifact
 from tools.artifact.schema import ResourceSpec, plan_objects
-from tools.artifact.writer import ArtifactWriter
+from tools.artifact.writer import ArtifactWriter, verify_continuations
 from tools.convert.quantization.groupwise import pick_device, quantize_matrix
 from tools.convert.quantization.stored_scale import quantize_stored_scale
 from tools.convert.sources.safetensors import SafetensorsSource, TensorInfo
@@ -49,7 +49,11 @@ from . import descriptor, inventory
 
 OUTPUT_BASENAMES = {
     "q8": "qwen4_35b_a3b_q38fn_q8.ninfer",
-    "nvfp4": "qwen4_35b_a3b_q38fn.ninfer",
+    # The delivered NVFP4 artifact carries the mode suffix in its own basename; the emit
+    # runs at the final name because the directory's continuation records name the entry
+    # basename at write time (a post-emit rename strands them — the parked artifact's
+    # volume-2 defect).
+    "nvfp4": "qwen4_35b_a3b_q38fn_nvfp4.ninfer",
     # The gwi expert quant (q4_g64_fp16 gate_up / q5_g64_fp16 down) is the all-resident
     # 5090 route; the delivered artifact is named for its expert quant, not the internal mode.
     "gwi": "qwen4_35b_a3b_q38fn_q4g64.ninfer",
@@ -673,6 +677,7 @@ def convert(
                 print(f"[{index}/{len(object_specs)}] {spec if isinstance(spec, str) else spec.id}", flush=True)
         with Artifact(output) as artifact:
             file_bytes = artifact.file_bytes
+        continuations = verify_continuations(output)
 
     report = {
         "identity": {
@@ -687,6 +692,7 @@ def convert(
             "nvfp4": {"repository": NVFP4_REPOSITORY, "path": str(quantized.resolve())} if quantized else None,
         },
         "output": str(output.resolve()),
+        "continuation_files": continuations,
         "config_summary": config_summary,
         "base_source_dtype_counts": base_counts,
         "nvfp4_source_dtype_counts": nvfp4_counts,

@@ -114,13 +114,23 @@ void apply_openai_prompt_cache_policy(GenerationRequest& request, OpenAIPromptCa
     }
 
     std::optional<CacheBoundary>* automatic_target = nullptr;
-    for (auto turn = request.messages.rbegin(); turn != request.messages.rend(); ++turn) {
-        if (!turn->tool_calls.empty()) {
-            automatic_target = &turn->cache_boundary_after;
+    // The automatic SharedStablePrefix checkpoint must land on the stable part of the prompt:
+    // the final user turn is the per-request payload and differs across requests that share the
+    // system+tools prefix, so a checkpoint after it can only ever serve exact repeats. Skip a
+    // trailing user turn when picking the boundary; a conversation whose every turn is the
+    // payload keeps the previous end-of-prompt behaviour.
+    auto candidate = request.messages.rbegin();
+    if (candidate != request.messages.rend() && candidate->tool_calls.empty() &&
+        !candidate->content.empty() && candidate->role == ChatRole::User) {
+        ++candidate;
+    }
+    for (; candidate != request.messages.rend(); ++candidate) {
+        if (!candidate->tool_calls.empty()) {
+            automatic_target = &candidate->cache_boundary_after;
             break;
         }
-        if (!turn->content.empty()) {
-            automatic_target = &turn->content.back().cache_boundary_after;
+        if (!candidate->content.empty()) {
+            automatic_target = &candidate->content.back().cache_boundary_after;
             break;
         }
     }

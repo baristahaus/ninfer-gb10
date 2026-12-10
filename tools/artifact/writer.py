@@ -84,6 +84,62 @@ def layout_directory(
         reserve = align_up(HEADER.size + len(encoded), PAYLOAD_ALIGNMENT) - HEADER.size
 
 
+def verify_continuations(entry_path: str | Path) -> list[str]:
+    """Check every recorded continuation file against the entry it belongs to.
+
+    A multi-volume artifact names its parts after the entry basename at write time, so a
+    post-write rename of the entry or its parts leaves the directory naming files that are
+    absent or, worse, a stale same-named part of a different artifact. Open the entry, then
+    for each recorded continuation require: the file exists next to the entry, its header
+    carries the part magic, the volume index and the entry's artifact id, and its length is
+    the aligned header plus the recorded payload. Return the recorded names in order; raise
+    ArtifactError naming the offending path on any mismatch.
+    """
+
+    entry = Path(entry_path)
+    with open(entry, "rb") as stream:
+        raw = stream.read(HEADER.size)
+        if len(raw) != HEADER.size:
+            raise ArtifactError(f"{entry}: truncated entry header")
+        magic, _, artifact_id = HEADER.unpack(raw)
+        if magic != MAGIC:
+            raise ArtifactError(f"{entry}: expected NInfer v3 entry magic")
+    # Import here: reader.py is a sibling module with no writer dependency, and keeping the
+    # import local avoids an import cycle for callers that only need the writer.
+    from .reader import Artifact
+
+    with Artifact(entry) as artifact:
+        names = []
+        for index, file in enumerate(artifact.directory.files[1:], start=1):
+            if not file.path:
+                raise ArtifactError(f"{entry}: continuation {index} records no path")
+            path = entry.parent / file.path
+            if not path.is_file():
+                raise ArtifactError(
+                    f"{path}: recorded continuation of {entry.name} is missing"
+                )
+            with open(path, "rb") as stream:
+                raw = stream.read(HEADER.size)
+            part_magic, part_index, part_id = (
+                HEADER.unpack(raw) if len(raw) == HEADER.size else (None, None, None)
+            )
+            if (
+                part_magic != PART_MAGIC
+                or part_index != index
+                or part_id != artifact_id
+            ):
+                raise ArtifactError(
+                    f"{path}: continuation header does not belong to this entry"
+                )
+            expected = PAYLOAD_ALIGNMENT + file.payload_bytes
+            if path.stat().st_size != expected:
+                raise ArtifactError(
+                    f"{path}: continuation length does not match {expected} bytes"
+                )
+            names.append(file.path)
+    return names
+
+
 class _Coverage:
     def __init__(self) -> None:
         self.ranges: list[tuple[int, int]] = []

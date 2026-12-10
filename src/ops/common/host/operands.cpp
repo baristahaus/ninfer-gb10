@@ -54,7 +54,29 @@ Fp8WeightGeometry validate_fp8_weight(const Weight& weight, const char* operatio
     }
 
     const auto* payload = static_cast<const std::byte*>(weight.payload);
-    if (weight.qdata != payload || weight.scales != payload + geometry.scale_plane_offset) {
+    if (weight.payload_bytes == geometry.required_payload_bytes) {
+        // A complete row-scaled object: the scale plane follows the code plane at the canonical
+        // offset. This is the form every bound artifact object has.
+        if (weight.qdata != payload || weight.scales != payload + geometry.scale_plane_offset) {
+            throw std::invalid_argument(std::string(operation) + ": invalid FP8 plane geometry");
+        }
+        return geometry;
+    }
+    // A row-sliced view of a packed row-scaled object (the Qwen4 packed indexer's two halves):
+    // the parent payload is longer than this slice's canonical layout because the parent packs
+    // every row, so the slice's scale rows are a subrange of the parent's shared scale plane and
+    // cannot sit at the canonical offset. The planes must still lie inside the parent payload
+    // and must not overlap, which is the invariant the kernels rely on: they read the codes from
+    // qdata and one BF16 scale per row from scales at scale_nb[0].
+    const auto* payload_end = payload + weight.payload_bytes;
+    const auto* codes       = static_cast<const std::byte*>(weight.qdata);
+    const auto* scales      = static_cast<const std::byte*>(weight.scales);
+    const bool codes_inside = codes >= payload && codes + geometry.code_plane_bytes <= payload_end;
+    const bool scales_inside =
+        scales >= payload && scales + geometry.scale_plane_bytes <= payload_end;
+    const bool disjoint = codes + geometry.code_plane_bytes <= scales ||
+                          scales + geometry.scale_plane_bytes <= codes;
+    if (!codes_inside || !scales_inside || !disjoint) {
         throw std::invalid_argument(std::string(operation) + ": invalid FP8 plane geometry");
     }
     return geometry;

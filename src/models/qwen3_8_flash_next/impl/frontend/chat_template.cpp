@@ -632,6 +632,42 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
                 const std::size_t clamped = std::clamp(raw, content_trim_begin, content_trim_end);
                 cache_boundaries[marker_index] = content_begin + clamped - content_trim_begin;
             }
+            if (i == 0 && message_begin == 0 && is_instruction_role(message.role)) {
+                // Templates that render the leading instruction message in this loop (the
+                // Qwen4-35B family) rather than folding it into the preamble still carry
+                // leading-instruction markers: resolve them against this message's own rendered
+                // content, so a SharedStablePrefix checkpoint can land on the stable
+                // system+tools prefix instead of the per-request payload after it.
+                std::size_t text_parts = 0;
+                for (const ChatPart& part : message.parts) {
+                    if (part.kind != ChatPartKind::Text) { break; }
+                    ++text_parts;
+                }
+                if (text_parts != 0) {
+                    for (std::size_t marker_index = 0;
+                         marker_index < options.cache_markers.size(); ++marker_index) {
+                        const PromptCacheMarker& marker = options.cache_markers[marker_index];
+                        if (marker.location !=
+                                PromptCacheMarkerLocation::LeadingInstructionBoundary ||
+                            marker.leading_instruction_bytes == 0) {
+                            continue;
+                        }
+                        std::size_t consumed   = 0;
+                        std::size_t part_index = 0;
+                        for (const ChatPart& part : message.parts) {
+                            if (part.kind != ChatPartKind::Text) { break; }
+                            ++part_index;
+                            consumed += part.text.size();
+                            if (consumed >= marker.leading_instruction_bytes) { break; }
+                        }
+                        const std::size_t raw = raw_part_boundaries[part_index - 1U];
+                        const std::size_t clamped =
+                            std::clamp(raw, content_trim_begin, content_trim_end);
+                        cache_boundaries[marker_index] =
+                            content_begin + clamped - content_trim_begin;
+                    }
+                }
+            }
         };
         if (is_instruction_role(message.role)) {
             rendered.append_template("<|im_start|>system\n");

@@ -148,6 +148,13 @@ def test_gwi_output_is_named_for_its_expert_quant():
     assert convert.OUTPUT_BASENAMES["gwi"] == "qwen4_35b_a3b_q38fn_q4g64.ninfer"
 
 
+def test_nvfp4_output_basename_carries_its_mode_suffix():
+    # The emit runs at the delivered name: the writer records continuation files as
+    # "<entry basename>.part-NNNN", so the old staging name + rename left the parked
+    # artifact's volume-2 record pointing at another artifact's part file.
+    assert convert.OUTPUT_BASENAMES["nvfp4"] == "qwen4_35b_a3b_q38fn_nvfp4.ninfer"
+
+
 def test_gwi_emits_no_tier_plan_all_experts_hot():
     # Slice C's whole point: the q4/q5 artifact must carry no tier plan, so the loader
     # binds every expert hot (tier_pinned=0). The tier planner matches only q8 banks.

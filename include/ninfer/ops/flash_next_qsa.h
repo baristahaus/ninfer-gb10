@@ -36,8 +36,8 @@ struct FlashNextQsaIndexControl {
     const Tensor* reused_indices = nullptr;
 };
 
-// query_gate and output may be BF16 or row-scaled FP8 (fp8_e4m3fn_row_bf16); the key, value and
-// index projections are BF16.
+// query_gate, output, key, value and the two index projections may be BF16 or row-scaled FP8
+// (fp8_e4m3fn_row_bf16); the index query/key views are row slices of one packed FP8 object.
 struct FlashNextQsaWeights {
     // Per-head packed rows: one [query(256), gate(256)] row pair per query head.
     Weight query_gate;

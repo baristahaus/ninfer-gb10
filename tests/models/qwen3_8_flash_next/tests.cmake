@@ -84,3 +84,5 @@ ninfer_add_test(ninfer_qwen3_8_flash_next_qwen4_oracle_test
 ninfer_add_test(ninfer_qwen3_8_flash_next_frontend_test
   SOURCES models/qwen3_8_flash_next/test_frontend.cpp LIBRARIES ninfer_model_loading ninfer_model_control ninfer_model_execution)
 set_tests_properties(ninfer_qwen3_8_flash_next_frontend_test PROPERTIES SKIP_RETURN_CODE 77)
+ninfer_add_op_test(s5b_l3_debug SOURCES models/qwen3_8_flash_next/s5b_l3_debug.cu LIBRARIES ninfer_ops)
+ninfer_add_op_test(s5b_l4_race SOURCES models/qwen3_8_flash_next/s5b_l4_race.cu LIBRARIES ninfer_ops)

@@ -697,11 +697,15 @@ int main() {
     }
     try {
         int failures = run(kQsa125B, 17) + run(kQsa125B, 18) + run(kQsa35B, 17) + run(kQsa35B, 18);
-        // The FP8 packed query/gate is the 125B instantiation; the 35B recipe is A16.
+        // Both geometries run the FP8 packed query/gate: the 125B instantiation
+        // <12288,2560,6144> and the Qwen4-35B-A3B <8192,2048,4096>. T=1 takes the fused decode
+        // launcher; T=3 takes the ops::linear fallback, which is the registered 8192x2048 shape.
         for (const bool fp8 : {false, true}) {
             for (const int tokens : {1, 3}) { failures += run_query_gate(kQsa125B, fp8, tokens); }
         }
-        for (const int tokens : {1, 3}) { failures += run_query_gate(kQsa35B, false, tokens); }
+        for (const bool fp8 : {false, true}) {
+            for (const int tokens : {1, 3}) { failures += run_query_gate(kQsa35B, fp8, tokens); }
+        }
         std::cout << (failures == 0 ? "OK" : "FAIL") << " Flash-Next QSA\n";
         return failures == 0 ? 0 : 1;
     } catch (const std::exception& error) {

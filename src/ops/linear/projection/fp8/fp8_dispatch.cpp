@@ -28,7 +28,12 @@ const std::array kShapes{&kFp8N14336K5120, &kFp8N16384K5120, &kFp8N34816K5120, &
                          &kFp8N248320K2048,
                          // The Qwen4-35B-A3B HyperConnection up projection, appended for the
                          // same first-match reason as the entries above.
-                         &kFp8ProjN8192K256};
+                         &kFp8ProjN8192K256,
+                         // The Qwen4-35B-A3B S1 dense projections (GDN qkv/z/out, QSA q/k/v/o,
+                         // the packed indexer's two halves), appended for the same first-match
+                         // reason as the entries above.
+                         &kFp8ProjN8192K2048, &kFp8ProjN4096K2048, &kFp8ProjN2048K4096,
+                         &kFp8ProjN512K2048, &kFp8ProjN128K2048};
 
 // A refused shape's FULL descriptor, not just n and k. n and k do not identify the weight: a fused
 // consumer and a repack gather can both present a shape that no binding in the artifact declares,

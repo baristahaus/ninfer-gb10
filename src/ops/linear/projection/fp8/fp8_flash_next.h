@@ -34,8 +34,18 @@ extern template void launch_fp8_hc_up_mix<hyperconnection::Hc2560>(const Tensor&
 extern template void launch_fp8_hc_up_mix<hyperconnection::Hc2048>(const Tensor&, const Weight&,
                                                                    const Tensor&, const Tensor*,
                                                                    Tensor&, Tensor*, cudaStream_t);
-// The QSA packed query/gate projection split into query and gate heads at T=1.
+// The QSA packed query/gate projection split into query and gate heads at T=1. PackedRows is
+// the packed [query+gate] row count (2 * QuerySize), Hidden the model's hidden width. The
+// head split in the epilogue is width-generic (256-wide heads for both packaged models).
+template <int PackedRows, int Hidden, int QuerySize>
 void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
                                   Tensor& gate, cudaStream_t stream);
+extern template void launch_fp8_query_gate_decode<12288, 2560, 6144>(const Tensor&, const Weight&,
+                                                                     Tensor&, Tensor&,
+                                                                     cudaStream_t);
+// The Qwen4-35B-A3B QSA (Flash2048_16x2): packed 8192 rows over hidden 2048, 4096 outputs.
+extern template void launch_fp8_query_gate_decode<8192, 2048, 4096>(const Tensor&, const Weight&,
+                                                                    Tensor&, Tensor&,
+                                                                    cudaStream_t);
 
 } // namespace ninfer::ops::detail::flash_next

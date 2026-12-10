@@ -108,9 +108,8 @@ struct ConvControlAccess {
     std::int64_t state_slot_stride;
     float scale;
 
-    __device__ __forceinline__ RecurrentCoordinates coordinates() const {
-        return make_coordinates(static_cast<std::int32_t>(blockIdx.y), 0,
-                                static_cast<std::int32_t>(blockIdx.z), heads);
+    __device__ __forceinline__ RecurrentCoordinates coordinates(int tile) const {
+        return make_coordinates(static_cast<std::int32_t>(blockIdx.y), 0, tile, heads);
     }
 
     __device__ __forceinline__ std::int64_t column(const RecurrentCoordinates& coord,
@@ -169,8 +168,10 @@ struct ConvControlAccess {
     }
 };
 
-// One block per (value head, batch row, state tile); the same grid/block shape as
-// packed_batch_kernel so the transition schedule is unchanged.
+// One block per (value head, batch row); the block computes its gating dot and its rows' conv
+// once, then runs the packed batch-update recurrence for each state tile in sequence — the same
+// per-tile state tiles, lane layout, and transition schedule as packed_batch_kernel, without the
+// per-tile-block recomputation of the head's shared work.
 template <int QkHeads, int ValueHeads, int Hidden>
 __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
                              2) void gdn_conv_control_kernel(
@@ -184,9 +185,9 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
     std::int64_t state_slot_stride, float scale) {
     constexpr int kConvolution = (2 * QkHeads + ValueHeads) * kStateDim;
     constexpr int kQk          = QkHeads * kStateDim;
+    constexpr int kTiles       = kStateDim / kBlockDv;
     const int batch            = static_cast<int>(blockIdx.y);
     const int value_head       = static_cast<int>(blockIdx.x);
-    const int tile             = static_cast<int>(blockIdx.z);
     const int tid              = static_cast<int>(threadIdx.y) * common::kWarpSize +
                   static_cast<int>(threadIdx.x);
     const int lane             = static_cast<int>(threadIdx.x);
@@ -197,7 +198,7 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
     __shared__ float shared_beta;
     __shared__ __nv_bfloat16 shared_q[kStateDim];
     __shared__ __nv_bfloat16 shared_k[kStateDim];
-    __shared__ __nv_bfloat16 shared_v[kBlockDv];
+    __shared__ __nv_bfloat16 shared_v[kStateDim];
 
     // Control gating for (value_head, batch): the same two dots and BF16 boundary as
     // project_control_gating_kernel, at this kernel's 128-thread shape.
@@ -278,8 +279,8 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
             snapshot[2LL * kConvolution + c] = x0;
         }
     }
-    if (tid < kBlockDv) {
-        const int c            = 2 * kQk + value_head * kStateDim + tile * kBlockDv + tid;
+    {
+        const int c            = 2 * kQk + value_head * kStateDim + tid;
         const __nv_bfloat16 s0 = init[c];
         const __nv_bfloat16 s1 = init[kConvolution + c];
         const __nv_bfloat16 s2 = init[2LL * kConvolution + c];
@@ -295,19 +296,22 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
     }
     __syncthreads();
 
-    ConvControlAccess<QkHeads, ValueHeads> access{
-        shared_q, shared_k,
-        shared_v, &shared_g,
-        &shared_beta, ssm_states,
-        ssm_states,   source_state_slots,
-        destination_state_slots, out,
-        heads,        state_slot_stride,
-        scale};
-    const RecurrentCoordinates coord = access.coordinates();
-    __align__(16) float state[kDvPerWarp][kQkPerLane];
-    load_state_tile(state, access.state_read_base(coord), coord);
-    run_recurrent_sequence<true, OutputEffects>(state, access, coord, 1);
-    store_state_tile(state, access.state_write_base(coord), coord);
+#pragma unroll
+    for (int tile = 0; tile < kTiles; ++tile) {
+        ConvControlAccess<QkHeads, ValueHeads> access{
+            shared_q, shared_k,
+            shared_v, &shared_g,
+            &shared_beta, ssm_states,
+            ssm_states,   source_state_slots,
+            destination_state_slots, out,
+            heads,        state_slot_stride,
+            scale};
+        const RecurrentCoordinates coord = access.coordinates(tile);
+        __align__(16) float state[kDvPerWarp][kQkPerLane];
+        load_state_tile(state, access.state_read_base(coord), coord);
+        run_recurrent_sequence<true, OutputEffects>(state, access, coord, 1);
+        store_state_tile(state, access.state_write_base(coord), coord);
+    }
 }
 
 template <class Shape>
@@ -672,8 +676,7 @@ void flash_next_gdn_batch_update_impl(const Tensor& input, const FlashNextGdnWei
         const std::int64_t state_slot_stride =
             recurrent_states.nb[3] / static_cast<std::int64_t>(sizeof(float));
         gdn_conv_control_kernel<kQkHeads, kHeads, kHidden>
-            <<<dim3(kHeads, batch, kStateDim / kBlockDv), dim3(common::kWarpSize, kNumWarps), 0,
-               stream>>>(
+            <<<dim3(kHeads, batch), dim3(common::kWarpSize, kNumWarps), 0, stream>>>(
                 static_cast<const __nv_bfloat16*>(input.data),
                 static_cast<const __nv_bfloat16*>(weights.a_projection.qdata),
                 static_cast<const __nv_bfloat16*>(weights.b_projection.qdata),

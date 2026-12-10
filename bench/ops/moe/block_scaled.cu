@@ -12,13 +12,26 @@
 using namespace ninfer;
 
 namespace {
-constexpr int H = 2560, I = 640, E = 512, TopK = 10;
+
+// Both registered block-scaled shapes. The 2560 shape is the 125B leaf with a
+// BF16 shared term; the 2048 shape is the 35B leaf, whose shared expert is the
+// Q8 group-32 row-split FFN the loader builds, so the fixture encodes it.
+struct H2560 {
+    static constexpr int H = 2560, I = 640, E = 512, TopK = 10, Shared = 640;
+    static constexpr const char* name = "h2560";
+};
+
+struct H2048 {
+    static constexpr int H = 2048, I = 512, E = 256, TopK = 8, Shared = 512;
+    static constexpr const char* name = "h2048";
+};
 
 struct Options {
     std::vector<int> tokens{1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096};
     std::string format       = "nvfp4";
+    std::string shape        = "h2560";
     std::string distribution = "all", operation = "routed", cache = "both";
-    int warmup = 5, repeat = 30, shared_intermediate = I;
+    int warmup = 5, repeat = 30, shared_intermediate = 0;
 };
 
 Options parse(int argc, char** argv) {
@@ -26,16 +39,18 @@ Options parse(int argc, char** argv) {
     for (int a = 1; a < argc; ++a) {
         const std::string key = argv[a];
         if (key == "--help") {
-            std::puts(
-                "--format nvfp4|fp8 --tokens M[,M...] --distribution independent|same|mixed|all "
-                "--operation "
-                "routed|routed-shared|complete|route|shared --shared-intermediate 320|640 "
-                "--cache cold|warm|both --warmup N --repeat N");
+            std::puts("--shape h2560|h2048 --format nvfp4|fp8 --tokens M[,M...] --distribution "
+                      "independent|same|mixed|all "
+                      "--operation "
+                      "routed|routed-shared|complete|route|shared --shared-intermediate N "
+                      "--cache cold|warm|both --warmup N --repeat N");
             std::exit(0);
         }
         if (++a == argc) { throw std::invalid_argument("missing option value"); }
         const std::string value = argv[a];
-        if (key == "--format") {
+        if (key == "--shape") {
+            o.shape = value;
+        } else if (key == "--format") {
             o.format = value;
         } else if (key == "--tokens") {
             o.tokens.clear();
@@ -58,10 +73,10 @@ Options parse(int argc, char** argv) {
             throw std::invalid_argument("unknown option: " + key);
         }
     }
-    if ((o.format != "nvfp4" && o.format != "fp8") || o.tokens.empty() ||
+    if ((o.shape != "h2560" && o.shape != "h2048") ||
+        (o.format != "nvfp4" && o.format != "fp8") || o.tokens.empty() ||
         std::any_of(o.tokens.begin(), o.tokens.end(), [](int x) { return x <= 0; }) ||
         o.warmup < 0 || o.repeat <= 0 ||
-        (o.shared_intermediate != 320 && o.shared_intermediate != 640) ||
         (o.distribution != "all" && o.distribution != "independent" && o.distribution != "same" &&
          o.distribution != "mixed") ||
         (o.operation != "routed" && o.operation != "routed-shared" && o.operation != "complete" &&
@@ -69,6 +84,10 @@ Options parse(int argc, char** argv) {
         (o.cache != "cold" && o.cache != "warm" && o.cache != "both")) {
         throw std::invalid_argument("invalid benchmark options");
     }
+    if (o.shape == "h2048" && o.format != "nvfp4") {
+        throw std::invalid_argument("the h2048 block-scaled profile is NVFP4 only");
+    }
+    if (!o.shared_intermediate) { o.shared_intermediate = o.shape == "h2048" ? 512 : 640; }
     return o;
 }
 
@@ -94,15 +113,18 @@ __global__ void fill_fp8(std::uint8_t* codes, std::size_t bytes, __nv_bfloat16* 
     }
 }
 
+template <class Shape>
 struct Bank {
+    static constexpr int E = Shape::E;
     DeviceBuffer codes, scales, divisors;
     bool fp8;
     std::size_t code_bytes, scale_bytes;
 
     Bank(int rows, int columns, unsigned seed, bool is_fp8)
         : codes(bench::make_buffer(std::size_t(E) * rows * columns / (is_fp8 ? 1 : 2))),
-          scales(bench::make_buffer(
-              std::size_t(E) * (is_fp8 ? rows / 128 * (columns / 128) * 2 : rows * columns / 16))),
+          scales(bench::make_buffer(std::size_t(E) *
+                                    (is_fp8 ? rows / 128 * (columns / 128) * 2
+                                            : rows * columns / 16))),
           divisors(bench::make_buffer(is_fp8 ? 0 : E * 4)), fp8(is_fp8),
           code_bytes(codes.size() / E), scale_bytes(scales.size() / E) {
         if (fp8) {
@@ -115,7 +137,9 @@ struct Bank {
             fill_scales<<<2048, 256>>>(static_cast<std::uint8_t*>(scales.data()), scales.size());
             CUDA_CHECK(cudaGetLastError());
             std::vector<float> dw(E);
-            for (int e = 0; e < E; ++e) { dw[e] = (rows == 2 * I ? 6.0F : 3.0F) + (e % 8) * .5F; }
+            for (int e = 0; e < E; ++e) {
+                dw[e] = (rows == 2 * Shape::I ? 6.0F : 3.0F) + (e % 8) * .5F;
+            }
             divisors.copy_from_host(dw.data(), divisors.size());
         }
     }
@@ -145,30 +169,85 @@ Weight dense(const DeviceBuffer& b, int n, int k) {
     return w;
 }
 
+// Performance fixture only: the codes are arbitrary bytes, the FP16 group
+// scales are positive, and the pair satisfies every operand contract of the
+// Q8 row-split path the 35B loader produces.
+Weight q8_row_split(const DeviceBuffer& codes, const DeviceBuffer& scales, int n, int k) {
+    Weight w;
+    w.device  = codes.device();
+    w.payload = w.qdata = codes.data();
+    w.payload_bytes     = codes.size() + scales.size();
+    w.scales            = scales.data();
+    w.qtype             = QType::Q8_G32_FP16;
+    w.layout            = QuantLayout::RowSplit;
+    w.group = w.group_size = 32;
+    w.scale_dtype          = DType::FP16;
+    w.ndim                 = 2;
+    w.n = w.shape[0] = w.padded_shape[0] = n;
+    w.k = w.shape[1] = w.padded_shape[1] = k;
+    return w;
+}
+
+template <class Shape>
 struct Fixture {
-    Bank gu, down;
+    static constexpr int H = Shape::H, I = Shape::I, E = Shape::E, TopK = Shape::TopK;
+    Bank<Shape> gu, down;
     const bool fp8;
     DeviceBuffer control = bench::make_buffer(std::size_t(E + 1) * H * 2);
-    DeviceBuffer shared_gu;
-    DeviceBuffer shared_down;
+    DeviceBuffer shared_gu, shared_down, shared_gu_scales, shared_down_scales;
     bench::L2FlushBuffer flush{256ULL << 20};
     ops::MoeWeights weights;
     ops::MoeProfile profile;
 
     explicit Fixture(bool is_fp8, int shared_intermediate)
         : gu(2 * I, H, 811, is_fp8), down(H, I, 919, is_fp8), fp8(is_fp8),
-          shared_gu(bench::make_bf16(2 * shared_intermediate * H, 991, -.012F, .012F)),
-          shared_down(bench::make_bf16(H * shared_intermediate, 1011, -.025F, .025F)) {
+          shared_gu(std::is_same_v<Shape, H2048>
+                        ? bench::make_buffer(std::size_t(2 * shared_intermediate) * H)
+                        : bench::make_bf16(2 * shared_intermediate * H, 991, -.012F, .012F)),
+          shared_down(std::is_same_v<Shape, H2048>
+                          ? bench::make_buffer(std::size_t(H) * shared_intermediate)
+                          : bench::make_bf16(H * shared_intermediate, 1011, -.025F, .025F)),
+          shared_gu_scales(std::is_same_v<Shape, H2048>
+                               ? bench::make_buffer(std::size_t(2 * shared_intermediate) * H / 32 *
+                                                    2)
+                               : DeviceBuffer{}),
+          shared_down_scales(std::is_same_v<Shape, H2048>
+                                 ? bench::make_buffer(std::size_t(H) * shared_intermediate / 32 * 2)
+                                 : DeviceBuffer{}) {
         std::vector<std::uint16_t> router(std::size_t(E + 1) * H);
         for (int e = 0; e <= E; ++e) { router[std::size_t(e) * H + e] = bench::f32_to_bf16(2); }
         control.copy_from_host(router.data(), control.size());
         const auto activation_divisors =
             fp8 ? ops::ExpertActivationDivisors{}
                 : ops::ExpertActivationDivisors{719.7991333F, 313.927002F};
-        weights         = {dense(control, E + 1, H),
-                           {{gu.view(), down.view(), E, control.device()}, activation_divisors},
-                           {{dense(shared_gu, 2 * shared_intermediate, H)},
-                            {dense(shared_down, H, shared_intermediate)}}};
+        const auto shared_term = [&](DeviceBuffer& gate_up, DeviceBuffer& down_w,
+                                     DeviceBuffer& gu_scales, DeviceBuffer& down_scales) {
+            if constexpr (std::is_same_v<Shape, H2048>) {
+                CUDA_CHECK(bench::fixture::fill_bytes(gate_up.data(), gate_up.size(), 4711));
+                CUDA_CHECK(bench::fixture::fill_bytes(down_w.data(), down_w.size(), 5199));
+                const auto fill = [](DeviceBuffer& scales, unsigned seed) {
+                    std::vector<std::uint16_t> halves(scales.size() / 2);
+                    for (std::size_t i = 0; i < halves.size(); ++i) {
+                        halves[i] = bench::f32_to_bf16(
+                            bench::fixture::uniform(i, seed, .001F, .004F));
+                    }
+                    scales.copy_from_host(halves.data(), scales.size());
+                };
+                fill(gu_scales, 211);
+                fill(down_scales, 307);
+                return ops::SwiGLUWeights{
+                    {q8_row_split(gate_up, gu_scales, 2 * shared_intermediate, H)},
+                    {q8_row_split(down_w, down_scales, H, shared_intermediate)}};
+            } else {
+                (void)gu_scales;
+                (void)down_scales;
+                return ops::SwiGLUWeights{{dense(gate_up, 2 * shared_intermediate, H)},
+                                          {dense(down_w, H, shared_intermediate)}};
+            }
+        };
+        weights = {dense(control, E + 1, H),
+                   {{gu.view(), down.view(), E, control.device()}, activation_divisors},
+                   shared_term(shared_gu, shared_down, shared_gu_scales, shared_down_scales)};
         const auto type = fp8 ? QType::FP8_E4M3FN_BLOCK128X128_BF16 : QType::NVFP4;
         const auto layout =
             fp8 ? QuantLayout::BlockScaleM128K128 : QuantLayout::BlockScaleK16M128x4;
@@ -179,7 +258,9 @@ struct Fixture {
     }
 };
 
+template <class Shape>
 struct Workload {
+    static constexpr int H = Shape::H, E = Shape::E, TopK = Shape::TopK;
     DeviceBuffer input, output, ids, alpha, beta, scratch;
     Tensor x, y, shared;
     ops::ExpertRoutes routes;
@@ -188,7 +269,8 @@ struct Workload {
     int unique;
     std::vector<int> counts;
 
-    Workload(Fixture& f, int m, const std::string& distribution, const std::string& operation)
+    Workload(Fixture<Shape>& f, int m, const std::string& distribution,
+             const std::string& operation)
         : input(bench::make_buffer(std::size_t(m) * H * 2)),
           output(bench::make_buffer(std::size_t(m) * H * 2)),
           ids(bench::make_buffer(std::size_t(m) * TopK * 4)),
@@ -247,7 +329,7 @@ struct Workload {
             p.routed, ops::ExpertSubsetKind::All, DType::BF16, ops::MoeEpilogue::Write, m, m);
     }
 
-    void launch(Fixture& f, const std::string& operation, CudaExecutionView cuda) {
+    void launch(Fixture<Shape>& f, const std::string& operation, CudaExecutionView cuda) {
         if (operation == "complete") {
             ops::topk_softmax_swiglu_moe(x, f.profile, f.weights, {}, ops::MoeEpilogue::Write, y,
                                          arena, cuda);
@@ -264,10 +346,12 @@ struct Workload {
     }
 };
 
+template <class Shape>
 void measure_shared(const Options& options) {
-    const int intermediate = options.shared_intermediate;
-    const bool fp8         = options.format == "fp8";
-    const auto type        = fp8 ? QType::FP8_E4M3FN_BLOCK128X128_BF16 : QType::NVFP4;
+    const int intermediate  = options.shared_intermediate;
+    constexpr int H         = Shape::H, I = Shape::I, E = Shape::E, TopK = Shape::TopK;
+    const bool fp8          = options.format == "fp8";
+    const auto type         = fp8 ? QType::FP8_E4M3FN_BLOCK128X128_BF16 : QType::NVFP4;
     const auto layout = fp8 ? QuantLayout::BlockScaleM128K128 : QuantLayout::BlockScaleK16M128x4;
     const auto policy = fp8 ? ops::LinearPolicy::AllowA8 : ops::LinearPolicy::AllowA4;
     const ops::RoutedSwiGLUProfile routed{
@@ -326,66 +410,76 @@ void measure_shared(const Options& options) {
     }
 }
 
+template <class Shape>
+void run(const Options& options) {
+    constexpr int H = Shape::H, I = Shape::I, E = Shape::E, TopK = Shape::TopK;
+    if (options.operation == "shared") {
+        measure_shared<Shape>(options);
+        return;
+    }
+    Fixture<Shape> fixture(options.format == "fp8", options.shared_intermediate);
+    cudaStream_t stream;
+    CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    const auto execution = bench::device_context().execution_view(stream);
+    std::puts("shape,format,operation,distribution,shared_intermediate,M,unique,cache,median_us,"
+              "p95_us,min_us,workspace_MiB,useful_TFLOPs,unique_weight_GBps");
+    for (const std::string distribution : {"independent", "same", "mixed"}) {
+        if (options.distribution != "all" && options.distribution != distribution) { continue; }
+        for (int m : options.tokens) {
+            Workload<Shape> state(fixture, m, distribution, options.operation);
+            state.launch(fixture, options.operation, execution);
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            bench::moe::BodyTimedGraph graph;
+            graph.capture(execution,
+                          [&](auto cuda) { state.launch(fixture, options.operation, cuda); });
+            for (const std::string cache : {"cold", "warm"}) {
+                if (options.cache != "both" && options.cache != cache) { continue; }
+                std::vector<double> samples;
+                for (int r = -options.warmup; r < options.repeat; ++r) {
+                    if (cache == "cold") { fixture.flush.evict(execution); }
+                    const auto us = graph.launch_body_timed(execution);
+                    if (r >= 0) { samples.push_back(us); }
+                }
+                const auto stats = bench::moe::summarize(samples);
+                double flops     = options.operation == "route" ? 2.0 * H * (E + 1) * m
+                                                                : 6.0 * H * I * TopK * m;
+                if (options.operation == "complete" || options.operation == "routed-shared") {
+                    flops += 6.0 * H * options.shared_intermediate * m;
+                }
+                if (options.operation == "complete") { flops += 2.0 * H * (E + 1) * m; }
+                double bytes =
+                    options.operation == "route"
+                        ? 2.0 * H * (E + 1)
+                        : double(state.unique) *
+                              (fixture.gu.code_bytes + fixture.gu.scale_bytes +
+                               fixture.down.code_bytes + fixture.down.scale_bytes +
+                               (fixture.fp8 ? 0 : 8));
+                if (options.operation == "complete" || options.operation == "routed-shared")
+                    bytes += 6.0 * H * options.shared_intermediate;
+                if (options.operation == "complete") bytes += 2.0 * H * (E + 1);
+                std::printf("%s,%s,%s,%s,%d,%d,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
+                            Shape::name, options.format.c_str(), options.operation.c_str(),
+                            distribution.c_str(), options.shared_intermediate, m, state.unique,
+                            cache.c_str(), stats.median_us, stats.p95_us, stats.min_us,
+                            state.workspace_bytes / 1048576.0, flops / stats.median_us / 1e6,
+                            bytes / stats.median_us / 1e3);
+                std::fflush(stdout);
+            }
+        }
+    }
+    CUDA_CHECK(cudaStreamDestroy(stream));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         const auto options = parse(argc, argv);
-        if (options.operation == "shared") {
-            measure_shared(options);
-            return 0;
+        if (options.shape == "h2048") {
+            run<H2048>(options);
+        } else {
+            run<H2560>(options);
         }
-        Fixture fixture(options.format == "fp8", options.shared_intermediate);
-        cudaStream_t stream;
-        CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
-        const auto execution = bench::device_context().execution_view(stream);
-        std::puts("format,operation,distribution,shared_intermediate,M,unique,cache,median_us,p95_"
-                  "us,min_us,workspace_MiB,"
-                  "useful_TFLOPs,unique_weight_GBps");
-        for (const std::string distribution : {"independent", "same", "mixed"}) {
-            if (options.distribution != "all" && options.distribution != distribution) { continue; }
-            for (int m : options.tokens) {
-                Workload state(fixture, m, distribution, options.operation);
-                state.launch(fixture, options.operation, execution);
-                CUDA_CHECK(cudaStreamSynchronize(stream));
-                bench::moe::BodyTimedGraph graph;
-                graph.capture(execution,
-                              [&](auto cuda) { state.launch(fixture, options.operation, cuda); });
-                for (const std::string cache : {"cold", "warm"}) {
-                    if (options.cache != "both" && options.cache != cache) { continue; }
-                    std::vector<double> samples;
-                    for (int r = -options.warmup; r < options.repeat; ++r) {
-                        if (cache == "cold") { fixture.flush.evict(execution); }
-                        const auto us = graph.launch_body_timed(execution);
-                        if (r >= 0) { samples.push_back(us); }
-                    }
-                    const auto stats = bench::moe::summarize(samples);
-                    double flops     = options.operation == "route" ? 2.0 * H * (E + 1) * m
-                                                                    : 6.0 * H * I * TopK * m;
-                    if (options.operation == "complete" || options.operation == "routed-shared") {
-                        flops += 6.0 * H * options.shared_intermediate * m;
-                    }
-                    if (options.operation == "complete") { flops += 2.0 * H * (E + 1) * m; }
-                    double bytes = options.operation == "route"
-                                       ? 2.0 * H * (E + 1)
-                                       : double(state.unique) *
-                                             (fixture.gu.code_bytes + fixture.gu.scale_bytes +
-                                              fixture.down.code_bytes + fixture.down.scale_bytes +
-                                              (fixture.fp8 ? 0 : 8));
-                    if (options.operation == "complete" || options.operation == "routed-shared")
-                        bytes += 6.0 * H * options.shared_intermediate;
-                    if (options.operation == "complete") bytes += 2.0 * H * (E + 1);
-                    std::printf("%s,%s,%s,%d,%d,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
-                                options.format.c_str(), options.operation.c_str(),
-                                distribution.c_str(), options.shared_intermediate, m, state.unique,
-                                cache.c_str(), stats.median_us, stats.p95_us, stats.min_us,
-                                state.workspace_bytes / 1048576.0, flops / stats.median_us / 1e6,
-                                bytes / stats.median_us / 1e3);
-                    std::fflush(stdout);
-                }
-            }
-        }
-        CUDA_CHECK(cudaStreamDestroy(stream));
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());

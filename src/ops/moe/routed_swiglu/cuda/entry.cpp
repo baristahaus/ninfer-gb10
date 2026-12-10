@@ -7,6 +7,7 @@
 #include "ops/moe/workspace.h"
 #include "ops/moe/kernels/cuda/groupwise_int/workspace.h"
 #include "ops/moe/kernels/cuda/block_scaled/workspace.h"
+#include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/workspace.h"
 
 namespace ninfer::ops {
 namespace {
@@ -15,10 +16,12 @@ namespace integer      = kernel::groupwise_int;
 namespace block_scaled = kernel::block_scaled;
 namespace impl         = detail::moe_routed;
 namespace clamped      = block_scaled::h4096_i2048_e288_k8;
+namespace h2048        = block_scaled::h2048_i512_e256_k8;
 
 struct CallStorage {
     integer::ExpertStorage integer;
     block_scaled::Storage block_scaled;
+    block_scaled::Storage h2048;
     clamped::Storage clamped;
 };
 
@@ -29,6 +32,10 @@ CallStorage allocate(Arena& arena, const impl::Plan& plan, int tokens, ExpertSub
     if (plan.implementation == impl::Implementation::ClampedBlockScaled)
         return {.clamped = clamped::allocate(arena, plan.clamped, tokens,
                                              subset != ExpertSubsetKind::None)};
+    if (plan.implementation == impl::Implementation::BlockScaledH2048) {
+        return {.h2048 = h2048::allocate(arena, plan.block_scaled_h2048, tokens,
+                                         subset != ExpertSubsetKind::None, shared_intermediate)};
+    }
     if (plan.implementation == impl::Implementation::BlockScaled) {
         CallStorage out;
         out.block_scaled =
@@ -122,6 +129,11 @@ void execute(const Tensor& x, const RoutedSwiGLUProfile& profile, const CudaSwiG
             continue;
         }
 #endif
+        if (plan.implementation == impl::Implementation::BlockScaledH2048) {
+            h2048::launch(input, experts, selection, subset, term ? &*term : nullptr, mode, output,
+                          plan.block_scaled_h2048, buffers.h2048, execution);
+            continue;
+        }
         if (plan.implementation == impl::Implementation::BlockScaled) {
             block_scaled::launch(input, experts, selection, subset, term ? &*term : nullptr, mode,
                                  output, plan.block_scaled, buffers.block_scaled, execution);

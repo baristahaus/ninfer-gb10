@@ -81,6 +81,17 @@ void validate_expert_profile(const RoutedSwiGLUProfile& p) {
                 "routed SwiGLU: unsupported block-scaled profile");
         return;
     }
+    if (f.hidden == 2048 && f.gate_up_type == QType::NVFP4) {
+        // 35B NVFP4 routed experts: group-16 block scales, A4 on both roles, and
+        // one FP32 divisor per expert matrix (checked by MoeOperands::experts).
+        const bool nvfp4 = f.gate_up_layout == QuantLayout::BlockScaleK16M128x4 &&
+                           f.gate_up_policy == LinearPolicy::AllowA4;
+        require(f.intermediate == 512 && p.experts == 256 && p.top_k == 8 && nvfp4 &&
+                    f.down_type == QType::NVFP4 && f.down_layout == f.gate_up_layout &&
+                    f.down_policy == LinearPolicy::AllowA4,
+                "routed SwiGLU: unsupported NVFP4 profile");
+        return;
+    }
     require(f.intermediate == 512 && f.gate_up_layout == QuantLayout::RowSplit &&
                 f.down_layout == QuantLayout::RowSplit && valid_linear_policy(f.gate_up_policy) &&
                 valid_linear_policy(f.down_policy),

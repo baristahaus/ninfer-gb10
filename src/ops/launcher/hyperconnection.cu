@@ -19,6 +19,8 @@ std::atomic<int> ninfer_mtp_phase{0};
 #include <cuda_runtime.h>
 
 #include <cstdint>
+#include <vector>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -439,6 +441,10 @@ __global__ void __launch_bounds__(kGroupThreads)
             }
         }
     }
+#pragma unroll
+    for (int offset = 16; offset != 0; offset >>= 1) {
+        acc += __shfl_down_sync(0xffffffffU, acc, offset);
+    }
     __shared__ float row_partial[kGroupThreads / 32];
     if ((tid & 31) == 0) { row_partial[tid >> 5] = acc; }
     __syncthreads();
@@ -448,15 +454,14 @@ __global__ void __launch_bounds__(kGroupThreads)
         const float represented = __bfloat162float(__float2bfloat16_rn(total)) * 0.25F;
         low_rank[row] = __float2bfloat16_rn(represented / (1.0F + expf(-represented)));
     }
-    // CTAs 0..3 commit the hyper state, publish normalized, and compute their source stream's
-    // injection partials — work every CTA already holds in registers.
+    // CTAs 0..3 publish normalized and compute their source stream's injection partials —
+    // work every CTA already holds in registers. The hyper commit happens in launch B: writing
+    // it here would race the other CTAs' reads of the original state.
     if (blockIdx.x < kStreams) {
         const int stream = static_cast<int>(blockIdx.x);
 #pragma unroll
         for (int i = 0; i < kPerThread; ++i) {
             const int offset = tid + i * kGroupThreads;
-            hyper[static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream + offset] =
-                values[stream * kPerThread + i];
             normalized[static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream +
                        offset] = normalized_register[stream * kPerThread + i];
         }
@@ -492,15 +497,36 @@ __global__ void __launch_bounds__(kGroupThreads)
     }
 }
 
-template <class G, bool Inject, bool Fp8Up>
+template <class G, bool Inject, bool Combine, bool Fp8Up>
 __global__ void __launch_bounds__(kGroupThreads)
-    hc_up_stream_mma_decode_kernel(const __nv_bfloat16* low_rank, const void* up_qdata,
+    hc_up_stream_mma_decode_kernel(__nv_bfloat16* hyper, const __nv_bfloat16* block,
+                                   const __nv_bfloat16* previous_injection,
+                                   const __nv_bfloat16* low_rank, const void* up_qdata,
                                    const __nv_bfloat16* up_scales, const __nv_bfloat16* normalized,
                                    const float* partials, __nv_bfloat16* block_input,
                                    __nv_bfloat16* injection) {
     const int token    = static_cast<int>(blockIdx.y);
     const int position = static_cast<int>(blockIdx.x);
     const int tid      = static_cast<int>(threadIdx.x);
+    // The combine commit, sequenced after every launch-A CTA has read the original state.
+    if constexpr (Combine) {
+        if (blockIdx.x < kStreams) {
+            const int stream = static_cast<int>(blockIdx.x);
+            const float logit =
+                __bfloat162float(previous_injection[stream + kStreams * token]) * 0.25F;
+            const float branch_scale = 2.0F / (1.0F + expf(-logit));
+            for (int i = tid; i < G::kHidden; i += kGroupThreads) {
+                hyper[static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream + i] =
+                    __float2bfloat16_rn(
+                        __bfloat162float(
+                            hyper[static_cast<std::int64_t>(G::kHyper) * token +
+                                  G::kHidden * stream + i]) +
+                        branch_scale *
+                            __bfloat162float(
+                                block[static_cast<std::int64_t>(G::kHidden) * token + i]));
+            }
+        }
+    }
     // Thread r reduces element r of all four stream rows; the four accumulators reduce through
     // the warp and a shared stage, then thread 0 applies the shared gate mix to this position.
     float accumulator[kStreams] = {};
@@ -896,9 +922,10 @@ void fused_decode_mix_impl(const Tensor& hyper, const __nv_bfloat16* block,
                     static_cast<__nv_bfloat16*>(low_rank.data));
         }
     };
-    const auto launch_b = [&](auto fp8_up) {
-        hc_up_stream_mma_decode_kernel<G, true, fp8_up>
+    const auto launch_b = [&](auto combine, auto fp8_up) {
+        hc_up_stream_mma_decode_kernel<G, true, combine, fp8_up>
             <<<grid_b, kGroupThreads, 0, stream>>>(
+                static_cast<__nv_bfloat16*>(hyper.data), block, previous_injection,
                 static_cast<const __nv_bfloat16*>(low_rank.data), up_qdata,
                 static_cast<const __nv_bfloat16*>(weights.up.scales),
                 static_cast<const __nv_bfloat16*>(normalized.data),
@@ -908,8 +935,17 @@ void fused_decode_mix_impl(const Tensor& hyper, const __nv_bfloat16* block,
     };
     if (fp8_down) { launch_a(std::integral_constant<bool, true>{}); }
     else { launch_a(std::integral_constant<bool, false>{}); }
-    if (fp8_up) { launch_b(std::integral_constant<bool, true>{}); }
-    else { launch_b(std::integral_constant<bool, false>{}); }
+    if (block != nullptr) {
+        if (fp8_up) { launch_b(std::integral_constant<bool, true>(),
+                               std::integral_constant<bool, true>()); }
+        else { launch_b(std::integral_constant<bool, true>(),
+                        std::integral_constant<bool, false>()); }
+    } else {
+        if (fp8_up) { launch_b(std::integral_constant<bool, false>(),
+                               std::integral_constant<bool, true>()); }
+        else { launch_b(std::integral_constant<bool, false>(),
+                        std::integral_constant<bool, false>()); }
+    }
     CUDA_CHECK(cudaGetLastError());
 }
 

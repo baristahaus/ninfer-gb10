@@ -24,6 +24,9 @@ void run_prepared(Context& state, DecodeGraphExecutable* executable, Body&& body
 template <class Context, class Body>
 void capture_graph(Context& state, DecodeGraphDefinition& definition, Body&& body) {
     state.execution.work.reset();
+    // S7: this capture's chain consumers (routing + block-scaled vector kernels) wait on
+    // producer data via pdl::wait_for_dependencies; finish() may convert their edges.
+    definition.set_programmatic(true);
     definition.capture(state.execution.device.stream(), body);
 }
 

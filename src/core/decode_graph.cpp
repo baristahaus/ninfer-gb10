@@ -79,9 +79,18 @@ void apply_programmatic_launch(cudaGraph_t graph) {
         const std::string_view view{name};
         for (const auto candidate : kProgrammaticKernels) {
             if (view.find(candidate) != std::string_view::npos) {
-                if (cudaGraphKernelNodeSetAttribute(
-                        node, cudaLaunchAttributeProgrammaticStreamSerialization, &value) ==
-                    cudaSuccess) {
+                const cudaError_t error = cudaGraphKernelNodeSetAttribute(
+                    node, cudaLaunchAttributeProgrammaticStreamSerialization, &value);
+                if (error != cudaSuccess) {
+                    // Swallowed errors would surface at an unrelated cudaGetLastError later.
+                    (void)cudaGetLastError();
+                    if (const char* flag = std::getenv("NINFER_GRAPH_DUMP");
+                        flag != nullptr && std::string_view{flag} == "1") {
+                        std::fprintf(stderr,
+                                     "[graphdump] PSS attribute refused for %s (%s)\n", name,
+                                     cudaGetErrorName(error));
+                    }
+                } else {
                     ++applied;
                 }
                 break;

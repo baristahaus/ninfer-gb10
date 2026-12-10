@@ -50,6 +50,51 @@ void discard_capture(cudaStream_t stream) noexcept {
     destroy_graph(discard);
 }
 
+// S7: stream capture drops the programmatic-stream-serialization launch attribute (measured:
+// an eager launch of the S7 chain shows 295 overlap-starts per capture window, the captured
+// graph zero), so the attribute is re-applied to the captured kernel nodes by name. Every
+// kernel named here waits via pdl::wait_for_dependencies() before its first read of producer
+// data; a name added here without the matching body wait is a race.
+constexpr std::string_view kProgrammaticKernels[] = {
+    "router_vector", "select_routes", "nvfp4_vector_gate", "nvfp4_vector_down",
+    "shared_vector_gate", "shared_vector_down"};
+
+void apply_programmatic_launch(cudaGraph_t graph) {
+    std::size_t count = 0;
+    if (cudaGraphGetNodes(graph, nullptr, &count) != cudaSuccess || count == 0) { return; }
+    std::vector<cudaGraphNode_t> nodes(count);
+    if (cudaGraphGetNodes(graph, nodes.data(), &count) != cudaSuccess) { return; }
+    cudaLaunchAttributeValue value{};
+    value.programmaticStreamSerializationAllowed = 1;
+    int applied = 0;
+    for (const auto node : nodes) {
+        cudaGraphNodeType type;
+        if (cudaGraphNodeGetType(node, &type) != cudaSuccess || type != cudaGraphNodeTypeKernel) {
+            continue;
+        }
+        cudaKernelNodeParams params{};
+        if (cudaGraphKernelNodeGetParams(node, &params) != cudaSuccess) { continue; }
+        const char* name = nullptr;
+        if (cudaFuncGetName(&name, params.func) != cudaSuccess || name == nullptr) { continue; }
+        const std::string_view view{name};
+        for (const auto candidate : kProgrammaticKernels) {
+            if (view.find(candidate) != std::string_view::npos) {
+                if (cudaGraphKernelNodeSetAttribute(
+                        node, cudaLaunchAttributeProgrammaticStreamSerialization, &value) ==
+                    cudaSuccess) {
+                    ++applied;
+                }
+                break;
+            }
+        }
+    }
+    if (const char* flag = std::getenv("NINFER_GRAPH_DUMP");
+        flag != nullptr && std::string_view{flag} == "1") {
+        std::fprintf(stderr, "[graphdump] programmatic launch attributes applied to %d nodes\n",
+                     applied);
+    }
+}
+
 } // namespace
 
 DecodeGraphDefinition::~DecodeGraphDefinition() { reset(); }
@@ -113,6 +158,7 @@ DecodeGraphDefinition DecodeGraphCapture::finish() {
     const auto error = cudaStreamEndCapture(stream_, &definition.graph_);
     stream_          = nullptr;
     check_graph(error, "cudaStreamEndCapture");
+    apply_programmatic_launch(definition.graph_);
     return definition;
 }
 

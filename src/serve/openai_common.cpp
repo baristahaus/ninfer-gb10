@@ -124,6 +124,11 @@ void apply_openai_prompt_cache_policy(GenerationRequest& request, OpenAIPromptCa
         !candidate->content.empty() && candidate->role == ChatRole::User) {
         ++candidate;
     }
+    if (candidate == request.messages.rend()) {
+        // Every turn is the payload: keep the previous end-of-prompt behaviour, as documented
+        // above — the checkpoint then lands on the final part of the final turn.
+        candidate = request.messages.rbegin();
+    }
     for (; candidate != request.messages.rend(); ++candidate) {
         if (!candidate->tool_calls.empty()) {
             automatic_target = &candidate->cache_boundary_after;

@@ -8,6 +8,7 @@
 // Routing is NOT done here. The complete op calls the routing op
 // (ops::topk_softmax_route), which already has an h2048_e256_k8 instantiation,
 // and passes the resulting ids/coefficients plus the shared gate.
+#include "core/pdl.cuh"
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/output.cuh"
 #include "ops/common/cuda/mma.cuh"
 #include "ops/common/cuda/pipeline.cuh"
@@ -33,7 +34,10 @@ struct Q8Matrix {
 // of the shared contribution (down). Used for short batches, where the whole
 // shared weight set is streamed once and MMA staging would dominate.
 template <int Intermediate, class Output>
-__global__ void shared_vector_gate(const __nv_bfloat16* x, Q8Matrix weights, float* activation) {
+__global__ void shared_vector_gate(const __nv_bfloat16* x, Q8Matrix weights, float* activation,
+                                   bool programmatic) {
+    // Programmatic dependent of the route selection: `beta` (the shared score) is its output.
+    if (programmatic) { pdl::wait_for_dependencies(); }
     const int row   = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y, lane = threadIdx.x & 31;
     const auto* gate = weights.codes + std::int64_t(row) * kHidden;
     const auto* up   = gate + std::int64_t(Intermediate) * kHidden;
@@ -62,7 +66,10 @@ __global__ void shared_vector_gate(const __nv_bfloat16* x, Q8Matrix weights, flo
 
 template <int Intermediate, class Output>
 __global__ void shared_vector_down(const float* activation, Q8Matrix weights, Storage storage,
-                                   const float* coefficients, const float* beta, Output output) {
+                                   const float* coefficients, const float* beta, Output output,
+                                   bool programmatic) {
+    // Programmatic dependent of the shared gate: `activation` is its output.
+    if (programmatic) { pdl::wait_for_dependencies(); }
     const int row   = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y, lane = threadIdx.x & 31;
     const auto* w   = weights.codes + std::int64_t(row) * Intermediate;
     float sum = 0;
@@ -214,14 +221,34 @@ void launch_shared_impl(const Tensor& x, const ScaledSwiGLUTerm& shared, const E
     const int tokens         = x.ne[1];
     with_output(destination, mode, [&](auto output) {
         if (plan.shared_algorithm == SharedAlgorithm::Vector) {
-            shared_vector_gate<Intermediate, decltype(output)>
-                <<<dim3(Intermediate / 4, tokens), 128, 0, stream>>>(
-                    input, gu, static_cast<float*>(storage.shared_activation));
-            CUDA_CHECK(cudaGetLastError());
-            shared_vector_down<Intermediate, decltype(output)>
-                <<<dim3(kHidden / 4, tokens), 128, 0, stream>>>(
+            if (plan.programmatic) {
+                using Output = decltype(output);
+                CUDA_CHECK(pdl::launch_dependent({dim3(Intermediate / 4, tokens), 128, 0, stream},
+                                                 shared_vector_gate<Intermediate, Output>,
+                                                 input, gu,
+                                                 static_cast<float*>(storage.shared_activation),
+                                                 plan.programmatic));
+            } else {
+                shared_vector_gate<Intermediate, decltype(output)>
+                    <<<dim3(Intermediate / 4, tokens), 128, 0, stream>>>(
+                        input, gu, static_cast<float*>(storage.shared_activation),
+                        plan.programmatic);
+                CUDA_CHECK(cudaGetLastError());
+            }
+            if (plan.programmatic) {
+                using Output = decltype(output);
+                CUDA_CHECK(pdl::launch_dependent(
+                    {dim3(kHidden / 4, tokens), 128, 0, stream},
+                    shared_vector_down<Intermediate, Output>,
                     static_cast<const float*>(storage.shared_activation), dn, storage, coefficients,
-                    beta, output);
+                    beta, output, plan.programmatic));
+            } else {
+                shared_vector_down<Intermediate, decltype(output)>
+                    <<<dim3(kHidden / 4, tokens), 128, 0, stream>>>(
+                        static_cast<const float*>(storage.shared_activation), dn, storage,
+                        coefficients, beta, output, plan.programmatic);
+                CUDA_CHECK(cudaGetLastError());
+            }
         } else {
             const auto launch = [&]<int Columns>() {
                 shared_mma<true, Columns, Intermediate, SplitActivation, decltype(output)>

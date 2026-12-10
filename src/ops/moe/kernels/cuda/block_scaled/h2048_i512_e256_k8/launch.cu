@@ -259,7 +259,7 @@ void launch(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertRoute
     const auto stream = execution.stream();
     if (subset.kind != ExpertSubsetKind::None && plan.vector) {
         nvfp4::launch_vector(x, experts, routes, subset, shared != nullptr, mode, destination, s,
-                             execution);
+                             execution, plan.programmatic);
         if (!shared) { return; }
     } else if (subset.kind != ExpertSubsetKind::None) {
         const int assignments = x.ne[1] * kTopK;

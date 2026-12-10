@@ -1,6 +1,7 @@
 #include "core/nvtx.h"
 #include "ninfer/ops/moe.h"
 #include "ops/moe/kernels/cuda/block_scaled/workspace.h"
+#include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/workspace.h"
 #include "ops/moe/kernels/cuda/groupwise_int/workspace.h"
 #include "ops/moe/operands.h"
 #include "ops/moe/topk_softmax_swiglu_moe/dispatch.h"
@@ -11,6 +12,7 @@ namespace {
 namespace kernel       = detail::moe_cuda;
 namespace integer      = kernel::groupwise_int;
 namespace block_scaled = kernel::block_scaled;
+namespace h2048        = block_scaled::h2048_i512_e256_k8;
 namespace routing      = kernel::routing;
 namespace impl         = detail::moe_complete;
 
@@ -20,6 +22,7 @@ struct CallStorage {
     routing::RouteStorage route;
     integer::ExpertStorage experts;
     block_scaled::Storage block_scaled;
+    block_scaled::Storage block_scaled_h2048;
 };
 
 template <class Arena>
@@ -33,6 +36,11 @@ CallStorage allocate(Arena& arena, const impl::Plan& plan, int tokens, const Moe
     if (routed) {
         // Router scratch remains live during PDL overlap with expert activations.
         out.route = routing::allocate_route(arena, plan.router, tokens, p.experts);
+    }
+    if (plan.implementation == kernel::ExpertImplementation::BlockScaledH2048) {
+        out.block_scaled_h2048 = h2048::allocate(arena, plan.block_scaled_h2048, tokens, routed,
+                                                 profile.shared.intermediate);
+        return out;
     }
     if (plan.implementation == kernel::ExpertImplementation::BlockScaled) {
         out.block_scaled = block_scaled::allocate(arena, plan.block_scaled, tokens, routed,
@@ -102,6 +110,22 @@ void topk_softmax_swiglu_moe(const Tensor& x, const MoeProfile& profile, const M
         auto scope         = workspace.scope();
         const auto storage = allocate(workspace, plan, count, profile, subset.kind);
         const ScaledSwiGLUTerm shared{weights.shared, storage.shared};
+        if (plan.implementation == kernel::ExpertImplementation::BlockScaledH2048) {
+            // Routing is a separate op at this shape; it also produces the shared
+            // gate that the shared-expert term is scaled by. Without routed
+            // experts there are no routes to compute — route storage is not even
+            // allocated — so only the shared gate is produced (same contract as
+            // the integer lane's None branch).
+            if (subset.kind == ExpertSubsetKind::None) {
+                routing::launch_shared_gate(input, weights.control, storage.shared, execution);
+            } else {
+                routing::launch_route(input, weights.control, storage.routes, storage.shared,
+                                      plan.router, storage.route, MoeExecutionHints{}, execution);
+            }
+            h2048::launch(input, weights.routed, storage.routes, subset, &shared, mode, output,
+                          plan.block_scaled_h2048, storage.block_scaled_h2048, execution);
+            continue;
+        }
         if (plan.implementation == kernel::ExpertImplementation::BlockScaled) {
             block_scaled::launch_control_shared(input, weights, storage.routes, subset,
                                                 storage.shared, storage.route.scores,

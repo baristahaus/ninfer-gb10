@@ -3,6 +3,8 @@ target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/operands.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/block_scaled/launch.cu"
   "${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/block_scaled/shared.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/block_scaled/h2048_i512_e256_k8/launch.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/block_scaled/h2048_i512_e256_k8/shared.cu"
   "${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/groupwise_int/grouped_swiglu.cu"
   "${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/groupwise_int/grouping.cu"
   "${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/routing/route.cu"
@@ -22,6 +24,7 @@ target_sources(ninfer_ops PRIVATE
 )
 include("${CMAKE_CURRENT_LIST_DIR}/routed_swiglu/cpu/sources.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/block_scaled/nvfp4/${NINFER_TARGET}/sources.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/block_scaled/h2048_i512_e256_k8/sources.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/routed_swiglu/cuda/nvfp4/${NINFER_TARGET}/sources.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/topk_softmax_swiglu_moe/nvfp4/${NINFER_TARGET}/sources.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/kernels/cuda/block_scaled/fp8/${NINFER_TARGET}/sources.cmake")

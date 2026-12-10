@@ -7,10 +7,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ninfer::models::qwen4_35b_a3b {
 namespace {
@@ -77,45 +79,135 @@ FinalHyperConnectionPlan bind_final_hc(artifact::Binder& binder, const std::stri
     };
 }
 
+// The routed expert bank formats the general ops::moe h2048_i512_e256_k8 route registers:
+// the fused row-split pair (q8+q8, or q4 gate/up with q5 or q6 down) or one rank-3 NVFP4 bank
+// per role. Anything else — including a mixed pair — is refused here, at plan time, rather
+// than at the first forward pass.
+void require_registered_route(const std::string& name, QType gate_up, QType down,
+                              bool blockscaled) {
+    if (blockscaled) {
+        if (gate_up != QType::NVFP4 || down != QType::NVFP4) {
+            throw artifact::ArtifactError(name + ": the block-scaled route needs NVFP4 banks");
+        }
+        return;
+    }
+    const bool q8 = gate_up == QType::Q8_G32_FP16 && down == QType::Q8_G32_FP16;
+    const bool q4 = gate_up == QType::Q4_G64_FP16 &&
+                    (down == QType::Q5_G64_FP16 || down == QType::Q6_G64_FP16);
+    if (!q8 && !q4) {
+        throw artifact::ArtifactError(
+            name + ": the routed bank pair must be q8_g32_fp16/q8_g32_fp16 or q4_g64_fp16/"
+                   "q5_g64_fp16 (q6 down is also registered)");
+    }
+}
+
+QType bank_format(artifact::Binder& binder, const std::string& name) {
+    const auto& bindings = binder.reader().directory().bindings;
+    const auto found = bindings.find(name);
+    if (found == bindings.end() || found->second.parts.empty()) {
+        throw artifact::ArtifactError("missing logical parameter " + name);
+    }
+    return binder.reader().geometry(found->second.parts.front().object).format;
+}
+
+std::string bank_layout(artifact::Binder& binder, const std::string& name) {
+    const auto& bindings = binder.reader().directory().bindings;
+    const auto found = bindings.find(name);
+    if (found == bindings.end() || found->second.parts.empty()) {
+        throw artifact::ArtifactError("missing logical parameter " + name);
+    }
+    return binder.reader().directory().tensor(found->second.parts.front().object).layout;
+}
+
+// The FP32 per-expert activation divisors an A4 expert Use names through its
+// `activation_divisor` auxiliary. The Use must grant A4 and name exactly one auxiliary object
+// of one FP32 value per expert; the values are read host-side (1 KiB per role per layer).
+std::vector<float> activation_divisors(artifact::Binder& binder, const std::string& name,
+                                       std::size_t experts) {
+    const auto& use = binder.use(name, name + "/input");
+    if (!use.activation_policy ||
+        *use.activation_policy != artifact::ActivationPolicy::AllowA4) {
+        throw artifact::ArtifactError(name + ": the block-scaled expert Use must allow A4");
+    }
+    const auto auxiliary = use.auxiliaries.find("activation_divisor");
+    if (auxiliary == use.auxiliaries.end()) {
+        throw artifact::ArtifactError(name + ": the A4 expert Use has no activation_divisor");
+    }
+    auto values = binder.values(auxiliary->second, QType::FP32);
+    if (values.elements != experts || values.data.size() != experts * sizeof(float)) {
+        throw artifact::ArtifactError(name +
+                                      ": activation_divisor must hold one FP32 per expert");
+    }
+    std::vector<float> out(experts);
+    std::memcpy(out.data(), values.data.data(), values.data.size());
+    return out;
+}
+
 MoePlan bind_main_moe(artifact::Binder& binder, const std::string& prefix) {
-    // The native ops::sparse_moe route: fused row-split expert banks and a BF16 shared
-    // expert; the router and the shared-expert score row compose into the op's [257,2048]
-    // router_shared_gate at view construction. The routed banks are bound directly (they are
-    // quantized objects, not A16 projections). The bank format follows the artifact's
-    // recorded object format: q8_g32_fp16 (the native route) or the groupwise-int pair
-    // q4_g64_fp16 gate_up / q5_g64_fp16 down (the Qwen3.6-35B-A3B expert route); the
-    // sparse_moe plan resolver validates the pairing.
-    const auto routed = [&](const std::string& name, std::initializer_list<std::uint64_t> shape) {
-        const auto& bindings = binder.reader().directory().bindings;
-        const auto found = bindings.find(name);
-        if (found == bindings.end() || found->second.parts.empty()) {
-            throw artifact::ArtifactError("missing logical parameter " + name);
+    // The general ops::moe route. The routed banks bind whole and carry their own per-matrix
+    // divisors (NVFP4) or none (the row-split pair); the router and the shared-expert score row
+    // compose into the op's [257,2048] control matrix at view construction, and the BF16
+    // shared expert quantizes to the op's Q8 shared banks there. The route discriminator is
+    // the routed bank's recorded format; both roles must resolve to the same route.
+    constexpr std::size_t kExperts   = 256;
+    const std::string gate_up_name = prefix + "experts.gate_up";
+    const std::string down_name    = prefix + "experts.down";
+    const auto gate_up             = bank_format(binder, gate_up_name);
+    const auto down                = bank_format(binder, down_name);
+    const bool blockscaled         = gate_up == QType::NVFP4 || down == QType::NVFP4;
+    require_registered_route(gate_up_name, gate_up, down, blockscaled);
+
+    const auto layout = [&](const std::string& name, std::string_view expected) {
+        const auto actual = bank_layout(binder, name);
+        if (actual != expected) {
+            throw artifact::ArtifactError(name + ": the routed bank layout must be " +
+                                          std::string(expected) + ", found " + actual);
         }
-        const QType format = binder.reader().geometry(found->second.parts.front().object).format;
-        if (format != QType::Q8_G32_FP16 && format != QType::Q4_G64_FP16 &&
-            format != QType::Q5_G64_FP16) {
-            throw artifact::ArtifactError(
-                name + ": the routed bank must be q8_g32_fp16, q4_g64_fp16, or q5_g64_fp16");
-        }
-        auto reference = binder.parameter(name, shape, artifact::Residency::Device, format);
-        const auto& object = binder.reader().directory().tensor(
-            reference.binding.parts.front().object);
-        if (object.layout != "row_split_k128_v1") {
-            throw artifact::ArtifactError(name + ": the routed bank must be row_split_k128_v1");
-        }
-        return reference;
     };
-    return {
-        .router      = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}),
-        .shared_score =
-            device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048}),
-        .shared_gate = projection(binder, prefix + "shared_expert.gate_proj.weight", {512, 2048}),
-        .shared_up   = projection(binder, prefix + "shared_expert.up_proj.weight", {512, 2048}),
-        .shared_down =
-            projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512}),
-        .routed_gate_up = routed(prefix + "experts.gate_up", {256 * 1024, 2048}),
-        .routed_down    = routed(prefix + "experts.down", {256 * 2048, 512}),
-    };
+    if (blockscaled) {
+        // The rank-3 bank spelling the 35B converter emits, and the older batched spelling the
+        // binder maps to the same QuantLayout.
+        const auto bank = [&](const std::string& name) {
+            const auto actual = bank_layout(binder, name);
+            if (actual != "expert_block_scale_k16_m128x4_v1" &&
+                actual != "batched_block_scale_k16_m128x4_v1") {
+                throw artifact::ArtifactError(name + ": the NVFP4 routed bank must be a rank-3 "
+                                                      "block-scale bank, found " + actual);
+            }
+        };
+        bank(gate_up_name);
+        bank(down_name);
+    } else {
+        layout(gate_up_name, "row_split_k128_v1");
+        layout(down_name, "row_split_k128_v1");
+    }
+
+    MoePlan out;
+    out.route          = blockscaled ? MoeRoute::BlockScaled : MoeRoute::RowSplit;
+    out.router         = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048});
+    out.shared_score =
+        device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048});
+    out.shared_gate = projection(binder, prefix + "shared_expert.gate_proj.weight", {512, 2048});
+    out.shared_up   = projection(binder, prefix + "shared_expert.up_proj.weight", {512, 2048});
+    out.shared_down =
+        projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512});
+    if (blockscaled) {
+        out.routed_gate_up =
+            binder.parameter(gate_up_name, {kExperts, 1024, 2048}, artifact::Residency::Device,
+                             QType::NVFP4);
+        out.routed_down =
+            binder.parameter(down_name, {kExperts, 2048, 512}, artifact::Residency::Device,
+                             QType::NVFP4);
+        out.routed_gate_up_divisors = activation_divisors(binder, gate_up_name, kExperts);
+        out.routed_down_divisors    = activation_divisors(binder, down_name, kExperts);
+        return out;
+    }
+    out.routed_gate_up =
+        binder.parameter(gate_up_name, {kExperts * 1024, 2048}, artifact::Residency::Device,
+                         gate_up);
+    out.routed_down = binder.parameter(down_name, {kExperts * 2048, 512},
+                                       artifact::Residency::Device, down);
+    return out;
 }
 
 // The MTP layer's routed experts are the checkpoint's BF16 banks (`experts.gate_up_proj`/
@@ -199,7 +291,8 @@ MoePlan bind_mtp_moe(artifact::Binder& binder, const std::string& prefix, Placem
         return binder.parameter(name, shape, artifact::Residency::Device, QType::Q8_G32_FP16);
     };
     return {
-        .router      = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}, placement),
+        .route         = MoeRoute::RowSplit,
+        .router        = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}, placement),
         .shared_score =
             device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048}, placement),
         .shared_gate =

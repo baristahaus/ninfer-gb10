@@ -1,8 +1,7 @@
 #pragma once
 
 #include "artifact/materializer.h"
-#include "ninfer/ops/flash_next_moe.h"
-#include "ninfer/ops/sparse_moe.h"
+#include "ninfer/ops/moe.h"
 #include <variant>
 #include "ninfer/ops/flash_next_gdn.h"
 #include "ninfer/ops/flash_next_ple.h"
@@ -26,9 +25,16 @@ namespace ninfer::models::qwen4_35b_a3b {
 
 using GdnWeights = ops::FlashNextGdnWeights;
 
-// The post-mixer MoE: the native NVFP4/BF16 route (flash_next_moe) or the EXL3 trellis route
-// (sparse_moe, marked by a non-null exl3_routed_gate payload).
-using MoeWeights = std::variant<ops::FlashNextMoeWeights, ops::SparseMoeWeights>;
+// The post-mixer MoE on the general `ops::moe` route (slice S2). The Op takes operands and a
+// profile; the profile is a pure function of the operands (bank geometry/formats and the
+// shared-expert encodings), so it is derived once at view construction and carried beside the
+// operands instead of being rebuilt per token. `sparse_moe` and `FlashNextMoeWeights` are no
+// longer routes for this model: the 35B has no EXL3 route and the 125B keeps its own
+// `flash_next_moe` dispatch (scope §8.2).
+struct MoeWeights {
+    ops::MoeWeights weights;
+    ops::MoeProfile profile;
+};
 
 struct FullLayerWeights {
     Tensor input_norm;
@@ -132,7 +138,7 @@ public:
     // Decode-in-gather NVFP4 PLE route: the device BF16 one the consumer applies to the
     // rows whose scale_2 the host gather already folded in.
     std::optional<DeviceBuffer> ple_nvfp4_scale;
-    // Load-time MoE composition: the [257,2048] router/shared-score matrix and the Q8
+    // Load-time MoE composition: the [257,2048] router/shared-score control matrix and the Q8
     // shared-expert banks quantized from the artifact's BF16 shared expert, one entry per
     // MoE layer in model order.
     std::vector<DeviceBuffer> moe_storage;

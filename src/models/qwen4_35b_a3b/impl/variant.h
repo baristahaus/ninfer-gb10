@@ -34,6 +34,9 @@ struct Variant {
     using GraphExecutionProfile          = detail::GraphExecutionProfile;
 
     static constexpr bool flash_next                           = true;
+    // The 35B owns its post-mixer route (`ops::moe`, scope §5 S2), so the family runtime calls
+    // `Variant::post_mixer_moe` instead of dispatching on the Flash-Next weight variant.
+    static constexpr bool owns_post_mixer_route                 = true;
     static constexpr float attention_scale                     = kAttentionScale;
     static constexpr float gdn_scale                           = kGdnScale;
     static constexpr std::uint32_t prefill_chunk_alignment     = kPrefillChunkAlignment;
@@ -81,6 +84,10 @@ struct Variant {
     static void post_mixer(const Tensor&, const PostMixerWeights&, Tensor&,
                            qwen3_8_flash_next::TextPhase, MemoryArena&,
                            CudaExecutionView execution);
+    // The Flash-Next layer loop's MoE: writes the complete MoE contribution into `destination`
+    // (overwrite contract — the hyper-column injection, not this hook, carries the residual).
+    static void post_mixer_moe(const Tensor&, const PostMixerWeights&, Tensor&, MemoryArena&,
+                               CudaExecutionView execution);
     static void mtp_post_mixer(const Tensor&, const MtpPostMixerWeights&, Tensor&, MemoryArena&,
                                CudaExecutionView execution);
 

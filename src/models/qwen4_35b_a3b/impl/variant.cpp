@@ -7,9 +7,9 @@
 #include "ninfer/ops/flash_next_gdn.h"
 #include "ninfer/ops/gdn_gating.h"
 #include "ninfer/ops/linear.h"
+#include "ninfer/ops/moe.h"
 #include "ninfer/ops/residual_add.h"
 #include "ninfer/ops/rmsnorm.h"
-#include "ninfer/ops/sparse_moe.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -211,22 +211,39 @@ void Variant::gdn_norm_control_projection(const Tensor& residual, const Tensor& 
     ops::gdn_gating(a, b, weights.a_log, weights.dt_bias, g, beta, execution.stream());
 }
 
+namespace {
+// The MoE contribution into `destination`. The Op's AddResidual epilogue adds the destination's
+// incoming value, so a zeroed destination is the plain-overwrite contract both call sites use
+// (the same trick the pre-cutover `sparse_moe` route used). Routing, the top-k order, the
+// softmax and the shared gate all live inside the fused Op now (`ops::moe`, scope §5 S2).
+void moe_into(const Tensor& hidden, const Variant::PostMixerWeights& weights, Tensor& destination,
+              MemoryArena& workspace, CudaExecutionView execution) {
+    // The Op takes its scratch from the arena's current cursor and requires that cursor to be
+    // 256-aligned. The layer loop's per-token scratch is not a multiple of 256, so realign here:
+    // an allocation at the arena's default 256 alignment always ends on a 256 boundary. The
+    // per-phase scratch term reserves this pad (`post_mixer_workspace_capacity_bytes`).
+    (void)workspace.alloc_bytes(256);
+    CUDA_CHECK(cudaMemsetAsync(destination.data, 0, destination.bytes(), execution.stream()));
+    ops::topk_softmax_swiglu_moe(hidden, weights.profile, weights.weights, ops::ExpertSubset{},
+                                 ops::MoeEpilogue::AddResidual, destination, workspace, execution);
+}
+} // namespace
+
 void Variant::post_mixer(const Tensor& hidden, const PostMixerWeights& weights, Tensor& residual,
                          qwen3_8_flash_next::TextPhase, MemoryArena& workspace,
                          CudaExecutionView execution) {
-    cudaStream_t stream = execution.stream();
-    auto scope          = workspace.scope();
-    Tensor delta        = workspace.alloc(DType::BF16, {TextConfig::hidden, hidden.ne[1]});
-    const auto* sparse = std::get_if<ops::SparseMoeWeights>(&weights);
-    if (sparse == nullptr) {
-        throw std::logic_error("Qwen4-35B post-mixer requires the native sparse_moe banks");
-    }
-    // sparse_moe's AddResidual epilogue adds the destination's incoming value, so the zeroed
-    // scratch turns the epilogue into the plain-overwrite contract the schedule expects.
-    CUDA_CHECK(cudaMemsetAsync(delta.data, 0, delta.bytes(), stream));
-    ops::sparse_moe(hidden, *sparse, ops::SparseMoeEpilogue::AddResidual, delta, workspace,
-                    stream);
+    auto scope   = workspace.scope();
+    Tensor delta = workspace.alloc(DType::BF16, {TextConfig::hidden, hidden.ne[1]});
+    moe_into(hidden, weights, delta, workspace, execution);
     ops::residual_add(delta, residual, execution);
+}
+
+void Variant::post_mixer_moe(const Tensor& hidden, const PostMixerWeights& weights,
+                             Tensor& destination, MemoryArena& workspace,
+                             CudaExecutionView execution) {
+    // The Flash-Next layer loop's MoE: the hyper-column injection carries the residual, so the
+    // Op's result lands in `destination` and nothing else is touched.
+    moe_into(hidden, weights, destination, workspace, execution);
 }
 
 void Variant::mtp_post_mixer(const Tensor&, const MtpPostMixerWeights&, Tensor&, MemoryArena&,
@@ -295,11 +312,50 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
                                                          std::int32_t first, std::int32_t last) {
     const std::size_t delta = static_cast<std::size_t>(TextConfig::hidden) *
                               static_cast<std::size_t>(last) * sizeof(std::uint16_t);
-    // The native route resolves this package's own 256x512 contract geometry from its
-    // hidden and expert-intermediate widths (no package-constant shape table involved).
-    return delta + ops::sparse_moe_workspace_capacity_bytes(
-                       QType::Q8_G32_FP16, QType::Q8_G32_FP16, first, last,
-                       ops::sparse_moe_shape(TextConfig::hidden, TextConfig::intermediate));
+    // The shared expert is always the Q8 row-split bank the load-time quantization emits.
+    constexpr ops::SwiGLUProfile shared{
+        .hidden        = TextConfig::hidden,
+        .intermediate  = TextConfig::intermediate,
+        .gate_up_type  = QType::Q8_G32_FP16,
+        .down_type     = QType::Q8_G32_FP16,
+        .gate_up_layout = QuantLayout::RowSplit,
+        .down_layout   = QuantLayout::RowSplit};
+    // One capacity query has to cover every artifact this package serves, and the grouped
+    // expert kernel's layout differs between the routes, so the answer is the maximum of the
+    // registered profiles: the q8/q8 and q4/q5 row-split pairs and, since S3 registered the
+    // h2048_i512_e256_k8 block-scaled profile, the rank-3 NVFP4 bank.
+    // The trailing 256 is the realignment pad `moe_into` takes from the arena so the Op's
+    // scratch begins on the 256-byte boundary its workspace contract requires.
+    const auto capacity = [&](ops::SwiGLUProfile routed_ffn) {
+        const ops::MoeProfile profile{
+            .routed =
+                ops::RoutedSwiGLUProfile{.ffn     = routed_ffn,
+                                         .experts = TextConfig::moe_experts,
+                                         .top_k   = TextConfig::moe_top_k},
+            .shared = shared};
+        return ops::topk_softmax_swiglu_moe_workspace_capacity_bytes(
+            profile, ops::ExpertSubsetKind::All, ops::MoeEpilogue::AddResidual, first, last);
+    };
+    const auto row_split = [&](QType gate_up, QType down) {
+        return ops::SwiGLUProfile{.hidden         = TextConfig::hidden,
+                                  .intermediate   = TextConfig::intermediate,
+                                  .gate_up_type   = gate_up,
+                                  .down_type      = down,
+                                  .gate_up_layout = QuantLayout::RowSplit,
+                                  .down_layout    = QuantLayout::RowSplit};
+    };
+    return delta +
+           std::max({capacity(row_split(QType::Q4_G64_FP16, QType::Q5_G64_FP16)),
+                     capacity(row_split(QType::Q8_G32_FP16, QType::Q8_G32_FP16)),
+                     capacity(ops::SwiGLUProfile{.hidden         = TextConfig::hidden,
+                                                 .intermediate   = TextConfig::intermediate,
+                                                 .gate_up_type   = QType::NVFP4,
+                                                 .down_type      = QType::NVFP4,
+                                                 .gate_up_layout = QuantLayout::BlockScaleK16M128x4,
+                                                 .down_layout    = QuantLayout::BlockScaleK16M128x4,
+                                                 .gate_up_policy = ops::LinearPolicy::AllowA4,
+                                                 .down_policy    = ops::LinearPolicy::AllowA4})}) +
+           256;
 }
 
 void Variant::flash_next_qsa(const Tensor& input, const Tensor& cache_positions,

@@ -25,9 +25,15 @@ def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def spaced(value):
+    # The response_format grammar serializes with spaced separators (", " / ": ") since the
+    # round-6 O fix; instances must be spelled the same way to be admissible.
+    return json.dumps(value, ensure_ascii=False, separators=(", ", ": "))
+
+
 class SchemaContracts(unittest.TestCase):
     def run_cases(self, cases):
-        payload = "".join(compact({"schema": schema, "candidates": [compact(v) for v in values]}) + "\n"
+        payload = "".join(compact({"schema": schema, "candidates": [spaced(v) for v in values]}) + "\n"
                           for schema, values in cases)
         result = subprocess.run([str(PROBE), "--probe"], input=payload, text=True,
                                 capture_output=True, check=True, timeout=90)
@@ -357,7 +363,7 @@ class SchemaContracts(unittest.TestCase):
 
     def test_additional_keys_cannot_override_declared_values(self):
         schema = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
-        candidates = ['{"n":1,"n":"bad"}', '{"n":1,"\\u006e":"bad"}', '{"n":1,"x":"good"}']
+        candidates = ['{"n": 1, "n": "bad"}', '{"n": 1, "\\u006e": "bad"}', '{"n": 1, "x": "good"}']
         result = subprocess.run(
             [str(PROBE), "--probe"],
             input=compact({"schema": schema, "candidates": candidates}) + "\n",

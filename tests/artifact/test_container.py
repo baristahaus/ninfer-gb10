@@ -15,7 +15,7 @@ from tools.artifact.schema import (
     encode_directory,
     parse_directory,
 )
-from tools.artifact.writer import ArtifactWriter, layout_directory
+from tools.artifact.writer import ArtifactWriter, layout_directory, verify_continuations
 
 
 def _small(path: Path) -> dict:
@@ -129,6 +129,74 @@ def test_shards_use_recorded_names_and_open_only_when_needed(tmp_path):
         assert reader.read_range(0, 100) == payload[:100]
         with pytest.raises(FileNotFoundError):
             reader.read_range(8200, 10)
+
+
+def _sharded(path: Path, payload: bytes) -> dict:
+    with ArtifactWriter(
+        path,
+        [ResourceSpec("data", len(payload))],
+        components={"text": {"config": {}, "resources": {"data": "data"}}},
+        bindings={},
+        max_file_bytes=12288,
+    ) as writer:
+        writer.write_object(
+            "data", (payload[i : i + 4000] for i in range(0, len(payload), 4000))
+        )
+        directory = writer.directory.to_json()
+    return directory
+
+
+def test_multivolume_emit_verifies_and_detects_a_post_write_rename(tmp_path):
+    """The parked-artifact defect: parts renamed after the directory was written.
+
+    The emit must record continuation names that exist next to the entry and carry the
+    entry's artifact id; verify_continuations and the reader must both fail when a part is
+    renamed (or replaced by a same-named part of another artifact) after publish.
+    """
+
+    path = tmp_path / "model.ninfer"
+    payload = bytes(range(251)) * 110
+    directory = _sharded(path, payload)
+    names = [file["path"] for file in directory["files"][1:]]
+    assert names == [
+        "model.ninfer.part-0001",
+        "model.ninfer.part-0002",
+        "model.ninfer.part-0003",
+    ]
+    assert verify_continuations(path) == names
+    with Artifact(path) as reader:
+        identity = reader.artifact_id
+        assert reader.read_object("data") == payload
+    for index, name in enumerate(names, start=1):
+        part = tmp_path / name
+        assert part.is_file()
+        assert HEADER.unpack(part.read_bytes()[: HEADER.size]) == (
+            PART_MAGIC,
+            index,
+            identity,
+        )
+
+    # Post-write rename without a directory rewrite: volume 1 still reads, any read past
+    # it fails, and verification names the missing recorded part.
+    (tmp_path / names[0]).rename(tmp_path / "renamed-by-hand")
+    with pytest.raises(ArtifactError, match="model.ninfer.part-0001.*missing"):
+        verify_continuations(path)
+    with Artifact(path) as reader:
+        assert reader.read_range(0, 100) == payload[:100]
+        with pytest.raises(FileNotFoundError):
+            reader.read_range(8200, 10)
+    (tmp_path / "renamed-by-hand").rename(tmp_path / names[0])
+
+    # The parked defect itself: the recorded name resolves to a same-named part of a
+    # different artifact (its header id differs from the entry's).
+    other = tmp_path / "other.ninfer"
+    _sharded(other, bytes(reversed(range(251))) * 110)
+    (tmp_path / names[1]).write_bytes((tmp_path / "other.ninfer.part-0001").read_bytes())
+    with pytest.raises(ArtifactError, match="does not belong to this entry"):
+        verify_continuations(path)
+    with Artifact(path) as reader:
+        with pytest.raises(ArtifactError, match="does not belong to this entry"):
+            reader.read_object("data")
 
 
 @pytest.mark.parametrize("failure", ["missing", "producer"])

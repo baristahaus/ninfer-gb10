@@ -57,6 +57,22 @@ Weight row_view(const Weight& parent, int begin, int rows) {
         out.n = out.shape[0] = out.padded_shape[0] = rows;
         return out;
     }
+    if (parent.qtype == QType::FP8_E4M3FN_ROW_BF16 && parent.layout == QuantLayout::RowScale) {
+        // A row-scaled FP8 plane is one E4M3FN code row of k bytes plus one BF16 row
+        // multiplier (weight_view.cpp RowScale geometry: scale_row_bytes 2, scale_nb[0] 2).
+        // Slicing whole rows offsets both planes by the same row count; each slice stays
+        // contiguous, k is unchanged, and the code offset remains a multiple of k (2048), so
+        // the FP8 operand alignment validation passes for every begin the split uses.
+        Weight out      = parent;
+        out.qdata       = static_cast<const std::byte*>(parent.qdata) +
+                          static_cast<std::size_t>(begin) * parent.k;
+        out.scales      = static_cast<const std::byte*>(parent.scales) +
+                          static_cast<std::size_t>(begin) * 2;
+        out.scale_ne[0] = rows;
+        out.scale_nb[1] = out.scale_nb[2] = out.scale_nb[3] = static_cast<std::int64_t>(rows) * 2;
+        out.n = out.shape[0] = out.padded_shape[0] = rows;
+        return out;
+    }
     throw std::logic_error("invalid Qwen4-35B row view");
 }
 

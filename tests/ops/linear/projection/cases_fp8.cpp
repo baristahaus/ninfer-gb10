@@ -77,6 +77,21 @@ constexpr std::array kWidthOneFp8Shapes{
     WidthTwoShape{17408, 5120, 897U}, // dense MLP gate and up roles: half of the 34816-row parent
 };
 
+// THE QWEN4-35B-A3B S1 DENSE PROJECTIONS. The 2048-wide hidden state presents five (n, k) shapes
+// the 5120-wide family never does, each its own schedule set: GDN in_proj_qkv and the QSA q_proj
+// (8192x2048), GDN in_proj_z (4096x2048), GDN out_proj and QSA o_proj (2048x4096), QSA k/v and the
+// indexer query half (512x2048), and the indexer key half (128x2048). The last two decode at 32 and
+// 8 blocks on the fixed-16 row tiling and are flagged as retune candidates in their shape files;
+// they still have to run every token band here, because an under-decomposed grid that is wrong at
+// T=1024 fails the same way an unregistered shape does.
+constexpr std::array kQwen4_35BFp8Shapes{
+    WidthTwoShape{8192, 2048, 901U}, // GDN in_proj_qkv; QSA q_proj
+    WidthTwoShape{4096, 2048, 903U}, // GDN in_proj_z
+    WidthTwoShape{2048, 4096, 905U}, // GDN out_proj; QSA o_proj
+    WidthTwoShape{512, 2048, 907U},  // QSA k_proj/v_proj; indexer query half
+    WidthTwoShape{128, 2048, 909U},  // indexer key half
+};
+
 // The token extents that cross every band boundary of the width-2 shapes' A8 schedules: the A8
 // threshold at 17, then the 64/128/192/256/384/512/768/1024 tile boundaries and one past each.
 std::vector<Invocation> width_two_a8_calls() {
@@ -181,6 +196,15 @@ void run_fp8_a16(Suite& suite) {
                   make_fp8_weight,
                   {shape.n, shape.k, shape.seed, Comparison::Sampled, true, invocations});
     }
+    // The Qwen4-35B-A3B dense projections, through the same A16 bands. These shapes declare
+    // uses_a8 false, so an AllowA8 call must fall back to the A16 route rather than fault; the
+    // A8-policy invocations below are that check.
+    for (const auto& shape : kQwen4_35BFp8Shapes) {
+        const auto invocations = a16_capacity_calls();
+        add_shape(suite, ninfer::QType::FP8_E4M3FN_ROW_BF16, ActivationRecipe::TokenBlocks,
+                  make_fp8_weight,
+                  {shape.n, shape.k, shape.seed, Comparison::Sampled, true, invocations});
+    }
 
     suite.add(linear_suite::make_case("fp8", 14336, 5120, 1, ops::LinearPolicy::A16Only,
                                       linear_suite::Execution::Eager, "metadata-s831"),
@@ -241,10 +265,93 @@ void run_fp8_a16(Suite& suite) {
                         std::pair{248320, 5120}, std::pair{5120, 6144}, std::pair{5120, 17408}}) {
         add_workspace_cases(suite, QType::FP8_E4M3FN_ROW_BF16, n, k);
     }
+    // The packed indexer's row view. The Qwen4 artifacts bind one 640x2048 row-scaled object and
+    // split it into the indexer's query (rows 0..511) and key (rows 512..639) halves by row
+    // offset. The scale rows of a slice are a subrange of the parent's shared plane, so the slice
+    // can never satisfy the canonical "scale plane follows the code plane" layout; the validation
+    // accepts it only when both planes lie inside the parent payload and are disjoint. This case
+    // builds the parent, slices it exactly as the model's row_view does, and checks every slice
+    // against the parent's own rows through the public linear entry point.
+    suite.add(linear_suite::make_case("fp8", 640, 2048, 0, ops::LinearPolicy::A16Only,
+                                      linear_suite::Execution::Eager, "row-view-indexer"),
+              [] {
+                  int failures                = 0;
+                  constexpr std::int32_t kRows = 640;
+                  constexpr std::int32_t kCols = 2048;
+                  auto packed = make_fp8_weight(kRows, kCols, 937U);
+                  std::vector<std::int32_t> all_rows(kRows);
+                  for (std::int32_t row = 0; row < kRows; ++row) all_rows[row] = row;
+                  const auto reference =
+                      ninfer::test::quantized_weight::materialize_rows_fp32(packed, all_rows);
+                  DeviceBuffer device_weight(ninfer::test::cuda_environment().context.device(),
+                                             packed.payload.size());
+                  device_weight.copy_from_host(packed.payload.data(), device_weight.size());
+                  const Weight parent = packed.device_weight(device_weight.span());
+                  const auto slice  = [&](std::int32_t begin, std::int32_t rows) {
+                      Weight out      = parent;
+                      out.qdata       = static_cast<const std::byte*>(parent.qdata) +
+                                        static_cast<std::size_t>(begin) * parent.k;
+                      out.scales      = static_cast<const std::byte*>(parent.scales) +
+                                        static_cast<std::size_t>(begin) * 2;
+                      out.scale_ne[0] = rows;
+                      out.scale_nb[1] = out.scale_nb[2] = out.scale_nb[3] =
+                          static_cast<std::int64_t>(rows) * 2;
+                      out.n = out.shape[0] = out.padded_shape[0] = rows;
+                      return out;
+                  };
+                  const std::array slices{std::pair{0, 512}, std::pair{512, 128}};
+                  for (const auto& [begin, rows] : slices) {
+                      const Weight weight = slice(begin, rows);
+                      for (const int tokens : {1, 3, 17}) {
+                          std::vector<float> input(static_cast<std::size_t>(kCols) * tokens);
+                          test::fill_uniform(input, 947U + static_cast<std::uint32_t>(tokens),
+                                             -1.0F, 1.0F);
+                          test::round_to_bf16(input);
+                          auto device_input = test::to_device_bf16(input);
+                          test::GuardedDeviceBuffer device_output(
+                              static_cast<std::size_t>(rows) * tokens * sizeof(std::uint16_t));
+                          Tensor x(device_input.span(), DType::BF16, {kCols, tokens});
+                          Tensor y(device_output.span(), DType::BF16, {rows, tokens});
+                          ninfer::DeviceBuffer workspace_storage(
+                              ninfer::test::cuda_environment().context.device(), 256);
+                          MemoryArena workspace(workspace_storage.span());
+                          ops::linear(x, weight, y, ops::LinearPolicy::A16Only, workspace,
+                                      ninfer::test::cuda_environment().default_execution);
+                          test::cuda_synchronize();
+                          std::vector<double> expected(static_cast<std::size_t>(rows) * tokens);
+                          for (int token = 0; token < tokens; ++token) {
+                              for (std::int32_t row = 0; row < rows; ++row) {
+                                  double value = 0.0;
+                                  for (std::int32_t column = 0; column < kCols; ++column) {
+                                      value += double(reference[
+                                                   static_cast<std::size_t>(begin + row) * kCols +
+                                                   column]) *
+                                               input[static_cast<std::size_t>(token) * kCols +
+                                                     column];
+                                  }
+                                  expected[static_cast<std::size_t>(token) * rows + row] = value;
+                              }
+                          }
+                          const std::string label = "FP8 row view begin=" +
+                                                    std::to_string(begin) + " rows=" +
+                                                    std::to_string(rows) + " T=" +
+                                                    std::to_string(tokens);
+                          failures += test::verify_pointwise(
+                              label,
+                              test::from_device_bf16(device_output.data(), expected.size()),
+                              expected, {/*absolute*/ 2.0e-2, /*relative*/ 1.0e-2});
+                          failures += device_output.verify_guards(label.c_str());
+                      }
+                  }
+                  return failures;
+              });
     for (const auto& shape : kWidthTwoFp8Shapes) {
         add_workspace_cases(suite, QType::FP8_E4M3FN_ROW_BF16, shape.n, shape.k);
     }
     for (const auto& shape : kWidthOneFp8Shapes) {
+        add_workspace_cases(suite, QType::FP8_E4M3FN_ROW_BF16, shape.n, shape.k);
+    }
+    for (const auto& shape : kQwen4_35BFp8Shapes) {
         add_workspace_cases(suite, QType::FP8_E4M3FN_ROW_BF16, shape.n, shape.k);
     }
 }
@@ -424,6 +531,15 @@ void run_fp8_a8(Suite& suite) {
     }
     // The width-1 paired GDN parents through the same A8 bands.
     for (const auto& shape : kWidthOneFp8Shapes) {
+        const auto invocations = width_two_a8_calls();
+        add_shape(suite, ninfer::QType::FP8_E4M3FN_ROW_BF16, ActivationRecipe::Hashed,
+                  make_fp8_weight,
+                  {shape.n, shape.k, shape.seed + 100U, Comparison::Sampled, true, invocations});
+    }
+    // The Qwen4-35B-A3B projections under AllowA8: the shapes declare uses_a8 false, so every one
+    // of these calls takes the A16 route. The point is that the policy is accepted, not ignored
+    // into an unsupported-shape throw, across every A8 band.
+    for (const auto& shape : kQwen4_35BFp8Shapes) {
         const auto invocations = width_two_a8_calls();
         add_shape(suite, ninfer::QType::FP8_E4M3FN_ROW_BF16, ActivationRecipe::Hashed,
                   make_fp8_weight,

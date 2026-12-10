@@ -91,6 +91,10 @@ using detail::gated_delta_net::store_state_tile;
 using detail::gated_delta_net::RawGatePair;
 using detail::causal_conv4_silu;
 
+// The conv-control kernel's block shape: four 4-warp groups, each processing state tiles
+// round-robin (kTileGroups inside the kernel must equal kTileGroupsWarps / kNumWarps).
+constexpr int kConvControlTileGroupWarps = kNumWarps * 4;
+
 template <int QkHeads, int ValueHeads>
 struct ConvControlAccess {
     static constexpr int kPackedStride = (2 * QkHeads + ValueHeads) * kStateDim;
@@ -169,15 +173,17 @@ struct ConvControlAccess {
     }
 };
 
-// One block per (qk head, batch row). The block owns every conv channel its group's value heads
-// touch — the qk rows once, each value head's row during that head's iteration — and every
-// channel is read and written by the same thread, so in-place state slots (source == destination,
-// the production decode path) are safe without any cross-block ordering. The gating dots are
-// computed per value head inside the same loop. The recurrence runs the exact per-tile state
-// tiles, lane layout, and transition schedule of packed_batch_kernel.
+// One block per (qk head, batch row), 512 threads in four 4-warp groups. The block owns every
+// conv channel its group's value heads touch — the qk rows once, each value head's row during
+// that head's iteration — and every channel is read and written by the same thread, so in-place
+// state slots (source == destination, the production decode path) are safe without any
+// cross-block ordering. The state tiles are independent of one another (each covers disjoint
+// dv rows and the transition reduces within a warp), so the four groups process four tiles per
+// round; the gating dots are computed per value head inside the same loop. The per-tile lane
+// layout and transition schedule match packed_batch_kernel.
 template <int QkHeads, int ValueHeads, int Hidden>
-__global__ __launch_bounds__(common::kWarpSize * kNumWarps,
-                             2) void gdn_conv_control_kernel(
+__global__ __launch_bounds__(common::kWarpSize * kConvControlTileGroupWarps,
+                             1) void gdn_conv_control_kernel(
     const __nv_bfloat16* __restrict__ input, const __nv_bfloat16* __restrict__ a_weight,
     const __nv_bfloat16* __restrict__ b_weight, const float* __restrict__ a_log,
     const float* __restrict__ dt_bias, const __nv_bfloat16* __restrict__ projected,
@@ -189,6 +195,7 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
     constexpr int kConvolution = (2 * QkHeads + ValueHeads) * kStateDim;
     constexpr int kQk          = QkHeads * kStateDim;
     constexpr int kTiles       = kStateDim / kBlockDv;
+    constexpr int kTileGroups  = 4;  // four 4-warp groups, one state tile per group per round
     const int batch            = static_cast<int>(blockIdx.y);
     const int qk_head          = static_cast<int>(blockIdx.x);
     const int group            = heads.group_size();
@@ -210,13 +217,13 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
 
     // The qk rows of this head: each thread reads its channel's history, convolves, stages to
     // shared, and commits the snapshot — read and write of a channel by the same thread.
-    {
+    if (tid < kStateDim) {
         const int c            = qk_head * kStateDim + tid;
         const __nv_bfloat16 s0 = init[c];
         const __nv_bfloat16 s1 = init[kConvolution + c];
         const __nv_bfloat16 s2 = init[2LL * kConvolution + c];
         const __nv_bfloat16 x0 = projected[c + static_cast<std::int64_t>(kConvolution) * batch];
-        shared_q[tid]          = causal_conv4_silu(
+        shared_q[tid] = causal_conv4_silu(
             __bfloat162float(conv_weight[c]), __bfloat162float(conv_weight[kConvolution + c]),
             __bfloat162float(conv_weight[2LL * kConvolution + c]),
             __bfloat162float(conv_weight[3LL * kConvolution + c]), __bfloat162float(s0),
@@ -225,13 +232,13 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
         snapshot[kConvolution + c]        = s2;
         snapshot[2LL * kConvolution + c]  = x0;
     }
-    {
+    if (tid < kStateDim) {
         const int c            = kQk + qk_head * kStateDim + tid;
         const __nv_bfloat16 s0 = init[c];
         const __nv_bfloat16 s1 = init[kConvolution + c];
         const __nv_bfloat16 s2 = init[2LL * kConvolution + c];
         const __nv_bfloat16 x0 = projected[c + static_cast<std::int64_t>(kConvolution) * batch];
-        shared_k[tid]          = causal_conv4_silu(
+        shared_k[tid] = causal_conv4_silu(
             __bfloat162float(conv_weight[c]), __bfloat162float(conv_weight[kConvolution + c]),
             __bfloat162float(conv_weight[2LL * kConvolution + c]),
             __bfloat162float(conv_weight[3LL * kConvolution + c]), __bfloat162float(s0),
@@ -258,16 +265,17 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
             av += __shfl_down_sync(0xffffffffU, av, offset);
             bv += __shfl_down_sync(0xffffffffU, bv, offset);
         }
-        __shared__ float partial_a[kNumWarps];
-        __shared__ float partial_b[kNumWarps];
+        constexpr int kWarpCount = kConvControlTileGroupWarps;
+        __shared__ float partial_a[kWarpCount];
+        __shared__ float partial_b[kWarpCount];
         if (lane == 0) {
             partial_a[warp] = av;
             partial_b[warp] = bv;
         }
         __syncthreads();
         if (warp == 0) {
-            av = lane < kNumWarps ? partial_a[lane] : 0.0F;
-            bv = lane < kNumWarps ? partial_b[lane] : 0.0F;
+            av = lane < kWarpCount ? partial_a[lane] : 0.0F;
+            bv = lane < kWarpCount ? partial_b[lane] : 0.0F;
 #pragma unroll
             for (int offset = 16; offset != 0; offset >>= 1) {
                 av += __shfl_down_sync(0xffffffffU, av, offset);
@@ -282,13 +290,13 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
             }
         }
         // The value row of this head: same per-thread read/write ownership as the qk rows.
-        {
+        if (tid < kStateDim) {
             const int c = 2 * kQk + value_head * kStateDim + tid;
             const __nv_bfloat16 s0 = init[c];
             const __nv_bfloat16 s1 = init[kConvolution + c];
             const __nv_bfloat16 s2 = init[2LL * kConvolution + c];
             const __nv_bfloat16 x0 = projected[c + static_cast<std::int64_t>(kConvolution) * batch];
-            shared_v[tid]          = causal_conv4_silu(
+            shared_v[tid] = causal_conv4_silu(
                 __bfloat162float(conv_weight[c]), __bfloat162float(conv_weight[kConvolution + c]),
                 __bfloat162float(conv_weight[2LL * kConvolution + c]),
                 __bfloat162float(conv_weight[3LL * kConvolution + c]), __bfloat162float(s0),
@@ -299,12 +307,13 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
         }
         __syncthreads();
 
-#pragma unroll
-        for (int tile = 0; tile < kTiles; ++tile) {
+        const int tile_group = threadIdx.y / kNumWarps;
+        const int warp_in_group = threadIdx.y % kNumWarps;
+        for (int tile = tile_group; tile < kTiles; tile += kTileGroups) {
             const RecurrentCoordinates coord{
-                lane, warp, batch, 0, tile, static_cast<std::uint32_t>(value_head),
+                lane, warp_in_group, batch, 0, tile, static_cast<std::uint32_t>(value_head),
                 static_cast<std::uint32_t>(qk_head),
-                static_cast<std::uint32_t>(tile * kBlockDv + warp * kDvPerWarp),
+                static_cast<std::uint32_t>(tile * kBlockDv + warp_in_group * kDvPerWarp),
                 static_cast<std::uint32_t>(lane * kQkPerLane)};
             ConvControlAccess<QkHeads, ValueHeads> access{
                 shared_q, shared_k,
@@ -685,7 +694,8 @@ void flash_next_gdn_batch_update_impl(const Tensor& input, const FlashNextGdnWei
         // One block per qk head: the block owns every conv channel its group's value heads
         // touch, so in-place state slots are safe without cross-block ordering.
         gdn_conv_control_kernel<kQkHeads, kHeads, kHidden>
-            <<<dim3(kQkHeads, batch), dim3(common::kWarpSize, kNumWarps), 0, stream>>>(
+            <<<dim3(kQkHeads, batch), dim3(common::kWarpSize, kConvControlTileGroupWarps), 0,
+               stream>>>(
                 static_cast<const __nv_bfloat16*>(input.data),
                 static_cast<const __nv_bfloat16*>(weights.a_projection.qdata),
                 static_cast<const __nv_bfloat16*>(weights.b_projection.qdata),

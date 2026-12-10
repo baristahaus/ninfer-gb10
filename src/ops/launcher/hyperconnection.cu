@@ -15,6 +15,7 @@ std::atomic<int> ninfer_mtp_phase{0};
 #include "ops/launcher/hyperconnection_math.cuh"
 
 #include <cuda_bf16.h>
+#include <cuda_fp8.h>
 #include <cuda_runtime.h>
 
 #include <cstdint>
@@ -320,108 +321,237 @@ __global__ void gate_mix_injection_decode_kernel(const __nv_bfloat16* normalized
 }
 
 // S7 L3 (status-s5b.md §1): the decode HC block in two launches, the official's
-// combine_stream_down / up_stream_mma shape. Launch A commits the branch (combine routes),
-// normalizes, publishes the injection partials, and produces the low-rank projection's
-// per-stream fp32 partials; launch B reduces them into the materialized BF16 boundary, runs the
-// up projection as gate logits, mixes block_input, and finishes the injection. The standalone
-// combine_grouped_rmsnorm and gate_mix_injection launches disappear on this route.
+// combine_stream_down / up_stream_mma shape. Both kernels keep full-width projection grids —
+// the pre-fusion decode GEMVs run 256/2048 CTAs, and a 4-CTA fused shape measured 30x slower
+// (validation F1) — so each launch carries the elementwise stages redundantly per CTA instead of
+// narrowing the grid: the elementwise working sets are tens of KB and L2-resident after the
+// first wave. Down/up weights are read as BF16 rows or row-scaled FP8 codes (the combined
+// lane's format). Thread r owns element r of each stream slice; per-thread fp32 partials reduce
+// through the warp and a shared stage; the BF16 staging points (normalized, low_rank, logits)
+// match the unfused route.
+//
+// Launch A (grid (kRank, tokens)): every CTA materializes the combined state, the four stream
+// inverse-RMS scales, and the normalized row, then CTA r produces low_rank[r] with a full-width
+// dot. CTAs 0..3 additionally commit the hyper state, publish normalized, and compute their
+// source stream's injection partials. combine_grouped_rmsnorm and the down GEMV disappear.
+//
+// Launch B (grid (kHidden, tokens)): CTA d computes the four up rows of position d (one dot per
+// stream over the rank rows), mixes block_input[d], and CTA 0 finishes the injection. The up
+// GEMV and gate_mix_injection disappear.
 
-// A: down+combine+norm (grid (kStreams, tokens), kGroupThreads threads). Thread r owns rank row r's
-// dot over this stream's normalized slice; the four stream partials are reduced in launch B.
-template <class G, bool Inject, bool Combine>
+__device__ __forceinline__ float decode_fp8_e4m3(std::uint8_t packed) {
+    __nv_fp8x2_e4m3 pair;
+    pair.__x = static_cast<std::uint16_t>(packed);
+    return static_cast<float2>(pair).x;
+}
+
+template <class G, bool Inject, bool Combine, bool Fp8Down>
 __global__ void __launch_bounds__(kGroupThreads)
     hc_combine_stream_down_decode_kernel(__nv_bfloat16* hyper, const __nv_bfloat16* block,
                                          const __nv_bfloat16* previous_injection,
                                          const __nv_bfloat16* weight,
                                          const __nv_bfloat16* injection_weight,
-                                         const __nv_bfloat16* down_weight,
+                                         const void* down_qdata, const __nv_bfloat16* down_scales,
                                          __nv_bfloat16* normalized, float* partials,
-                                         float* down_partials) {
-    const int stream        = static_cast<int>(blockIdx.x);
-    const int token         = static_cast<int>(blockIdx.y);
-    const int tid           = static_cast<int>(threadIdx.x);
-    const std::int64_t base = static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream;
-    float values[kGroupPerThread<G>];
-    float sum = 0.0F;
-    if constexpr (Combine) {
-        __nv_bfloat16 state[kGroupPerThread<G>];
-        __nv_bfloat16 branch[kGroupPerThread<G>];
+                                         __nv_bfloat16* low_rank) {
+    const int token = static_cast<int>(blockIdx.y);
+    const int row   = static_cast<int>(blockIdx.x);
+    const int tid   = static_cast<int>(threadIdx.x);
+    constexpr int kPerThread = kGroupPerThread<G>;
+    __shared__ float stream_scale_shared[kStreams];
+    // The combined state and its four per-stream inverse-RMS scales; thread t owns elements
+    // t, t + kGroupThreads, ... of each 2048-wide stream slice.
+    __nv_bfloat16 values[4 * kPerThread];
 #pragma unroll
-        for (int i = 0; i < kGroupPerThread<G>; ++i) {
-            state[i]  = hyper[base + tid + i * kGroupThreads];
-            branch[i] = block[tid + i * kGroupThreads + G::kHidden * token];
+    for (int stream = 0; stream < kStreams; ++stream) {
+        const std::int64_t state_base =
+            static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream;
+        const std::int64_t block_base = static_cast<std::int64_t>(G::kHidden) * token;
+        float sum = 0.0F;
+#pragma unroll
+        for (int i = 0; i < kPerThread; ++i) {
+            const int offset = tid + i * kGroupThreads;
+            __nv_bfloat16 value = hyper[state_base + offset];
+            if constexpr (Combine) {
+                const float logit =
+                    __bfloat162float(previous_injection[stream + kStreams * token]) * 0.25F;
+                const float branch_scale = 2.0F / (1.0F + expf(-logit));
+                value = __float2bfloat16_rn(__bfloat162float(value) +
+                                            branch_scale *
+                                                __bfloat162float(block[block_base + offset]));
+            }
+            values[stream * kPerThread + i] = value;
+            sum = fmaf(__bfloat162float(value), __bfloat162float(value), sum);
         }
-        const float logit        = __bfloat162float(previous_injection[stream + kStreams * token]) * 0.25F;
-        const float branch_scale = 2.0F / (1.0F + expf(-logit));
-#pragma unroll
-        for (int i = 0; i < kGroupPerThread<G>; ++i) {
-            const __nv_bfloat16 represented = __float2bfloat16_rn(
-                __bfloat162float(state[i]) + branch_scale * __bfloat162float(branch[i]));
-            hyper[base + tid + i * kGroupThreads] = represented;
-            values[i]                             = __bfloat162float(represented);
-            sum                                   = fmaf(values[i], values[i], sum);
+        for (int offset = 16; offset != 0; offset >>= 1) {
+            sum += __shfl_down_sync(0xffffffffU, sum, offset);
         }
-    } else {
+        __shared__ float warp_partial[kGroupThreads / 32];
+        if ((tid & 31) == 0) { warp_partial[tid >> 5] = sum; }
+        __syncthreads();
+        if (tid == 0) {
+            float total = 0.0F;
+            for (int w = 0; w < kGroupThreads / 32; ++w) { total += warp_partial[w]; }
+            stream_scale_shared[stream] = rsqrtf(total / static_cast<float>(G::kHidden) + 1.0e-6F);
+        }
+        __syncthreads();
+    }
+    // The normalized row in registers (the exact BF16 boundary the unfused GEMV reads), then
+    // CTA r's rank-row dot against it.
+    __nv_bfloat16 normalized_register[4 * kPerThread];
 #pragma unroll
-        for (int i = 0; i < kGroupPerThread<G>; ++i) {
-            values[i] = __bfloat162float(hyper[base + tid + i * kGroupThreads]);
-            sum       = fmaf(values[i], values[i], sum);
+    for (int stream = 0; stream < kStreams; ++stream) {
+        const float scale = stream_scale_shared[stream];
+        const int weight_base = G::kHidden * stream;
+#pragma unroll
+        for (int i = 0; i < kPerThread; ++i) {
+            const int offset = tid + i * kGroupThreads;
+            const float represented =
+                __bfloat162float(values[stream * kPerThread + i]) * scale *
+                (1.0F + __bfloat162float(weight[weight_base + offset]));
+            normalized_register[stream * kPerThread + i] = __float2bfloat16_rn(represented);
         }
     }
-    normalize_group<G, Inject>(values, weight, injection_weight, normalized, partials, stream,
-                               token, sum);
-    __syncthreads();
-    for (int row = tid; row < G::kRank; row += kGroupThreads) {
-        const __nv_bfloat16* weight_row = down_weight + static_cast<std::int64_t>(row) * G::kHyper +
-                                          static_cast<std::int64_t>(G::kHidden) * stream;
-        const __nv_bfloat16* normalized_row = normalized + base;
-        float acc = 0.0F;
-        for (int i = 0; i < G::kHidden; ++i) {
-            acc = fmaf(__bfloat162float(weight_row[i]), __bfloat162float(normalized_row[i]), acc);
+    float acc = 0.0F;
+    if constexpr (Fp8Down) {
+        const auto* codes =
+            static_cast<const std::uint8_t*>(down_qdata) + static_cast<std::int64_t>(row) * G::kHyper;
+#pragma unroll
+        for (int stream = 0; stream < kStreams; ++stream) {
+#pragma unroll
+            for (int i = 0; i < kPerThread; ++i) {
+                const int column = stream * G::kHidden + tid + i * kGroupThreads;
+                acc = fmaf(decode_fp8_e4m3(codes[column]),
+                           __bfloat162float(normalized_register[stream * kPerThread + i]), acc);
+            }
         }
-        down_partials[(static_cast<std::int64_t>(stream) * G::kRank + row) *
-                          down_token_stride(gridDim.y) +
-                      token] = acc;
+        acc *= __bfloat162float(__ldg(down_scales + row));
+    } else {
+        const auto* weight_row = static_cast<const __nv_bfloat16*>(down_qdata) +
+                                 static_cast<std::int64_t>(row) * G::kHyper;
+#pragma unroll
+        for (int stream = 0; stream < kStreams; ++stream) {
+#pragma unroll
+            for (int i = 0; i < kPerThread; ++i) {
+                const int column = stream * G::kHidden + tid + i * kGroupThreads;
+                acc = fmaf(__bfloat162float(weight_row[column]),
+                           __bfloat162float(normalized_register[stream * kPerThread + i]), acc);
+            }
+        }
+    }
+    __shared__ float row_partial[kGroupThreads / 32];
+    if ((tid & 31) == 0) { row_partial[tid >> 5] = acc; }
+    __syncthreads();
+    if (tid == 0) {
+        float total = 0.0F;
+        for (int w = 0; w < kGroupThreads / 32; ++w) { total += row_partial[w]; }
+        const float represented = __bfloat162float(__float2bfloat16_rn(total)) * 0.25F;
+        low_rank[row] = __float2bfloat16_rn(represented / (1.0F + expf(-represented)));
+    }
+    // CTAs 0..3 commit the hyper state, publish normalized, and compute their source stream's
+    // injection partials — work every CTA already holds in registers.
+    if (blockIdx.x < kStreams) {
+        const int stream = static_cast<int>(blockIdx.x);
+#pragma unroll
+        for (int i = 0; i < kPerThread; ++i) {
+            const int offset = tid + i * kGroupThreads;
+            hyper[static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream + offset] =
+                values[stream * kPerThread + i];
+            normalized[static_cast<std::int64_t>(G::kHyper) * token + G::kHidden * stream +
+                       offset] = normalized_register[stream * kPerThread + i];
+        }
+        if constexpr (Inject) {
+#pragma unroll
+            for (int destination = 0; destination < kStreams; ++destination) {
+                float sum = 0.0F;
+#pragma unroll
+                for (int i = 0; i < kPerThread; ++i) {
+                    const int offset = tid + i * kGroupThreads;
+                    sum = fmaf(__bfloat162float(
+                                   injection_weight[static_cast<std::int64_t>(destination) *
+                                                        G::kHyper +
+                                                    G::kHidden * stream + offset]),
+                               __bfloat162float(normalized_register[stream * kPerThread + i]),
+                               sum);
+                }
+                for (int offset = 16; offset != 0; offset >>= 1) {
+                    sum += __shfl_down_sync(0xffffffffU, sum, offset);
+                }
+                __shared__ float inject_warp[kGroupThreads / 32];
+                if ((tid & 31) == 0) { inject_warp[tid >> 5] = sum; }
+                __syncthreads();
+                if (tid == 0) {
+                    float total = 0.0F;
+                    for (int w = 0; w < kGroupThreads / 32; ++w) { total += inject_warp[w]; }
+                    partials[token * kInjectionPartialsPerToken + stream * kStreams +
+                             destination] = total;
+                }
+                __syncthreads();
+            }
+        }
     }
 }
 
-// B: up+injection (grid (kHidden / kGroupThreads, tokens)). Each thread reduces the four stream
-// partials into the BF16 low-rank boundary, produces its up row's four gate logits, and mixes
-// block_input; block 0 also finishes the injection from the normalization partials.
-template <class G, bool Inject>
+template <class G, bool Inject, bool Fp8Up>
 __global__ void __launch_bounds__(kGroupThreads)
-    hc_up_stream_mma_decode_kernel(const float* down_partials, const __nv_bfloat16* up_weight,
-                                   const __nv_bfloat16* normalized, const float* partials,
-                                   __nv_bfloat16* block_input, __nv_bfloat16* injection) {
-    const int token = static_cast<int>(blockIdx.y);
-    const int tid   = static_cast<int>(threadIdx.x);
-    __shared__ __nv_bfloat16 low_rank[G::kRank];
-    for (int row = tid; row < G::kRank; row += kGroupThreads) {
-        float acc = 0.0F;
+    hc_up_stream_mma_decode_kernel(const __nv_bfloat16* low_rank, const void* up_qdata,
+                                   const __nv_bfloat16* up_scales, const __nv_bfloat16* normalized,
+                                   const float* partials, __nv_bfloat16* block_input,
+                                   __nv_bfloat16* injection) {
+    const int token    = static_cast<int>(blockIdx.y);
+    const int position = static_cast<int>(blockIdx.x);
+    const int tid      = static_cast<int>(threadIdx.x);
+    // Thread r reduces element r of all four stream rows; the four accumulators reduce through
+    // the warp and a shared stage, then thread 0 applies the shared gate mix to this position.
+    float accumulator[kStreams] = {};
+    if constexpr (Fp8Up) {
+        const auto* codes = static_cast<const std::uint8_t*>(up_qdata);
 #pragma unroll
         for (int stream = 0; stream < kStreams; ++stream) {
-            acc += down_partials[(static_cast<std::int64_t>(stream) * G::kRank + row) *
-                                     down_token_stride(gridDim.y) +
-                                 token];
+            const auto* row_codes =
+                codes + static_cast<std::int64_t>(stream * G::kHidden + position) * G::kRank;
+            for (int r = tid; r < G::kRank; r += kGroupThreads) {
+                accumulator[stream] =
+                    fmaf(decode_fp8_e4m3(row_codes[r]), __bfloat162float(__ldg(low_rank + r)),
+                         accumulator[stream]);
+            }
         }
-        const float represented = __bfloat162float(__float2bfloat16_rn(acc)) * 0.25F;
-        low_rank[row] = __float2bfloat16_rn(represented / (1.0F + expf(-represented)));
+    } else {
+        const auto* weight_rows = static_cast<const __nv_bfloat16*>(up_qdata);
+#pragma unroll
+        for (int stream = 0; stream < kStreams; ++stream) {
+            const auto* row = weight_rows +
+                              static_cast<std::int64_t>(stream * G::kHidden + position) * G::kRank;
+            for (int r = tid; r < G::kRank; r += kGroupThreads) {
+                accumulator[stream] =
+                    fmaf(__bfloat162float(__ldg(row + r)), __bfloat162float(__ldg(low_rank + r)),
+                         accumulator[stream]);
+            }
+        }
     }
-    __syncthreads();
-    const int position = static_cast<int>(blockIdx.x) * kGroupThreads + tid;
-    float logits[kStreams];
+    __shared__ float logits_stage[kStreams][kGroupThreads / 32];
 #pragma unroll
     for (int stream = 0; stream < kStreams; ++stream) {
-        const __nv_bfloat16* row =
-            up_weight + static_cast<std::int64_t>(stream * G::kHidden + position) * G::kRank;
-        float acc = 0.0F;
-#pragma unroll
-        for (int r = 0; r < G::kRank; ++r) {
-            acc = fmaf(__bfloat162float(row[r]), __bfloat162float(low_rank[r]), acc);
+        for (int offset = 16; offset != 0; offset >>= 1) {
+            accumulator[stream] += __shfl_down_sync(0xffffffffU, accumulator[stream], offset);
         }
-        logits[stream] = acc;
+        if ((tid & 31) == 0) { logits_stage[stream][tid >> 5] = accumulator[stream]; }
     }
-    detail::hyperconnection::gate_mix_position<G>(logits, normalized, block_input, position, token);
+    __syncthreads();
+    if (tid == 0) {
+        float logits[kStreams];
+#pragma unroll
+        for (int stream = 0; stream < kStreams; ++stream) {
+            float total = 0.0F;
+            for (int w = 0; w < kGroupThreads / 32; ++w) { total += logits_stage[stream][w]; }
+            if constexpr (Fp8Up) {
+                total *= __bfloat162float(__ldg(up_scales + stream * G::kHidden + position));
+            }
+            logits[stream] = total;
+        }
+        detail::hyperconnection::gate_mix_position<G>(logits, normalized, block_input, position,
+                                                      token);
+    }
     if constexpr (Inject) {
         if (blockIdx.x == 0 && tid < kStreams) {
             detail::hyperconnection::finish_injection(partials, injection, tid, token);
@@ -689,11 +819,7 @@ std::size_t capacity_bytes_impl(std::int32_t tokens, bool with_injection) {
     const std::uint64_t partials = with_injection ? static_cast<std::uint64_t>(tokens) *
                                                         kInjectionPartialsPerToken * sizeof(float)
                                                   : 0;
-    // Headroom for the decode route's per-stream down partials (kStreams * kRank fp32 at
-    // tokens == 1); flat, so the token envelope is not inflated.
-    const std::uint64_t down_partials =
-        with_injection ? static_cast<std::uint64_t>(kStreams) * G::kRank * sizeof(float) : 0;
-    const std::uint64_t bytes = elements * sizeof(__nv_bfloat16) + partials + down_partials;
+    const std::uint64_t bytes    = elements * sizeof(__nv_bfloat16) + partials;
     if (bytes > std::numeric_limits<std::size_t>::max()) {
         throw std::overflow_error("HyperConnection workspace size overflow");
     }
@@ -715,8 +841,21 @@ static void wdump_c(const char* dd, const char* name, const void* p, std::size_t
 }
 
 // The S7 L3 decode route (status-s5b.md §1): the whole injected HC mix in two launches. Requires
-// the decode shape (tokens == 1) and BF16 contiguous down/up projections; every other route keeps
-// its existing launch structure.
+// the decode shape (tokens == 1), an injection consumer, and down/up projections that are either
+// BF16 contiguous or row-scaled FP8 (the combined lane's HC format); every other route keeps its
+// existing launch structure.
+template <class G>
+bool fused_decode_route(const Tensor& hyper, const HyperConnectionWeights& weights,
+                        const Tensor* injection) {
+    const auto supported = [](const Weight& weight) {
+        return (weight.qtype == QType::BF16 && weight.layout == QuantLayout::Contiguous) ||
+               (weight.qtype == QType::FP8_E4M3FN_ROW_BF16 &&
+                weight.layout == QuantLayout::RowScale);
+    };
+    return hyper.ne[1] == 1 && injection != nullptr && supported(weights.down) &&
+           supported(weights.up);
+}
+
 template <class G>
 void fused_decode_mix_impl(const Tensor& hyper, const __nv_bfloat16* block,
                            const __nv_bfloat16* previous_injection,
@@ -726,45 +865,52 @@ void fused_decode_mix_impl(const Tensor& hyper, const __nv_bfloat16* block,
     auto scope       = workspace.scope();
     Tensor normalized = workspace.alloc(DType::BF16, {G::kHyper, tokens});
     Tensor partials   = workspace.alloc(DType::FP32, {kInjectionPartialsPerToken, tokens});
-    Tensor down_partials = workspace.alloc(DType::FP32, {G::kStreams * G::kRank, tokens});
-    const dim3 grid(kStreams, static_cast<unsigned int>(tokens));
-    if (block != nullptr) {
-        hc_combine_stream_down_decode_kernel<G, true, true><<<grid, kGroupThreads, 0, stream>>>(
-            static_cast<__nv_bfloat16*>(hyper.data), block, previous_injection,
-            static_cast<const __nv_bfloat16*>(weights.norm.data),
-            static_cast<const __nv_bfloat16*>(weights.injection.qdata),
-            static_cast<const __nv_bfloat16*>(weights.down.qdata),
-            static_cast<__nv_bfloat16*>(normalized.data), static_cast<float*>(partials.data),
-            static_cast<float*>(down_partials.data));
-    } else {
-        hc_combine_stream_down_decode_kernel<G, true, false><<<grid, kGroupThreads, 0, stream>>>(
-            static_cast<__nv_bfloat16*>(hyper.data), nullptr, nullptr,
-            static_cast<const __nv_bfloat16*>(weights.norm.data),
-            static_cast<const __nv_bfloat16*>(weights.injection.qdata),
-            static_cast<const __nv_bfloat16*>(weights.down.qdata),
-            static_cast<__nv_bfloat16*>(normalized.data), static_cast<float*>(partials.data),
-            static_cast<float*>(down_partials.data));
-    }
-    hc_up_stream_mma_decode_kernel<G, true>
-        <<<dim3(G::kHidden / kGroupThreads, static_cast<unsigned int>(tokens)), kGroupThreads, 0,
-           stream>>>(static_cast<const float*>(down_partials.data),
-                     static_cast<const __nv_bfloat16*>(weights.up.qdata),
-                     static_cast<const __nv_bfloat16*>(normalized.data),
-                     static_cast<const float*>(partials.data),
-                     static_cast<__nv_bfloat16*>(block_input.data),
-                     static_cast<__nv_bfloat16*>(injection.data));
+    Tensor low_rank   = workspace.alloc(DType::BF16, {G::kRank, tokens});
+    const bool fp8_down = weights.down.qtype == QType::FP8_E4M3FN_ROW_BF16;
+    const bool fp8_up   = weights.up.qtype == QType::FP8_E4M3FN_ROW_BF16;
+    const dim3 grid_a(G::kRank, static_cast<unsigned int>(tokens));
+    const dim3 grid_b(G::kHidden, static_cast<unsigned int>(tokens));
+    const auto* down_qdata =
+        weights.down.qdata != nullptr ? weights.down.qdata : weights.down.payload;
+    const auto* up_qdata = weights.up.qdata != nullptr ? weights.up.qdata : weights.up.payload;
+    const auto launch_a = [&](auto fp8_down) {
+        if (block != nullptr) {
+            hc_combine_stream_down_decode_kernel<G, true, true, fp8_down>
+                <<<grid_a, kGroupThreads, 0, stream>>>(
+                    static_cast<__nv_bfloat16*>(hyper.data), block, previous_injection,
+                    static_cast<const __nv_bfloat16*>(weights.norm.data),
+                    static_cast<const __nv_bfloat16*>(weights.injection.qdata), down_qdata,
+                    static_cast<const __nv_bfloat16*>(weights.down.scales),
+                    static_cast<__nv_bfloat16*>(normalized.data),
+                    static_cast<float*>(partials.data),
+                    static_cast<__nv_bfloat16*>(low_rank.data));
+        } else {
+            hc_combine_stream_down_decode_kernel<G, true, false, fp8_down>
+                <<<grid_a, kGroupThreads, 0, stream>>>(
+                    static_cast<__nv_bfloat16*>(hyper.data), nullptr, nullptr,
+                    static_cast<const __nv_bfloat16*>(weights.norm.data),
+                    static_cast<const __nv_bfloat16*>(weights.injection.qdata), down_qdata,
+                    static_cast<const __nv_bfloat16*>(weights.down.scales),
+                    static_cast<__nv_bfloat16*>(normalized.data),
+                    static_cast<float*>(partials.data),
+                    static_cast<__nv_bfloat16*>(low_rank.data));
+        }
+    };
+    const auto launch_b = [&](auto fp8_up) {
+        hc_up_stream_mma_decode_kernel<G, true, fp8_up>
+            <<<grid_b, kGroupThreads, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(low_rank.data), up_qdata,
+                static_cast<const __nv_bfloat16*>(weights.up.scales),
+                static_cast<const __nv_bfloat16*>(normalized.data),
+                static_cast<const float*>(partials.data),
+                static_cast<__nv_bfloat16*>(block_input.data),
+                static_cast<__nv_bfloat16*>(injection.data));
+    };
+    if (fp8_down) { launch_a(std::integral_constant<bool, true>{}); }
+    else { launch_a(std::integral_constant<bool, false>{}); }
+    if (fp8_up) { launch_b(std::integral_constant<bool, true>{}); }
+    else { launch_b(std::integral_constant<bool, false>{}); }
     CUDA_CHECK(cudaGetLastError());
-}
-
-// The decode-route guard: single token, an injection consumer, and BF16 contiguous projections —
-// the only shape whose four-launch block the fusion replaces.
-template <class G>
-bool fused_decode_route(const Tensor& hyper, const HyperConnectionWeights& weights,
-                        const Tensor* injection) {
-    return hyper.ne[1] == 1 && injection != nullptr &&
-           weights.down.qtype == QType::BF16 &&
-           weights.down.layout == QuantLayout::Contiguous &&
-           weights.up.qtype == QType::BF16 && weights.up.layout == QuantLayout::Contiguous;
 }
 
 template <class G>

@@ -142,8 +142,9 @@ struct ConvControlAccess {
 
     __device__ __forceinline__ const __nv_bfloat16* value_ptr(const RecurrentCoordinates& coord,
                                                               std::int32_t token) const {
+        (void)coord;
         (void)token;
-        return shared_v - coord.state_tile * kBlockDv;
+        return shared_v;
     }
 
     __device__ __forceinline__ RawGatePair load_gate(const RecurrentCoordinates& coord,
@@ -168,10 +169,12 @@ struct ConvControlAccess {
     }
 };
 
-// One block per (value head, batch row); the block computes its gating dot and its rows' conv
-// once, then runs the packed batch-update recurrence for each state tile in sequence — the same
-// per-tile state tiles, lane layout, and transition schedule as packed_batch_kernel, without the
-// per-tile-block recomputation of the head's shared work.
+// One block per (qk head, batch row). The block owns every conv channel its group's value heads
+// touch — the qk rows once, each value head's row during that head's iteration — and every
+// channel is read and written by the same thread, so in-place state slots (source == destination,
+// the production decode path) are safe without any cross-block ordering. The gating dots are
+// computed per value head inside the same loop. The recurrence runs the exact per-tile state
+// tiles, lane layout, and transition schedule of packed_batch_kernel.
 template <int QkHeads, int ValueHeads, int Hidden>
 __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
                              2) void gdn_conv_control_kernel(
@@ -187,80 +190,40 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
     constexpr int kQk          = QkHeads * kStateDim;
     constexpr int kTiles       = kStateDim / kBlockDv;
     const int batch            = static_cast<int>(blockIdx.y);
-    const int value_head       = static_cast<int>(blockIdx.x);
+    const int qk_head          = static_cast<int>(blockIdx.x);
+    const int group            = heads.group_size();
     const int tid              = static_cast<int>(threadIdx.y) * common::kWarpSize +
                   static_cast<int>(threadIdx.x);
     const int lane             = static_cast<int>(threadIdx.x);
     const int warp             = static_cast<int>(threadIdx.y);
-    const int qk_head          = heads.qk_head(value_head);
 
-    __shared__ float shared_g;
-    __shared__ float shared_beta;
+    __shared__ float shared_g[ValueHeads / QkHeads == 0 ? 1 : ValueHeads / QkHeads];
+    __shared__ float shared_beta[ValueHeads / QkHeads == 0 ? 1 : ValueHeads / QkHeads];
     __shared__ __nv_bfloat16 shared_q[kStateDim];
     __shared__ __nv_bfloat16 shared_k[kStateDim];
     __shared__ __nv_bfloat16 shared_v[kStateDim];
 
-    // Control gating for (value_head, batch): the same two dots and BF16 boundary as
-    // project_control_gating_kernel, at this kernel's 128-thread shape.
-    float av = 0.0F;
-    float bv = 0.0F;
-    for (int k = tid; k < Hidden; k += common::kWarpSize * kNumWarps) {
-        const float x = __bfloat162float(input[k + static_cast<std::int64_t>(Hidden) * batch]);
-        av = fmaf(__bfloat162float(a_weight[value_head * Hidden + k]), x, av);
-        bv = fmaf(__bfloat162float(b_weight[value_head * Hidden + k]), x, bv);
-    }
-#pragma unroll
-    for (int offset = 16; offset != 0; offset >>= 1) {
-        av += __shfl_down_sync(0xffffffffU, av, offset);
-        bv += __shfl_down_sync(0xffffffffU, bv, offset);
-    }
-    __shared__ float partial_a[kNumWarps];
-    __shared__ float partial_b[kNumWarps];
-    if (lane == 0) {
-        partial_a[warp] = av;
-        partial_b[warp] = bv;
-    }
-    __syncthreads();
-    if (warp == 0) {
-        av = lane < kNumWarps ? partial_a[lane] : 0.0F;
-        bv = lane < kNumWarps ? partial_b[lane] : 0.0F;
-#pragma unroll
-        for (int offset = 16; offset != 0; offset >>= 1) {
-            av += __shfl_down_sync(0xffffffffU, av, offset);
-            bv += __shfl_down_sync(0xffffffffU, bv, offset);
-        }
-        if (lane == 0) {
-            const float represented_a = __bfloat162float(__float2bfloat16_rn(av));
-            const float represented_b = __bfloat162float(__float2bfloat16_rn(bv));
-            shared_g    = -expf(a_log[value_head]) * softplus(represented_a + dt_bias[value_head]);
-            shared_beta = sigmoid(represented_b);
-        }
-    }
-
-    // Causal conv4+SiLU of this block's rows, with the snapshot commit. The qk rows are computed
-    // by every tile block of the head; the value-head block matching its qk head owns their state
-    // writes, and each tile block owns its own value-channel slice.
     const __nv_bfloat16* init =
         conv_states + static_cast<std::int64_t>(source_state_slots[batch]) * conv_slot_stride;
     __nv_bfloat16* snapshot =
         conv_states + static_cast<std::int64_t>(destination_state_slots[batch]) * conv_slot_stride;
-    const int own_state = value_head == qk_head ? 1 : 0;
+
+    // The qk rows of this head: each thread reads its channel's history, convolves, stages to
+    // shared, and commits the snapshot — read and write of a channel by the same thread.
     {
-        const int c               = qk_head * kStateDim + tid;
-        const __nv_bfloat16 s0    = init[c];
-        const __nv_bfloat16 s1    = init[kConvolution + c];
-        const __nv_bfloat16 s2    = init[2LL * kConvolution + c];
-        const __nv_bfloat16 x0    = projected[c + static_cast<std::int64_t>(kConvolution) * batch];
-        shared_q[tid]             = causal_conv4_silu(
+        const int c            = qk_head * kStateDim + tid;
+        const __nv_bfloat16 s0 = init[c];
+        const __nv_bfloat16 s1 = init[kConvolution + c];
+        const __nv_bfloat16 s2 = init[2LL * kConvolution + c];
+        const __nv_bfloat16 x0 = projected[c + static_cast<std::int64_t>(kConvolution) * batch];
+        shared_q[tid]          = causal_conv4_silu(
             __bfloat162float(conv_weight[c]), __bfloat162float(conv_weight[kConvolution + c]),
             __bfloat162float(conv_weight[2LL * kConvolution + c]),
             __bfloat162float(conv_weight[3LL * kConvolution + c]), __bfloat162float(s0),
             __bfloat162float(s1), __bfloat162float(s2), __bfloat162float(x0));
-        if (own_state) {
-            snapshot[c] = s1;
-            snapshot[kConvolution + c] = s2;
-            snapshot[2LL * kConvolution + c] = x0;
-        }
+        snapshot[c]                       = s1;
+        snapshot[kConvolution + c]        = s2;
+        snapshot[2LL * kConvolution + c]  = x0;
     }
     {
         const int c            = kQk + qk_head * kStateDim + tid;
@@ -273,44 +236,90 @@ __global__ __launch_bounds__(common::kWarpSize * kNumWarps,
             __bfloat162float(conv_weight[2LL * kConvolution + c]),
             __bfloat162float(conv_weight[3LL * kConvolution + c]), __bfloat162float(s0),
             __bfloat162float(s1), __bfloat162float(s2), __bfloat162float(x0));
-        if (own_state) {
-            snapshot[c] = s1;
-            snapshot[kConvolution + c] = s2;
-            snapshot[2LL * kConvolution + c] = x0;
-        }
-    }
-    {
-        const int c            = 2 * kQk + value_head * kStateDim + tid;
-        const __nv_bfloat16 s0 = init[c];
-        const __nv_bfloat16 s1 = init[kConvolution + c];
-        const __nv_bfloat16 s2 = init[2LL * kConvolution + c];
-        const __nv_bfloat16 x0 = projected[c + static_cast<std::int64_t>(kConvolution) * batch];
-        shared_v[tid]          = causal_conv4_silu(
-            __bfloat162float(conv_weight[c]), __bfloat162float(conv_weight[kConvolution + c]),
-            __bfloat162float(conv_weight[2LL * kConvolution + c]),
-            __bfloat162float(conv_weight[3LL * kConvolution + c]), __bfloat162float(s0),
-            __bfloat162float(s1), __bfloat162float(s2), __bfloat162float(x0));
-        snapshot[c] = s1;
-        snapshot[kConvolution + c] = s2;
+        snapshot[c]                      = s1;
+        snapshot[kConvolution + c]       = s2;
         snapshot[2LL * kConvolution + c] = x0;
     }
     __syncthreads();
 
+    for (int member = 0; member < group; ++member) {
+        const int value_head = qk_head * group + member;
+        // Control gating for (value_head, batch): the same two dots and BF16 boundary as
+        // project_control_gating_kernel, at this kernel's 128-thread shape.
+        float av = 0.0F;
+        float bv = 0.0F;
+        for (int k = tid; k < Hidden; k += common::kWarpSize * kNumWarps) {
+            const float x = __bfloat162float(input[k + static_cast<std::int64_t>(Hidden) * batch]);
+            av = fmaf(__bfloat162float(a_weight[value_head * Hidden + k]), x, av);
+            bv = fmaf(__bfloat162float(b_weight[value_head * Hidden + k]), x, bv);
+        }
 #pragma unroll
-    for (int tile = 0; tile < kTiles; ++tile) {
-        ConvControlAccess<QkHeads, ValueHeads> access{
-            shared_q, shared_k,
-            shared_v, &shared_g,
-            &shared_beta, ssm_states,
-            ssm_states,   source_state_slots,
-            destination_state_slots, out,
-            heads,        state_slot_stride,
-            scale};
-        const RecurrentCoordinates coord = access.coordinates(tile);
-        __align__(16) float state[kDvPerWarp][kQkPerLane];
-        load_state_tile(state, access.state_read_base(coord), coord);
-        run_recurrent_sequence<true, OutputEffects>(state, access, coord, 1);
-        store_state_tile(state, access.state_write_base(coord), coord);
+        for (int offset = 16; offset != 0; offset >>= 1) {
+            av += __shfl_down_sync(0xffffffffU, av, offset);
+            bv += __shfl_down_sync(0xffffffffU, bv, offset);
+        }
+        __shared__ float partial_a[kNumWarps];
+        __shared__ float partial_b[kNumWarps];
+        if (lane == 0) {
+            partial_a[warp] = av;
+            partial_b[warp] = bv;
+        }
+        __syncthreads();
+        if (warp == 0) {
+            av = lane < kNumWarps ? partial_a[lane] : 0.0F;
+            bv = lane < kNumWarps ? partial_b[lane] : 0.0F;
+#pragma unroll
+            for (int offset = 16; offset != 0; offset >>= 1) {
+                av += __shfl_down_sync(0xffffffffU, av, offset);
+                bv += __shfl_down_sync(0xffffffffU, bv, offset);
+            }
+            if (lane == 0) {
+                const float represented_a = __bfloat162float(__float2bfloat16_rn(av));
+                const float represented_b = __bfloat162float(__float2bfloat16_rn(bv));
+                shared_g[member] = -expf(a_log[value_head]) *
+                                   softplus(represented_a + dt_bias[value_head]);
+                shared_beta[member] = sigmoid(represented_b);
+            }
+        }
+        // The value row of this head: same per-thread read/write ownership as the qk rows.
+        {
+            const int c = 2 * kQk + value_head * kStateDim + tid;
+            const __nv_bfloat16 s0 = init[c];
+            const __nv_bfloat16 s1 = init[kConvolution + c];
+            const __nv_bfloat16 s2 = init[2LL * kConvolution + c];
+            const __nv_bfloat16 x0 = projected[c + static_cast<std::int64_t>(kConvolution) * batch];
+            shared_v[tid]          = causal_conv4_silu(
+                __bfloat162float(conv_weight[c]), __bfloat162float(conv_weight[kConvolution + c]),
+                __bfloat162float(conv_weight[2LL * kConvolution + c]),
+                __bfloat162float(conv_weight[3LL * kConvolution + c]), __bfloat162float(s0),
+                __bfloat162float(s1), __bfloat162float(s2), __bfloat162float(x0));
+            snapshot[c]                      = s1;
+            snapshot[kConvolution + c]       = s2;
+            snapshot[2LL * kConvolution + c] = x0;
+        }
+        __syncthreads();
+
+#pragma unroll
+        for (int tile = 0; tile < kTiles; ++tile) {
+            const RecurrentCoordinates coord{
+                lane, warp, batch, 0, tile, static_cast<std::uint32_t>(value_head),
+                static_cast<std::uint32_t>(qk_head),
+                static_cast<std::uint32_t>(tile * kBlockDv + warp * kDvPerWarp),
+                static_cast<std::uint32_t>(lane * kQkPerLane)};
+            ConvControlAccess<QkHeads, ValueHeads> access{
+                shared_q, shared_k,
+                shared_v, &shared_g[member],
+                &shared_beta[member], ssm_states,
+                ssm_states,   source_state_slots,
+                destination_state_slots, out,
+                heads,        state_slot_stride,
+                scale};
+            __align__(16) float state[kDvPerWarp][kQkPerLane];
+            load_state_tile(state, access.state_read_base(coord), coord);
+            run_recurrent_sequence<true, OutputEffects>(state, access, coord, 1);
+            store_state_tile(state, access.state_write_base(coord), coord);
+        }
+        __syncthreads();
     }
 }
 
@@ -668,15 +677,15 @@ void flash_next_gdn_batch_update_impl(const Tensor& input, const FlashNextGdnWei
         weights.b_projection.layout == QuantLayout::Contiguous;
     if (bf16_gating) {
         // S7 L4: one conv_control launch replaces the gating projection, the conv snapshot, and
-        // the packed batch update. Same per-request load-then-write snapshot discipline as the
-        // batched snapshot kernels.
         Tensor recurrent_batch = recurrent.view({kDim, kHeads, 1, batch});
         const std::int64_t conv_slot_stride =
             convolution_states.nb[2] / static_cast<std::int64_t>(sizeof(__nv_bfloat16));
         const std::int64_t state_slot_stride =
             recurrent_states.nb[3] / static_cast<std::int64_t>(sizeof(float));
+        // One block per qk head: the block owns every conv channel its group's value heads
+        // touch, so in-place state slots are safe without cross-block ordering.
         gdn_conv_control_kernel<kQkHeads, kHeads, kHidden>
-            <<<dim3(kHeads, batch), dim3(common::kWarpSize, kNumWarps), 0, stream>>>(
+            <<<dim3(kQkHeads, batch), dim3(common::kWarpSize, kNumWarps), 0, stream>>>(
                 static_cast<const __nv_bfloat16*>(input.data),
                 static_cast<const __nv_bfloat16*>(weights.a_projection.qdata),
                 static_cast<const __nv_bfloat16*>(weights.b_projection.qdata),

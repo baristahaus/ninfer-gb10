@@ -461,6 +461,10 @@ int run_pending_fold(const PendingFoldCase& test, const GdnGeometry& geo) {
 // prefill route at T=1 (identical inputs, zero initial states), writing the transitioned states
 // into the selected slots. This is the path that instantiates the packed kernel per geometry.
 int run_batch_update(const GdnGeometry& geo, bool fp8) {
+    // The fused one-launch input block is instantiated for the 2048-hidden geometry only, so the
+    // 35B/FP8 case takes it and the 125B/FP8 case exercises the same weights through the unfused
+    // route (the geometry guard).
+    const bool fused      = fp8 && geo.hidden == 2048;
     const int hidden      = geo.hidden;
     constexpr int qk      = kQkHeads * kHeadDim;
     const int value       = geo.value_heads * kHeadDim;
@@ -565,7 +569,9 @@ int run_batch_update(const GdnGeometry& geo, bool fp8) {
     std::vector<double> expected(hidden, 0.0);
     expected[0]  = bf16(normalized * (1.0 / (1.0 + std::exp(-1.0))));
     int failures = verify_pointwise(std::string(geo.label) + " GDN batch update" +
-                                        (fp8 ? " (FP8 fused input block)" : ""),
+                                        (fused ? " (FP8 fused input block)"
+                                         : fp8 ? " (FP8 weights, unfused route)"
+                                               : ""),
                                     from_device_bf16(d_destination.data(), hidden), expected,
                                     {/*absolute*/ 2.0e-2, /*relative*/ 3.0e-3});
     failures += d_destination.verify_guards("Flash-Next GDN batch-update destination");

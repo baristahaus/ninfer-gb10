@@ -12,6 +12,7 @@ std::atomic<int> ninfer_mtp_phase{0};
 #include "ninfer/ops/linear.h"
 #include "ops/linear/bf16/flash_next/bf16_launch.h"
 #include "ops/linear/projection/fp8/fp8_flash_next.h"
+#include "ops/linear/projection/fp8/fp8_hc_stream.cuh"
 #include "ops/launcher/hyperconnection_math.cuh"
 
 #include <cuda_bf16.h>
@@ -575,7 +576,15 @@ std::size_t capacity_bytes_impl(std::int32_t tokens, bool with_injection) {
     const std::uint64_t partials = with_injection ? static_cast<std::uint64_t>(tokens) *
                                                         kInjectionPartialsPerToken * sizeof(float)
                                                   : 0;
-    const std::uint64_t bytes    = elements * sizeof(__nv_bfloat16) + partials;
+    // The decode block's fused schedule (launch_fp8_hc_stream_block) stages the combined
+    // residual and holds one token's four-stream partials, which are larger than the unfused
+    // decode path's gate tensor plus its 16-float partials. The fused path is instantiated at
+    // one token only; every other width keeps the unfused route.
+    const std::uint64_t fused = tokens == 1
+                                    ? static_cast<std::uint64_t>(G::kHyper) * sizeof(__nv_bfloat16) +
+                                          std::uint64_t(G::kStreams) * (G::kRank + 4) * sizeof(float)
+                                    : 0;
+    const std::uint64_t bytes    = elements * sizeof(__nv_bfloat16) + partials + fused;
     if (bytes > std::numeric_limits<std::size_t>::max()) {
         throw std::overflow_error("HyperConnection workspace size overflow");
     }
@@ -653,6 +662,18 @@ void mix_impl(const Tensor& hyper, const HyperConnectionWeights& weights,
     }
     auto scope        = workspace.scope();
     Tensor normalized = workspace.alloc(DType::BF16, {G::kHyper, tokens});
+    // The same two-launch block schedule as combine_mix, without the combine: the norm reads the
+    // state and nothing is staged back. This keeps the mix and combine routes on one kernel pair,
+    // so a block's mix output is bit-identical whichever route produced the normalized slice.
+    if constexpr (detail::flash_next::hc_stream_geometry<G>) {
+        if (tokens == 1 && weights.down.qtype == QType::FP8_E4M3FN_ROW_BF16 &&
+            weights.up.qtype == QType::FP8_E4M3FN_ROW_BF16) {
+            detail::flash_next::launch_fp8_hc_stream_block<G>(
+                hyper, nullptr, nullptr, weights.norm, weights.down, weights.up, weights.injection,
+                normalized, block_input, injection, workspace, stream);
+            return;
+        }
+    }
     const dim3 grid(kStreams, static_cast<unsigned int>(tokens));
     if (injection != nullptr) {
         Tensor partials = workspace.alloc(DType::FP32, {kInjectionPartialsPerToken, tokens});
@@ -710,6 +731,10 @@ void combine_mix_impl(Tensor& hyper, const Tensor& previous_block_output,
     validate<G>(hyper, weights, block_input, injection);
     validate_combine_inputs<G>(hyper, previous_block_output, previous_injection);
     const int tokens = hyper.ne[1];
+    // Decode takes the two-launch block schedule: combine + gated RMSNorm + down, then the
+    // programmatic-dependent up with the gate mix and the injection. FP8 down and up only; the
+    // BF16 and MXFP8 routes keep the unfused sequence. The branch sits after the diagnostic dump
+    // so NINFER_MTP_DUMP behaves as before.
     {
         static std::atomic<int> cmix_dump_n{0};
         int capt2 = 0;
@@ -750,6 +775,17 @@ void combine_mix_impl(Tensor& hyper, const Tensor& previous_block_output,
     }
     auto scope        = workspace.scope();
     Tensor normalized = workspace.alloc(DType::BF16, {G::kHyper, tokens});
+    if constexpr (detail::flash_next::hc_stream_geometry<G>) {
+        if (tokens == 1 && injection != nullptr &&
+            weights.down.qtype == QType::FP8_E4M3FN_ROW_BF16 &&
+            weights.up.qtype == QType::FP8_E4M3FN_ROW_BF16) {
+            detail::flash_next::launch_fp8_hc_stream_block<G>(
+                hyper, &previous_block_output, &previous_injection, weights.norm, weights.down,
+                weights.up, weights.injection, normalized, block_input, injection, workspace,
+                stream);
+            return;
+        }
+    }
     const dim3 grid(kStreams, static_cast<unsigned int>(tokens));
     if (injection != nullptr) {
         Tensor partials = workspace.alloc(DType::FP32, {kInjectionPartialsPerToken, tokens});

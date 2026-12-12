@@ -3,6 +3,7 @@
 #include "core/device.h"
 #include "ops/linear/kernels/fp8/fp8_flash_next_route.cuh"
 #include "ops/linear/kernels/fp8/fp8_format.h"
+#include "ops/linear/projection/fp8/fp8_hc_stream.cuh"
 #include "ops/launcher/hyperconnection_math.cuh"
 
 #include <cuda_bf16.h>
@@ -156,8 +157,82 @@ void launch_fp8_hc_up_mix(const Tensor& low_rank, const Weight& weight, const Te
         operands, Fp8NoOutput{}, epilogue, stream, Rows{});
 }
 
+template <class Hc>
+void launch_fp8_hc_stream_block(const Tensor& state, const Tensor* block, const Tensor* previous,
+                                const Tensor& gain, const Weight& down, const Weight& up,
+                                const Weight& injection, Tensor& normalized, Tensor& block_input,
+                                Tensor* next_injection, MemoryArena& workspace,
+                                cudaStream_t stream) {
+    static_assert(hc_stream_geometry<Hc>,
+                  "the two-launch HyperConnection block is instantiated for the 2048/256 "
+                  "geometry only");
+    using Partials = HcStreamPartials<Hc>;
+    constexpr int H = Hc::kHidden, K = Hc::kHyper;
+    const bool combine = block != nullptr;
+    const bool inject  = next_injection != nullptr;
+    if (state.dtype != DType::BF16 || !state.is_contiguous() || state.ne[0] != K ||
+        state.ne[1] != 1 || state.ne[2] != 1 || state.ne[3] != 1 || state.data == nullptr ||
+        gain.dtype != DType::BF16 || !gain.is_contiguous() || gain.ne[0] != K ||
+        normalized.dtype != DType::BF16 || !normalized.is_contiguous() ||
+        normalized.numel() != K || block_input.dtype != DType::BF16 ||
+        !block_input.is_contiguous() || block_input.numel() != H ||
+        (combine && (previous == nullptr || previous->dtype != DType::BF16 ||
+                     !previous->is_contiguous() || previous->numel() != Hc::kStreams)) ||
+        (block != nullptr &&
+         (block->dtype != DType::BF16 || !block->is_contiguous() || block->numel() != H)) ||
+        (inject && (next_injection->dtype != DType::BF16 || !next_injection->is_contiguous() ||
+                    next_injection->numel() != Hc::kStreams))) {
+        throw std::invalid_argument("FP8 HyperConnection stream block: invalid operands");
+    }
+    validate_fp8_weight(down, "FP8 HyperConnection stream down");
+    validate_fp8_weight(up, "FP8 HyperConnection stream up");
+    if (inject &&
+        (injection.qtype != QType::BF16 || injection.layout != QuantLayout::Contiguous ||
+         injection.n != Hc::kStreams || injection.k != K || injection.qdata == nullptr)) {
+        throw std::invalid_argument("FP8 HyperConnection stream block: invalid injection");
+    }
+    constexpr int Blocks = 170;
+    auto* partials = static_cast<float*>(
+        workspace.alloc_bytes(std::size_t(Partials::kFloats) * sizeof(float)).data);
+    auto* staged = combine
+                       ? static_cast<HcBf*>(workspace.alloc_bytes(std::size_t(K) * sizeof(HcBf)).data)
+                       : nullptr;
+    const auto* state_ptr    = static_cast<const HcBf*>(state.data);
+    const auto* block_ptr    = combine ? static_cast<const HcBf*>(block->data) : nullptr;
+    const auto* previous_ptr = previous != nullptr ? static_cast<const HcBf*>(previous->data) : nullptr;
+    const auto* gain_ptr     = static_cast<const HcBf*>(gain.data);
+    auto* normalized_ptr     = static_cast<HcBf*>(normalized.data);
+    auto* block_input_ptr    = static_cast<HcBf*>(block_input.data);
+    auto* next_ptr = inject ? static_cast<HcBf*>(next_injection->data) : nullptr;
+    const auto* down_codes = static_cast<const std::uint8_t*>(down.qdata);
+    const auto* down_scales = static_cast<const HcBf*>(down.scales);
+    const auto* up_codes    = static_cast<const std::uint8_t*>(up.qdata);
+    const auto* up_scales   = static_cast<const HcBf*>(up.scales);
+    const auto* injection_ptr = inject ? static_cast<const HcBf*>(injection.qdata) : nullptr;
+    const auto submit = [&]<bool Combine, bool Inject>() {
+        hc_combine_stream_down_kernel<Hc, Blocks, Combine, Inject><<<Blocks, 256, 0, stream>>>(
+            state_ptr, block_ptr, previous_ptr, gain_ptr, normalized_ptr, staged, down_codes,
+            injection_ptr, partials);
+        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(pdl::launch_dependent(
+            {dim3(256), dim3(256), 0, stream}, hc_up_stream_mma_kernel<Hc, Combine>, partials,
+            down_scales, up_codes, up_scales, normalized_ptr, block_input_ptr, next_ptr, staged,
+            const_cast<HcBf*>(state_ptr)));
+        CUDA_CHECK(cudaGetLastError());
+    };
+    if (combine) {
+        if (inject) return submit.template operator()<true, true>();
+        return submit.template operator()<true, false>();
+    }
+    if (inject) return submit.template operator()<false, true>();
+    submit.template operator()<false, false>();
+}
+
 // The instantiated HyperConnection geometries. A new model shape adds its Geometry here,
 // the matching launch instantiation in the launcher and the workspace sizing at its call site.
+template void launch_fp8_hc_stream_block<hyperconnection::Hc2048>(
+    const Tensor&, const Tensor*, const Tensor*, const Tensor&, const Weight&, const Weight&,
+    const Weight&, Tensor&, Tensor&, Tensor*, MemoryArena&, cudaStream_t);
 template void launch_fp8_hc_down_silu<hyperconnection::Hc2560>(const Tensor&, const Weight&,
                                                                Tensor&, cudaStream_t);
 template void launch_fp8_hc_down_silu<hyperconnection::Hc2048>(const Tensor&, const Weight&,

@@ -14,3 +14,7 @@ ninfer_add_op_test(ninfer_qsa_sparse_gqa_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_sparse_gqa.cpp"
   LIBRARIES ninfer_ops
   FORMATS bf16 int8 fp8 nvfp4 k8v4)
+
+ninfer_add_op_test(ninfer_qsa_split_merge_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_qsa_split_merge.cu"
+  LIBRARIES ninfer_ops)

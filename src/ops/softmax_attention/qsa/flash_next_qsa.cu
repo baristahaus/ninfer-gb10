@@ -24,6 +24,7 @@ extern std::atomic<int> ninfer_moe_parity_window;
 #include "ops/kernel/paged_kv_address.cuh"
 #include "ops/kv_cache/fp8_e4m3_row_codec.cuh"
 #include "ops/kv_cache/hadamard_d256.cuh"
+#include "ops/softmax_attention/qsa/split_merge.cuh"
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -1269,8 +1270,6 @@ __launch_bounds__(128, 1) __global__ void selected_attention_batched_fp8_kernel(
 }
 
 constexpr int kMaxDecodeAttentionSplits = 64;
-// The split-reduce kernel's block shape (independent of the geometry and the split block).
-constexpr int kReduceHeadsPerBlock = 4;
 
 // Match the split-K profiles used by the reference vLLM Triton kernel for this
 // target's two KV heads. In particular, four-row MTP verification uses 32
@@ -1477,60 +1476,6 @@ __global__ void selected_attention_split_fp8_kernel(
         query, key_pages, value_pages, key_scales, value_scales, indices, tables, logical_pages,
         cache_positions, valid_columns, table_rows, width, tokens, partial_maximum,
         partial_denominator, partial_numerator, num_splits);
-}
-
-template <class G>
-__global__ void reduce_selected_attention_splits_kernel(
-    const float* partial_maximum, const float* partial_denominator, const float* partial_numerator,
-    const int* valid_columns, int width, int tokens, __nv_bfloat16* output, int num_splits) {
-    const int head_group = static_cast<int>(blockIdx.x);
-    const int head       = head_group * kReduceHeadsPerBlock + (static_cast<int>(threadIdx.x) >> 5);
-    const int token      = static_cast<int>(blockIdx.y);
-    const int lane_id    = static_cast<int>(threadIdx.x) & 31;
-    const int batch_lane = token / width;
-    const int column     = token - batch_lane * width;
-    if (column >= valid_columns[batch_lane]) {
-#pragma unroll
-        for (int item = 0; item < 8; ++item) {
-            output[lane_id + 32 * item +
-                   kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)] =
-                __float2bfloat16_rn(0.0F);
-        }
-        return;
-    }
-    constexpr float kLog2E = 1.4426950408889634F;
-    float maximum          = -INFINITY;
-#pragma unroll
-    for (int split = 0; split < num_splits; ++split) {
-        const std::int64_t stats_offset =
-            head + static_cast<std::int64_t>(G::kQueryHeads) *
-                       (token + static_cast<std::int64_t>(tokens) * split);
-        maximum = fmaxf(maximum, partial_maximum[stats_offset]);
-    }
-    float denominator  = 0.0F;
-    float numerator[8] = {};
-#pragma unroll
-    for (int split = 0; split < num_splits; ++split) {
-        const std::int64_t stats_offset =
-            head + static_cast<std::int64_t>(G::kQueryHeads) *
-                       (token + static_cast<std::int64_t>(tokens) * split);
-        const float split_denominator = partial_denominator[stats_offset];
-        if (split_denominator == 0.0F) { continue; }
-        const float scale =
-            exp2_approx(__fmaf_rn(partial_maximum[stats_offset], kLog2E, -maximum * kLog2E));
-        denominator += split_denominator * scale;
-        const std::int64_t numerator_base = kHeadDim * stats_offset;
-#pragma unroll
-        for (int item = 0; item < 8; ++item) {
-            numerator[item] += partial_numerator[numerator_base + lane_id + 32 * item] * scale;
-        }
-    }
-#pragma unroll
-    for (int item = 0; item < 8; ++item) {
-        output[lane_id + 32 * item +
-               kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)] =
-            __float2bfloat16_rn(numerator[item] / denominator);
-    }
 }
 
 } // namespace
@@ -1966,13 +1911,12 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
                 std::fprintf(stderr, "[qsa-split] num_splits=%d tokens=%d\n", num_splits, tokens);
             }
         }
-        reduce_selected_attention_splits_kernel<G>
-            <<<dim3(G::kQueryHeads / kReduceHeadsPerBlock, tokens), kReduceHeadsPerBlock * 32, 0,
-               stream>>>(static_cast<const float*>(partial_maximum.data),
-                         static_cast<const float*>(partial_denominator.data),
-                         static_cast<const float*>(partial_numerator.data),
-                         static_cast<const int*>(valid_columns.data), width, tokens,
-                         static_cast<__nv_bfloat16*>(attention.data), num_splits);
+        launch_merge_selected_attention_splits<G>(
+            static_cast<const float*>(partial_maximum.data),
+            static_cast<const float*>(partial_denominator.data),
+            static_cast<const float*>(partial_numerator.data),
+            static_cast<const int*>(valid_columns.data), width, tokens,
+            static_cast<__nv_bfloat16*>(attention.data), num_splits, stream);
     };
     const bool within_budget = envelope.max_visible_keys <= kOutputWidth;
     // Within the selection budget every causally visible key is selected, so index scoring and
@@ -2135,13 +2079,12 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
                              static_cast<float*>(partial_denominator.data),
                              static_cast<float*>(partial_numerator.data),
                              static_cast<__nv_bfloat16*>(attention.data));
-            reduce_selected_attention_splits_kernel<G>
-                <<<dim3(G::kQueryHeads / kReduceHeadsPerBlock, tokens), kReduceHeadsPerBlock * 32,
-                   0, stream>>>(static_cast<const float*>(partial_maximum.data),
-                                static_cast<const float*>(partial_denominator.data),
-                                static_cast<const float*>(partial_numerator.data),
-                                static_cast<const int*>(valid_columns.data), width, tokens,
-                                static_cast<__nv_bfloat16*>(attention.data), num_splits);
+            launch_merge_selected_attention_splits<G>(
+                static_cast<const float*>(partial_maximum.data),
+                static_cast<const float*>(partial_denominator.data),
+                static_cast<const float*>(partial_numerator.data),
+                static_cast<const int*>(valid_columns.data), width, tokens,
+                static_cast<__nv_bfloat16*>(attention.data), num_splits, stream);
         } else {
             dispatch_batched(dim3(tokens, G::kKvHeads), static_cast<const int*>(indices.data), 1,
                              nullptr, nullptr, nullptr,

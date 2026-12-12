@@ -258,9 +258,13 @@ void launch(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertRoute
             Tensor& destination, const Plan& plan, const Storage& s, CudaExecutionView execution) {
     const auto stream = execution.stream();
     if (subset.kind != ExpertSubsetKind::None && plan.vector) {
-        nvfp4::launch_vector(x, experts, routes, subset, shared != nullptr, mode, destination, s,
+        // The FP32 Vector shared algorithm is the one the vector path can fold
+        // into the routed gate/down launches; any other plan keeps the separate
+        // shared kernels (which consume routed_sum).
+        const bool fused = shared && plan.shared_algorithm == SharedAlgorithm::Vector;
+        nvfp4::launch_vector(x, experts, routes, subset, shared, fused, mode, destination, s,
                              execution);
-        if (!shared) { return; }
+        if (!shared || fused) { return; }
     } else if (subset.kind != ExpertSubsetKind::None) {
         const int assignments = x.ne[1] * kTopK;
         const auto* ids       = static_cast<const int*>(routes.ids.data);

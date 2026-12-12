@@ -9,6 +9,7 @@
 // (ops::topk_softmax_route), which already has an h2048_e256_k8 instantiation,
 // and passes the resulting ids/coefficients plus the shared gate.
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/output.cuh"
+#include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/shared.h"
 #include "ops/common/cuda/mma.cuh"
 #include "ops/common/cuda/pipeline.cuh"
 #include "ops/common/cuda/reduce.cuh"
@@ -18,16 +19,6 @@
 namespace ninfer::ops::detail::moe_cuda::block_scaled::h2048_i512_e256_k8 {
 namespace {
 using namespace common;
-
-struct Q8Matrix {
-    const std::int8_t* codes;
-    const __half* scales;
-
-    __device__ __forceinline__ float scale(int row, int k, int K) const {
-        return __half2float(scales[std::int64_t(row) * (K / Q8RowSplitStorage::kGroupK) + k /
-                                                            Q8RowSplitStorage::kGroupK]);
-    }
-};
 
 // One warp produces one output row of the shared activation (gate) or one row
 // of the shared contribution (down). Used for short batches, where the whole

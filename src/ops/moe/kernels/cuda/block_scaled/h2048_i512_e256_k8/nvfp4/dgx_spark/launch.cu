@@ -206,19 +206,42 @@ void launch_experts(const Tensor& x, const CudaSwiGLUExperts& experts, const Exp
 }
 
 void launch_vector(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertRoutes& routes,
-                   ExpertSubset subset, bool shared, MoeEpilogue mode, Tensor& destination,
-                   const Storage& s, CudaExecutionView execution) {
+                   ExpertSubset subset, const ScaledSwiGLUTerm* shared, bool fused,
+                   MoeEpilogue mode, Tensor& destination, const Storage& s,
+                   CudaExecutionView execution) {
     const auto stream        = execution.stream();
     const auto* ids          = static_cast<const int*>(routes.ids.data);
     const auto* mask         = static_cast<const int*>(subset.mask.data);
     const auto* coefficients = static_cast<const float*>(routes.coefficients.data);
-    nvfp4_vector_gate<<<dim3(kIntermediate / 4, x.ne[1] * kTopK), 128, 0, stream>>>(
+    if (shared && fused) {
+        const SharedQ8 sh{
+            {static_cast<const std::int8_t*>(shared->weights.gate_up.weight.qdata),
+             static_cast<const __half*>(shared->weights.gate_up.weight.scales)},
+            {static_cast<const std::int8_t*>(shared->weights.down.weight.qdata),
+             static_cast<const __half*>(shared->weights.down.weight.scales)},
+            static_cast<float*>(s.shared_activation),
+            static_cast<const float*>(shared->coefficients.data)};
+        nvfp4_vector_gate<SharedQ8><<<dim3(kIntermediate / 4, x.ne[1] * kTopK), 128, 0, stream>>>(
+            static_cast<const __nv_bfloat16*>(x.data), experts.bank.gate_up, ids, subset.kind,
+            mask, s.vector_activation, sh);
+        CUDA_CHECK(cudaGetLastError());
+        with_output(destination, mode, [&](auto output) {
+            nvfp4_vector_down<8, 2, decltype(output), SharedQ8>
+                <<<dim3(kHidden / 8, x.ne[1]), 2 * 32, 0, stream>>>(
+                    s.vector_activation, experts.bank.down, ids, coefficients, subset.kind, mask,
+                    output, sh);
+            CUDA_CHECK(cudaGetLastError());
+        });
+        return;
+    }
+    nvfp4_vector_gate<NoShared><<<dim3(kIntermediate / 4, x.ne[1] * kTopK), 128, 0, stream>>>(
         static_cast<const __nv_bfloat16*>(x.data), experts.bank.gate_up, ids, subset.kind, mask,
-        s.vector_activation);
+        s.vector_activation, NoShared{});
     CUDA_CHECK(cudaGetLastError());
     const auto down = [&](auto output) {
         nvfp4_vector_down<8, 2><<<dim3(kHidden / 8, x.ne[1]), 2 * 32, 0, stream>>>(
-            s.vector_activation, experts.bank.down, ids, coefficients, subset.kind, mask, output);
+            s.vector_activation, experts.bank.down, ids, coefficients, subset.kind, mask, output,
+            NoShared{});
         CUDA_CHECK(cudaGetLastError());
     };
     if (shared) {

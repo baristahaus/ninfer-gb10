@@ -2,12 +2,15 @@
 
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/nvfp4/launch.h"
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/output.cuh"
+#include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/shared.h"
 #include "ops/common/cuda/mma.cuh"
 #include "ops/common/cuda/reduce.cuh"
 #include "ops/common/cuda/pipeline.cuh"
 #include "ops/common/cuda/memory.cuh"
 #include "ops/common/numeric/math.cuh"
 #include "ops/common/quant/nvfp4.cuh"
+
+#include <type_traits>
 
 namespace ninfer::ops::detail::moe_cuda::block_scaled::h2048_i512_e256_k8::nvfp4 {
 using common::load_vec;
@@ -363,14 +366,53 @@ __device__ __forceinline__ void expand_group(Matrix weight, int row, int group, 
     }
 }
 
+struct NoShared {};
+
+// The shared gate rides on the route-0 blocks of the routed gate grid: one
+// shared row per warp, exactly the row mapping of shared_vector_gate. The
+// shared accumulation order (per-lane serial FP32, then warp reduction) and
+// the FP32 activation materialization are unchanged from the standalone
+// kernel; only the launch is folded in.
+template <class Shared = NoShared>
 __global__ void nvfp4_vector_gate(const __nv_bfloat16* x, ExpertMatrixDeviceView bank,
                                   const int* ids, ExpertSubsetKind kind, const int* mask,
-                                  float* activation) {
+                                  float* activation, Shared shared = {}) {
+    constexpr bool has_shared = !std::is_same_v<Shared, NoShared>;
     const int assignment = blockIdx.y, expert = ids[assignment];
+    const int token = assignment / kTopK;
+    const int row = blockIdx.x * 4 + (threadIdx.x >> 5), lane = threadIdx.x & 31;
+    const auto* input = x + std::int64_t(token) * kHidden;
+    if constexpr (has_shared) {
+        if (assignment % kTopK == 0) {
+            const auto* sgate = shared.gate_up.codes + std::int64_t(row) * kHidden;
+            const auto* sup   = sgate + std::int64_t(kIntermediate) * kHidden;
+            float ssum = 0, sproduct = 0;
+            for (int k = lane * 8; k < kHidden; k += 32 * 8) {
+                const float gs = shared.gate_up.scale(row, k, kHidden);
+                const float us = shared.gate_up.scale(row + kIntermediate, k, kHidden);
+                const auto xv = load_vec<uint4>(input + k);
+                const auto gc = load_vec<uint2>(sgate + k);
+                const auto uc = load_vec<uint2>(sup + k);
+                const std::int8_t* g = reinterpret_cast<const std::int8_t*>(&gc);
+                const std::int8_t* u = reinterpret_cast<const std::int8_t*>(&uc);
+                const unsigned* words = reinterpret_cast<const unsigned*>(&xv);
+#pragma unroll
+                for (int pair = 0; pair < 4; ++pair) {
+                    const auto value = bf16x2_bits_to_float2(words[pair]);
+                    ssum     = fmaf(static_cast<float>(g[pair * 2]) * gs, value.x, ssum);
+                    ssum     = fmaf(static_cast<float>(g[pair * 2 + 1]) * gs, value.y, ssum);
+                    sproduct = fmaf(static_cast<float>(u[pair * 2]) * us, value.x, sproduct);
+                    sproduct = fmaf(static_cast<float>(u[pair * 2 + 1]) * us, value.y, sproduct);
+                }
+            }
+            ssum     = warp_reduce_sum(ssum);
+            sproduct = warp_reduce_sum(sproduct);
+            if (!lane)
+                shared.activation[std::int64_t(token) * kIntermediate + row] = silu(ssum) * sproduct;
+        }
+    }
     if (!includes(kind, mask, expert)) { return; }
     const auto weight = resolve(bank, expert);
-    const int row = blockIdx.x * 4 + (threadIdx.x >> 5), lane = threadIdx.x & 31;
-    const auto* input = x + std::int64_t(assignment / kTopK) * kHidden;
     float gate = 0, up = 0;
 #pragma unroll
     for (int group = lane; group < kHidden / 16; group += 32) {
@@ -394,11 +436,21 @@ __global__ void nvfp4_vector_gate(const __nv_bfloat16* x, ExpertMatrixDeviceView
     if (!lane) { activation[std::int64_t(assignment) * kIntermediate + row] = silu(gate) * up; }
 }
 
-template <int Rows, int Warps = kTopK, class Output>
+// The shared down contribution is distributed over the routed warps: each
+// warp walks the shared rows assigned to it in FP32, after its routed
+// accumulation. No extra warps are added, so the routed occupancy is
+// unchanged; the shared tail is tiny next to the routed per-route work. The
+// Q8 dot is vectorized (eight consecutive codes per lane) to cut the scalar
+// loop's load/scale count; the FP32 activation and output boundaries are
+// unchanged. The final store is initial + routed + beta*shared, the same
+// expression and order as the separate shared_vector_down launch.
+template <int Rows, int Warps = kTopK, class Output, class Shared = NoShared>
 __global__ void nvfp4_vector_down(const float* activation, ExpertMatrixDeviceView bank,
                                   const int* ids, const float* coefficients, ExpertSubsetKind kind,
-                                  const int* mask, Output output) {
+                                  const int* mask, Output output, Shared shared = {}) {
+    constexpr bool has_shared = !std::is_same_v<Shared, NoShared>;
     __shared__ float values[Warps][Rows];
+    __shared__ float shared_values[has_shared ? Rows : 1];
     const int token = blockIdx.y, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
     float total[Rows] = {};
     // Share route slots across a small warp set before the CTA reduction.
@@ -429,13 +481,42 @@ __global__ void nvfp4_vector_down(const float* activation, ExpertMatrixDeviceVie
 #pragma unroll
         for (int r = 0; r < Rows; ++r) values[warp][r] = total[r];
     }
+    if constexpr (has_shared) {
+        for (int r = warp; r < Rows; r += Warps) {
+            const int row = blockIdx.x * Rows + r;
+            const auto* w = shared.down.codes + std::int64_t(row) * kIntermediate;
+            const auto* a = shared.activation + std::int64_t(token) * kIntermediate;
+            float sum     = 0;
+            // One lane covers eight consecutive Q8 codes and their FP32
+            // activations; the 32-element group scale is constant over them.
+            for (int base = 0; base < kIntermediate; base += 32 * 8) {
+                const int k = base + lane * 8;
+                const float scale = shared.down.scale(row, k, kIntermediate);
+                const auto codes  = load_vec<uint2>(w + k);
+                const auto* c     = reinterpret_cast<const std::int8_t*>(&codes);
+                const auto a0     = load_vec<float4>(a + k);
+                const auto a1     = load_vec<float4>(a + k + 4);
+                const float av[8] = {a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w};
+#pragma unroll
+                for (int i = 0; i < 8; ++i)
+                    sum = fmaf(static_cast<float>(c[i]) * scale, av[i], sum);
+            }
+            sum = warp_reduce_sum(sum);
+            if (!lane) shared_values[r] = sum;
+        }
+    }
     __syncthreads();
     if (threadIdx.x < Rows) {
         float result = 0;
 #pragma unroll
         for (int j = 0; j < Warps; ++j) result += values[j][threadIdx.x];
         const int i = token * kHidden + blockIdx.x * Rows + threadIdx.x;
-        output.store(i, output.initial(i) + result);
+        if constexpr (has_shared) {
+            output.store(i, output.initial(i) + result +
+                                 shared.beta[token] * shared_values[threadIdx.x]);
+        } else {
+            output.store(i, output.initial(i) + result);
+        }
     }
 }
 

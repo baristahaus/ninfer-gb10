@@ -37,6 +37,48 @@ void store_bf16(DeviceBuffer& storage, std::size_t element, float value) {
     storage.copy_from_host(&bits, sizeof(bits), element * sizeof(bits));
 }
 
+// The canonical row-scaled FP8 object (codes at 0, the BF16 scale plane at the 256-aligned
+// offset) with unit row scales and every code zero except the listed exact 1.0 (E4M3 0x38)
+// entries. On the fixture's one-hot input the represented projection is exactly the BF16
+// fixture's, so the closed-form expectation is unchanged.
+DeviceBuffer fp8_unit_rows(int rows, int columns, const std::vector<std::pair<int, int>>& ones) {
+    const std::size_t code_bytes = static_cast<std::size_t>(rows) * columns;
+    const std::size_t scale_off  = (code_bytes + 255U) / 256U * 256U;
+    DeviceBuffer storage(ninfer::test::cuda_environment().context.device(),
+                         scale_off + static_cast<std::size_t>(rows) * 2);
+    storage.fill();
+    for (const auto& [row, column] : ones) {
+        const std::uint8_t code = 0x38U;
+        storage.copy_from_host(&code, 1, static_cast<std::size_t>(row) * columns + column);
+    }
+    std::vector<std::uint16_t> scales(rows, f32_to_bf16(1.0F));
+    storage.copy_from_host(scales.data(), scales.size() * 2, scale_off);
+    return storage;
+}
+
+Weight fp8_row_weight(const DeviceBuffer& storage, int rows, int columns) {
+    const std::size_t code_bytes = static_cast<std::size_t>(rows) * columns;
+    const std::size_t scale_off  = (code_bytes + 255U) / 256U * 256U;
+    Weight out{};
+    out.device        = storage.device();
+    out.payload       = storage.data();
+    out.qdata         = storage.data();
+    out.scales        = static_cast<const std::uint8_t*>(storage.data()) + scale_off;
+    out.payload_bytes = storage.size();
+    out.qtype         = QType::FP8_E4M3FN_ROW_BF16;
+    out.layout        = QuantLayout::RowScale;
+    out.scale_dtype   = DType::BF16;
+    out.n = out.shape[0] = out.padded_shape[0] = rows;
+    out.k = out.shape[1] = out.padded_shape[1] = columns;
+    out.group_size                             = static_cast<std::uint32_t>(columns);
+    out.group                                  = columns;
+    out.ndim                                   = 2;
+    out.scale_ne[0]                            = rows;
+    out.scale_nb[0]                            = 2;
+    out.scale_nb[1] = out.scale_nb[2] = out.scale_nb[3] = static_cast<std::int64_t>(rows) * 2;
+    return out;
+}
+
 // The two registered head geometries: the Flash-Next 125B block and its Qwen4-35B-A3B sibling.
 // Both keep 16 key heads of 128; they differ in value heads (48 vs 32) and therefore in the
 // convolution width (2*2048 + value_heads*128).
@@ -418,7 +460,7 @@ int run_pending_fold(const PendingFoldCase& test, const GdnGeometry& geo) {
 // The decode route: the packed one-token batch update must produce the same block result as the
 // prefill route at T=1 (identical inputs, zero initial states), writing the transitioned states
 // into the selected slots. This is the path that instantiates the packed kernel per geometry.
-int run_batch_update(const GdnGeometry& geo) {
+int run_batch_update(const GdnGeometry& geo, bool fp8) {
     const int hidden      = geo.hidden;
     constexpr int qk      = kQkHeads * kHeadDim;
     const int value       = geo.value_heads * kHeadDim;
@@ -435,13 +477,16 @@ int run_batch_update(const GdnGeometry& geo) {
     DeviceBuffer d_input  = to_device_bf16(input);
     DeviceBuffer d_a      = matrix(geo.value_heads, hidden);
     DeviceBuffer d_b      = matrix(geo.value_heads, hidden);
-    DeviceBuffer d_qkv    = matrix(convolution, hidden);
-    DeviceBuffer d_z      = matrix(value, hidden);
+    DeviceBuffer d_qkv    = fp8 ? fp8_unit_rows(convolution, hidden, {{0, 0}, {qk, 0}, {2 * qk, 0}})
+                                : matrix(convolution, hidden);
+    DeviceBuffer d_z      = fp8 ? fp8_unit_rows(value, hidden, {{0, 0}}) : matrix(value, hidden);
     DeviceBuffer d_output = matrix(hidden, value);
-    store_bf16(d_qkv, 0, 1.0F);
-    store_bf16(d_qkv, static_cast<std::size_t>(qk) * hidden, 1.0F);
-    store_bf16(d_qkv, static_cast<std::size_t>(2 * qk) * hidden, 1.0F);
-    store_bf16(d_z, 0, 1.0F);
+    if (!fp8) {
+        store_bf16(d_qkv, 0, 1.0F);
+        store_bf16(d_qkv, static_cast<std::size_t>(qk) * hidden, 1.0F);
+        store_bf16(d_qkv, static_cast<std::size_t>(2 * qk) * hidden, 1.0F);
+        store_bf16(d_z, 0, 1.0F);
+    }
     store_bf16(d_output, 0, 1.0F);
 
     DeviceBuffer d_a_log(ninfer::test::cuda_environment().context.device(),
@@ -482,11 +527,12 @@ int run_batch_update(const GdnGeometry& geo) {
                                DType::BF16, {convolution, 4}),
         .a_projection = bf16_weight(d_a, geo.value_heads, hidden),
         .b_projection = bf16_weight(d_b, geo.value_heads, hidden),
-        .query_key_value = bf16_weight(d_qkv, convolution, hidden),
-        .output_gate     = bf16_weight(d_z, value, hidden),
-        .norm            = Tensor(d_norm.data(), ninfer::test::cuda_environment().context.device(),
-                                  DType::BF16, {128}),
-        .output          = bf16_weight(d_output, hidden, value),
+        .query_key_value = fp8 ? fp8_row_weight(d_qkv, convolution, hidden)
+                               : bf16_weight(d_qkv, convolution, hidden),
+        .output_gate = fp8 ? fp8_row_weight(d_z, value, hidden) : bf16_weight(d_z, value, hidden),
+        .norm        = Tensor(d_norm.data(), ninfer::test::cuda_environment().context.device(),
+                              DType::BF16, {128}),
+        .output      = bf16_weight(d_output, hidden, value),
     };
     Tensor input_tensor(d_input.data(), ninfer::test::cuda_environment().context.device(),
                         DType::BF16, {hidden, 1});
@@ -518,7 +564,8 @@ int run_batch_update(const GdnGeometry& geo) {
     const double normalized = recurrent / std::sqrt(recurrent * recurrent / 128.0 + 1.0e-6);
     std::vector<double> expected(hidden, 0.0);
     expected[0]  = bf16(normalized * (1.0 / (1.0 + std::exp(-1.0))));
-    int failures = verify_pointwise(std::string(geo.label) + " GDN batch update",
+    int failures = verify_pointwise(std::string(geo.label) + " GDN batch update" +
+                                        (fp8 ? " (FP8 fused input block)" : ""),
                                     from_device_bf16(d_destination.data(), hidden), expected,
                                     {/*absolute*/ 2.0e-2, /*relative*/ 3.0e-3});
     failures += d_destination.verify_guards("Flash-Next GDN batch-update destination");
@@ -539,8 +586,12 @@ int main() {
         // pending fold (which pins the 16/32 record path against fold-then-record).
         for (const GdnGeometry* geo : {&kGeometry125B, &kGeometry35B}) {
             failures += run(*geo);
-            failures += run_batch_update(*geo);
+            failures += run_batch_update(*geo, false);
         }
+        // The row-scaled FP8 route: the 35B geometry takes the fused one-launch input block, the
+        // 125B keeps its unfused route. Both must reproduce the closed-form block value.
+        failures += run_batch_update(kGeometry35B, true);
+        failures += run_batch_update(kGeometry125B, true);
         // Pending entries in a different order from the verify rows; extents 2, 4, 0 and 1; a
         // verify row (slot 3) whose entry folds nothing and one (slot 4) with no entry.
         const PendingFoldCase mixed{.width          = 4,

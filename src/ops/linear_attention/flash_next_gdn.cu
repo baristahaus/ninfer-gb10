@@ -12,6 +12,7 @@
 #include "ops/common/math.cuh"
 #include "ops/linear/common/weight_validation.h"
 #include "ops/linear/kernels/fp8/fp8_format.h"
+#include "ops/linear_attention/flash_next_gdn_conv.cuh"
 #include "ops/linear_attention/gated_delta_net/launch.h"
 
 #include <cuda_bf16.h>
@@ -217,6 +218,23 @@ __global__ void conv_replay_record_kernel(const __nv_bfloat16* input, const __nv
     }
 }
 
+// The a/b control rows are read as raw BF16 by the fused control projection; any other storage
+// (the native MXFP8 recipe) routes through the generic linear dispatch.
+inline bool bf16_control_rows(const FlashNextGdnWeights& weights) {
+    return weights.a_projection.qtype == QType::BF16 &&
+           weights.a_projection.layout == QuantLayout::Contiguous &&
+           weights.b_projection.qtype == QType::BF16 &&
+           weights.b_projection.layout == QuantLayout::Contiguous;
+}
+
+// The fused input block reads the activation row and the two control rows with 16-byte vector
+// loads, so those pointers must be 16-byte aligned. The artifact's weights are 256-aligned; this
+// states the requirement at the op entry, as the unfused route's linear() does for its own
+// operands.
+inline bool aligned16(const void* pointer) {
+    return pointer != nullptr && (reinterpret_cast<std::uintptr_t>(pointer) & 15U) == 0;
+}
+
 // The control-gating projection for the decode-specialized paths. The fused kernel reads the
 // a/b projections as raw BF16 rows; a non-BF16 storage (the native MXFP8 recipe) routes through
 // the generic linear dispatch, which decodes the stored format exactly.
@@ -226,10 +244,7 @@ void project_control_gating(const Tensor& input, const FlashNextGdnWeights& weig
                             Bf16GemmContext* bf16_gemm) {
     constexpr int kHidden = Shape::kHidden;
     constexpr int kHeads  = Shape::kHeads;
-    if (weights.a_projection.qtype == QType::BF16 &&
-        weights.a_projection.layout == QuantLayout::Contiguous &&
-        weights.b_projection.qtype == QType::BF16 &&
-        weights.b_projection.layout == QuantLayout::Contiguous) {
+    if (bf16_control_rows(weights)) {
         project_control_gating_kernel<Shape>
             <<<dim3(kHeads, static_cast<unsigned int>(rows)), 256, 0, stream>>>(
                 static_cast<const __nv_bfloat16*>(input.data),
@@ -406,21 +421,65 @@ void flash_next_gdn_batch_update_impl(const Tensor& input, const FlashNextGdnWei
                     recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}),
                     recurrent_states.slice(3, 0, 1).view({kDim, kDim, kHeads}), destination);
 
-    auto scope  = workspace.scope();
-    Tensor g    = workspace.alloc(DType::FP32, {kHeads, batch});
-    Tensor beta = workspace.alloc(DType::FP32, {kHeads, batch});
-    project_control_gating<Shape>(input, weights, g, beta, batch, workspace, stream, nullptr);
-
-    Tensor projected = workspace.alloc(DType::BF16, {kConvolution, batch});
+    auto scope       = workspace.scope();
+    Tensor g         = workspace.alloc(DType::FP32, {kHeads, batch});
+    Tensor beta      = workspace.alloc(DType::FP32, {kHeads, batch});
     Tensor z         = workspace.alloc(DType::BF16, {kValue, batch});
-    linear(input, weights.query_key_value, projected, stream);
-    linear(input, weights.output_gate, z, stream);
-    Tensor convolved          = workspace.alloc(DType::BF16, {kConvolution, batch});
-    Tensor convolution_weight = weights.convolution;
-    Tensor projected_batch    = projected.view({kConvolution, 1, batch});
-    Tensor convolved_batch    = convolved.view({kConvolution, 1, batch});
-    causal_conv1d_silu_snapshot(projected_batch, convolution_weight, convolution_states, Tensor{},
-                                source_slots, destination_slots, convolved_batch, stream);
+    Tensor convolved = workspace.alloc(DType::BF16, {kConvolution, batch});
+    // The fused one-launch decode input block (the reference's conv_control schedule). It fires
+    // only on the one-token row-scaled-FP8 route with BF16 a/b control rows: the BF16-dense
+    // quality lane keeps the unfused trio, and the 125B leaf keeps its current route.
+    bool fused = false;
+    if constexpr (detail::flash_next_gdn::gdn_conv_control_geometry<Shape>) {
+        if (batch == 1 && detail::fp8_row_weight(weights.query_key_value) &&
+            detail::fp8_row_weight(weights.output_gate) && bf16_control_rows(weights)) {
+            // The unfused route validates the same two FP8 objects inside linear(); the fused
+            // kernel reads their code and scale planes directly, so the plane geometry and the
+            // vector-load alignment are validated here, before the one launch (a malformed
+            // operand throws instead of being read).
+            (void)detail::validate_fp8_weight(weights.query_key_value,
+                                              "flash_next_gdn: invalid qkv projection");
+            (void)detail::validate_fp8_weight(weights.output_gate,
+                                              "flash_next_gdn: invalid output gate");
+            if (!aligned16(input.data) || !aligned16(weights.a_projection.qdata) ||
+                !aligned16(weights.b_projection.qdata)) {
+                throw std::invalid_argument(
+                    "flash_next_gdn: fused input block operands must be 16-byte aligned");
+            }
+            const detail::flash_next_gdn::GdnConvControlRows control{
+                static_cast<const __nv_bfloat16*>(weights.a_projection.qdata),
+                static_cast<const __nv_bfloat16*>(weights.b_projection.qdata),
+                static_cast<const float*>(weights.a_log.data),
+                static_cast<const float*>(weights.dt_bias.data),
+                static_cast<float*>(g.data),
+                static_cast<float*>(beta.data)};
+            const detail::flash_next_gdn::GdnConvControlWindow window{
+                static_cast<__nv_bfloat16*>(convolution_states.data),
+                static_cast<const std::int32_t*>(source_slots.data),
+                static_cast<const std::int32_t*>(destination_slots.data),
+                convolution_states.nb[2] / static_cast<std::int64_t>(sizeof(__nv_bfloat16)),
+                static_cast<const __nv_bfloat16*>(weights.convolution.data)};
+            detail::flash_next_gdn::launch_gdn_conv_control<Shape>(
+                static_cast<const __nv_bfloat16*>(input.data),
+                detail::fp8_a16_operands(input, weights.query_key_value),
+                detail::fp8_a16_operands(input, weights.output_gate), control, window,
+                static_cast<__nv_bfloat16*>(convolved.data), static_cast<__nv_bfloat16*>(z.data),
+                stream);
+            fused = true;
+        }
+    }
+    if (!fused) {
+        project_control_gating<Shape>(input, weights, g, beta, batch, workspace, stream, nullptr);
+        Tensor projected = workspace.alloc(DType::BF16, {kConvolution, batch});
+        linear(input, weights.query_key_value, projected, stream);
+        linear(input, weights.output_gate, z, stream);
+        Tensor convolution_weight = weights.convolution;
+        Tensor projected_batch    = projected.view({kConvolution, 1, batch});
+        Tensor convolved_batch    = convolved.view({kConvolution, 1, batch});
+        causal_conv1d_silu_snapshot(projected_batch, convolution_weight, convolution_states,
+                                    Tensor{}, source_slots, destination_slots, convolved_batch,
+                                    stream);
+    }
     Tensor recurrent       = workspace.alloc(DType::BF16, {kValue, batch});
     Tensor g_batch         = g.view({kHeads, 1, batch});
     Tensor beta_batch      = beta.view({kHeads, 1, batch});

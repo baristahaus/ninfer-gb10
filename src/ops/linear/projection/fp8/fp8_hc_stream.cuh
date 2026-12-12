@@ -253,6 +253,11 @@ __global__ __launch_bounds__(256) void hc_up_stream_mma_kernel(
     constexpr int Streams = Hc::kStreams;
     static_assert(R == 4 * 64, "the up mainloop splits the rank into four 64-wide parts");
     const int tid = static_cast<int>(threadIdx.x), warp = tid / 32, lane = tid % 32;
+    // The stage-3 GDN input block is this kernel's dependent: it reads the block input this
+    // kernel publishes, and its first weight slice is x-independent, so the trigger at entry lets
+    // its grid dispatch and preamble hide behind this projection. The reference does not open
+    // this edge (its GDN block has no PDL); the dependent waits before it reads anything of ours.
+    if (tid == 0) pdl::trigger_dependents();
     const int tile = warp / 4, part = warp % 4;
     const int feature   = blockIdx.x * 8;
     const int local_row = tile * 16 + lane / 2;

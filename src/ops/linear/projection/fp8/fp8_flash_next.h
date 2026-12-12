@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/arena.h"
 #include "core/tensor.h"
 #include "core/weight.h"
 #include "ops/launcher/hyperconnection_math.cuh"
@@ -22,6 +23,21 @@ template <class Hc>
 void launch_fp8_hc_up_mix(const Tensor& low_rank, const Weight& weight, const Tensor& normalized,
                           const Tensor* injection_partials, Tensor& block_input, Tensor* injection,
                           cudaStream_t stream);
+// The HyperConnection T=1 two-launch block schedule: one launch combines the previous block
+// into the state and computes the gated RMSNorm and the down projection's partials (when
+// `block` is given), and one programmatic-dependent launch stages the up weights, finishes the
+// up projection, the gate mix and the injection. Only the 2048/256 geometry is instantiated.
+// The state is read but never written by the first launch; the combined residual is staged and
+// copied into `state` by the second launch, after its dependency wait.
+template <class Hc>
+void launch_fp8_hc_stream_block(const Tensor& state, const Tensor* block, const Tensor* previous,
+                                const Tensor& gain, const Weight& down, const Weight& up,
+                                const Weight& injection, Tensor& normalized, Tensor& block_input,
+                                Tensor* next_injection, MemoryArena& workspace,
+                                cudaStream_t stream);
+extern template void launch_fp8_hc_stream_block<hyperconnection::Hc2048>(
+    const Tensor&, const Tensor*, const Tensor*, const Tensor&, const Weight&, const Weight&,
+    const Weight&, Tensor&, Tensor&, Tensor*, MemoryArena&, cudaStream_t);
 
 // Instantiated geometries; the launcher dispatches an operand pair onto one of these.
 extern template void launch_fp8_hc_down_silu<hyperconnection::Hc2560>(const Tensor&, const Weight&,

@@ -1269,8 +1269,15 @@ __launch_bounds__(128, 1) __global__ void selected_attention_batched_fp8_kernel(
 }
 
 constexpr int kMaxDecodeAttentionSplits = 64;
-// The split-reduce kernel's block shape (independent of the geometry and the split block).
-constexpr int kReduceHeadsPerBlock = 4;
+// The split-reduce kernel's block shape (independent of the geometry and the split block): one
+// 128-thread block per (head, token) pair, so four warps each cover a quarter of the head width
+// with two output elements per lane. The earlier 4-heads-per-block shape left the grid at
+// `kQueryHeads / 4` blocks (four blocks, 2.4 % of the SM count at decode) and was latency-bound.
+constexpr int kReduceWarps        = 4;
+constexpr int kReduceWarpDims     = kHeadDim / kReduceWarps;
+constexpr int kReduceItemsPerLane = kReduceWarpDims / 32;
+static_assert(kReduceWarpDims * kReduceWarps == kHeadDim);
+static_assert(kReduceItemsPerLane * 32 == kReduceWarpDims);
 
 // Match the split-K profiles used by the reference vLLM Triton kernel for this
 // target's two KV heads. In particular, four-row MTP verification uses 32
@@ -1483,16 +1490,17 @@ template <class G>
 __global__ void reduce_selected_attention_splits_kernel(
     const float* partial_maximum, const float* partial_denominator, const float* partial_numerator,
     const int* valid_columns, int width, int tokens, __nv_bfloat16* output, int num_splits) {
-    const int head_group = static_cast<int>(blockIdx.x);
-    const int head       = head_group * kReduceHeadsPerBlock + (static_cast<int>(threadIdx.x) >> 5);
+    const int head       = static_cast<int>(blockIdx.x);
     const int token      = static_cast<int>(blockIdx.y);
     const int lane_id    = static_cast<int>(threadIdx.x) & 31;
+    const int warp       = static_cast<int>(threadIdx.x) >> 5;
+    const int dim_base   = warp * kReduceWarpDims + lane_id;
     const int batch_lane = token / width;
     const int column     = token - batch_lane * width;
     if (column >= valid_columns[batch_lane]) {
 #pragma unroll
-        for (int item = 0; item < 8; ++item) {
-            output[lane_id + 32 * item +
+        for (int item = 0; item < kReduceItemsPerLane; ++item) {
+            output[dim_base + 32 * item +
                    kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)] =
                 __float2bfloat16_rn(0.0F);
         }
@@ -1507,27 +1515,31 @@ __global__ void reduce_selected_attention_splits_kernel(
                        (token + static_cast<std::int64_t>(tokens) * split);
         maximum = fmaxf(maximum, partial_maximum[stats_offset]);
     }
-    float denominator  = 0.0F;
-    float numerator[8] = {};
+    float denominator                    = 0.0F;
+    float numerator[kReduceItemsPerLane] = {};
 #pragma unroll
     for (int split = 0; split < num_splits; ++split) {
         const std::int64_t stats_offset =
             head + static_cast<std::int64_t>(G::kQueryHeads) *
                        (token + static_cast<std::int64_t>(tokens) * split);
         const float split_denominator = partial_denominator[stats_offset];
-        if (split_denominator == 0.0F) { continue; }
+        // An empty split contributes exactly zero. Scaling it to zero instead of branching keeps
+        // the numerator loads pipelined; the per-element serial split order is unchanged, so the
+        // output is bit-identical to the branching form.
         const float scale =
-            exp2_approx(__fmaf_rn(partial_maximum[stats_offset], kLog2E, -maximum * kLog2E));
+            split_denominator == 0.0F
+                ? 0.0F
+                : exp2_approx(__fmaf_rn(partial_maximum[stats_offset], kLog2E, -maximum * kLog2E));
         denominator += split_denominator * scale;
         const std::int64_t numerator_base = kHeadDim * stats_offset;
 #pragma unroll
-        for (int item = 0; item < 8; ++item) {
-            numerator[item] += partial_numerator[numerator_base + lane_id + 32 * item] * scale;
+        for (int item = 0; item < kReduceItemsPerLane; ++item) {
+            numerator[item] += partial_numerator[numerator_base + dim_base + 32 * item] * scale;
         }
     }
 #pragma unroll
-    for (int item = 0; item < 8; ++item) {
-        output[lane_id + 32 * item +
+    for (int item = 0; item < kReduceItemsPerLane; ++item) {
+        output[dim_base + 32 * item +
                kHeadDim * (head + static_cast<std::int64_t>(G::kQueryHeads) * token)] =
             __float2bfloat16_rn(numerator[item] / denominator);
     }
@@ -1967,12 +1979,12 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
             }
         }
         reduce_selected_attention_splits_kernel<G>
-            <<<dim3(G::kQueryHeads / kReduceHeadsPerBlock, tokens), kReduceHeadsPerBlock * 32, 0,
-               stream>>>(static_cast<const float*>(partial_maximum.data),
-                         static_cast<const float*>(partial_denominator.data),
-                         static_cast<const float*>(partial_numerator.data),
-                         static_cast<const int*>(valid_columns.data), width, tokens,
-                         static_cast<__nv_bfloat16*>(attention.data), num_splits);
+            <<<dim3(G::kQueryHeads, tokens), kReduceWarps * 32, 0, stream>>>(
+                static_cast<const float*>(partial_maximum.data),
+                static_cast<const float*>(partial_denominator.data),
+                static_cast<const float*>(partial_numerator.data),
+                static_cast<const int*>(valid_columns.data), width, tokens,
+                static_cast<__nv_bfloat16*>(attention.data), num_splits);
     };
     const bool within_budget = envelope.max_visible_keys <= kOutputWidth;
     // Within the selection budget every causally visible key is selected, so index scoring and
@@ -2136,12 +2148,12 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
                              static_cast<float*>(partial_numerator.data),
                              static_cast<__nv_bfloat16*>(attention.data));
             reduce_selected_attention_splits_kernel<G>
-                <<<dim3(G::kQueryHeads / kReduceHeadsPerBlock, tokens), kReduceHeadsPerBlock * 32,
-                   0, stream>>>(static_cast<const float*>(partial_maximum.data),
-                                static_cast<const float*>(partial_denominator.data),
-                                static_cast<const float*>(partial_numerator.data),
-                                static_cast<const int*>(valid_columns.data), width, tokens,
-                                static_cast<__nv_bfloat16*>(attention.data), num_splits);
+                <<<dim3(G::kQueryHeads, tokens), kReduceWarps * 32, 0, stream>>>(
+                    static_cast<const float*>(partial_maximum.data),
+                    static_cast<const float*>(partial_denominator.data),
+                    static_cast<const float*>(partial_numerator.data),
+                    static_cast<const int*>(valid_columns.data), width, tokens,
+                    static_cast<__nv_bfloat16*>(attention.data), num_splits);
         } else {
             dispatch_batched(dim3(tokens, G::kKvHeads), static_cast<const int*>(indices.data), 1,
                              nullptr, nullptr, nullptr,

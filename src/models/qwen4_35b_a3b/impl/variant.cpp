@@ -211,10 +211,13 @@ void Variant::gdn_norm_control_projection(const Tensor& residual, const Tensor& 
 }
 
 namespace {
-// The MoE contribution into `destination`. The Op's AddResidual epilogue adds the destination's
-// incoming value, so a zeroed destination is the plain-overwrite contract both call sites use
-// (the same trick the pre-cutover `sparse_moe` route used). Routing, the top-k order, the
-// softmax and the shared gate all live inside the fused Op now (`ops::moe`, scope §5 S2).
+// The MoE contribution into `destination`. Both call sites want a plain overwrite (the
+// destination's incoming value is never part of the result), so the Op's Write epilogue is the
+// contract: it stores the full output and reads no old destination. The earlier shape zeroed the
+// destination with a 4 KB `cudaMemsetAsync` before every layer and then used AddResidual; on the
+// decode graph that memset was a side-stream node with two cross-stream dependencies per layer.
+// Routing, the top-k order, the softmax and the shared gate all live inside the fused Op now
+// (`ops::moe`, scope §5 S2).
 void moe_into(const Tensor& hidden, const Variant::PostMixerWeights& weights, Tensor& destination,
               MemoryArena& workspace, CudaExecutionView execution) {
     // The Op takes its scratch from the arena's current cursor and requires that cursor to be
@@ -222,9 +225,8 @@ void moe_into(const Tensor& hidden, const Variant::PostMixerWeights& weights, Te
     // an allocation at the arena's default 256 alignment always ends on a 256 boundary. The
     // per-phase scratch term reserves this pad (`post_mixer_workspace_capacity_bytes`).
     (void)workspace.alloc_bytes(256);
-    CUDA_CHECK(cudaMemsetAsync(destination.data, 0, destination.bytes(), execution.stream()));
     ops::topk_softmax_swiglu_moe(hidden, weights.profile, weights.weights, ops::ExpertSubset{},
-                                 ops::MoeEpilogue::AddResidual, destination, workspace, execution);
+                                 ops::MoeEpilogue::Write, destination, workspace, execution);
 }
 } // namespace
 
@@ -330,7 +332,7 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
                                                .top_k   = TextConfig::moe_top_k},
             .shared = shared};
         return ops::topk_softmax_swiglu_moe_workspace_capacity_bytes(
-            profile, ops::ExpertSubsetKind::All, ops::MoeEpilogue::AddResidual, first, last);
+            profile, ops::ExpertSubsetKind::All, ops::MoeEpilogue::Write, first, last);
     };
     const auto row_split = [&](QType gate_up, QType down) {
         return ops::SwiGLUProfile{.hidden         = TextConfig::hidden,

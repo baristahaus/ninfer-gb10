@@ -3,6 +3,7 @@
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/nvfp4/launch.h"
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/output.cuh"
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/shared.h"
+#include "core/pdl.cuh"
 #include "ops/common/cuda/mma.cuh"
 #include "ops/common/cuda/reduce.cuh"
 #include "ops/common/cuda/pipeline.cuh"
@@ -378,10 +379,14 @@ __global__ void nvfp4_vector_gate(const __nv_bfloat16* x, ExpertMatrixDeviceView
                                   const int* ids, ExpertSubsetKind kind, const int* mask,
                                   float* activation, Shared shared = {}) {
     constexpr bool has_shared = !std::is_same_v<Shared, NoShared>;
-    const int assignment = blockIdx.y, expert = ids[assignment];
-    const int token = assignment / kTopK;
+    const int assignment      = blockIdx.y;
+    const int token           = assignment / kTopK;
     const int row = blockIdx.x * 4 + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     const auto* input = x + std::int64_t(token) * kHidden;
+    // The select is this launch's producer and the down launch is its dependent. Triggering at
+    // entry lets the down grid dispatch behind this kernel; the down waits on this grid's
+    // completion before it reads the activation below.
+    if (!threadIdx.x) { pdl::trigger_dependents(); }
     if constexpr (has_shared) {
         if (assignment % kTopK == 0) {
             const auto* sgate = shared.gate_up.codes + std::int64_t(row) * kHidden;
@@ -411,6 +416,13 @@ __global__ void nvfp4_vector_gate(const __nv_bfloat16* x, ExpertMatrixDeviceView
                 shared.activation[std::int64_t(token) * kIntermediate + row] = silu(ssum) * sproduct;
         }
     }
+    // The shared row above and the input addresses are independent of the route ids, so they run
+    // behind the select. One gpu-scope acquire per CTA, carried to every thread by the barrier
+    // (the stage-2/3 form), then the first route-dependent read.
+    cudaGridDependencySynchronize();
+    if (!threadIdx.x) { __threadfence(); }
+    __syncthreads();
+    const int expert = ids[assignment];
     if (!includes(kind, mask, expert)) { return; }
     const auto weight = resolve(bank, expert);
     float gate = 0, up = 0;
@@ -452,6 +464,12 @@ __global__ void nvfp4_vector_down(const float* activation, ExpertMatrixDeviceVie
     __shared__ float values[Warps][Rows];
     __shared__ float shared_values[has_shared ? Rows : 1];
     const int token = blockIdx.y, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    // The gate is this launch's producer: its activation and the route ids are both read below.
+    // The acquire is one gpu-scope fence per CTA carried by the barrier (the stage-2/3 form);
+    // the ids come from the select two grids back, so the gate's completion also orders them.
+    cudaGridDependencySynchronize();
+    if (!threadIdx.x) { __threadfence(); }
+    __syncthreads();
     float total[Rows] = {};
     // Share route slots across a small warp set before the CTA reduction.
     for (int route = warp; route < kTopK; route += Warps) {

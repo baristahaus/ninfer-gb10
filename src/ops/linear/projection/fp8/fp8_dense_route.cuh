@@ -24,7 +24,10 @@ constexpr int sliced_k_warps() {
     return 2;
 }
 
-template <class Geometry, class GemvSchedule>
+// `Pdl` makes the decode route (T <= 8, the sliced-K MMA) a programmatic dependent of the
+// previous kernel on the stream. Only callers with no data dependency on that predecessor use
+// it: the QSA projection set overlaps the mutually independent key/value/index projections.
+template <class Geometry, class GemvSchedule, bool Pdl = false>
 void launch_dense_a16(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     constexpr int K = Geometry::kInputRows;
     static_assert(K % 64 == 0, "the Flash-Next FP8 route needs whole 64-column K tiles");
@@ -36,8 +39,9 @@ void launch_dense_a16(const Tensor& x, const Weight& weight, Tensor& out, cudaSt
     const int tokens = x.ne[1];
     if (tokens <= 8) {
         return launch_fp8_a16_sliced_k_mma<
-            Fp8ScheduleInstance<Fp8SlicedInstance<8, kWideWarps, 2>, K>>(
-            operands, output, LinearIdentityEpilogue{}, stream);
+            Fp8ScheduleInstance<Fp8SlicedInstance<8, kWideWarps, 2>, K>, LinearBf16Output,
+            LinearIdentityEpilogue, Fp8IdentityRows, Pdl>(operands, output,
+                                                          LinearIdentityEpilogue{}, stream);
     }
     if (tokens <= 16) {
         return launch_fp8_a16_sliced_k_mma<

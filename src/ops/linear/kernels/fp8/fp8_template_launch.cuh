@@ -5,6 +5,7 @@
 #include "ops/linear/common/epilogue.cuh"
 
 #include "core/device.h"
+#include "core/pdl.cuh"
 #include "ops/linear/kernels/fp8/fp8_a16_gemv.cuh"
 #include "ops/linear/kernels/fp8/fp8_a16_simt.cuh"
 #include "ops/linear/kernels/fp8/fp8_a16_mma.cuh"
@@ -13,15 +14,28 @@
 #include "ops/linear/kernels/fp8/fp8_a8_tma_mma.cuh"
 
 namespace ninfer::ops::detail {
-template <class Schedule, class Output, class Epilogue, class Rows = Fp8IdentityRows>
+// `Pdl` launches the kernel as a programmatic dependent of the previous kernel on the stream.
+// The caller is responsible for the data dependency: a dependent that reads the previous
+// kernel's output must acquire it inside its body; the QSA projection set uses this only for
+// mutually independent projections that share the activation.
+template <class Schedule, class Output, class Epilogue, class Rows = Fp8IdentityRows,
+          bool Pdl = false>
 void launch_fp8_a16_gemv(const Fp8A16Operands& p, Output output, Epilogue epilogue,
                          cudaStream_t stream, Rows rows = {}) {
     validate_fp8_operands<Schedule>(p);
     if (p.tokens != 1 || p.rows % Schedule::kBlockRows || p.k % (32 * Schedule::kValuesPerLane))
         throw std::invalid_argument("FP8 GEMV requires T=1 and complete row/K tiles");
-    fp8_a16_gemv_kernel<Schedule><<<p.rows / Schedule::kBlockRows, Schedule::kThreads, 0, stream>>>(
-        p.x, p.codes, p.scales, output, epilogue, rows, p.rows, p.k);
-    CUDA_CHECK(cudaGetLastError());
+    if constexpr (Pdl) {
+        CUDA_CHECK(pdl::launch_dependent(
+            {dim3(p.rows / Schedule::kBlockRows), dim3(Schedule::kThreads), 0, stream},
+            fp8_a16_gemv_kernel<Schedule, Output, Epilogue, Rows>, p.x, p.codes, p.scales, output,
+            epilogue, rows, p.rows, p.k));
+    } else {
+        fp8_a16_gemv_kernel<Schedule>
+            <<<p.rows / Schedule::kBlockRows, Schedule::kThreads, 0, stream>>>(
+                p.x, p.codes, p.scales, output, epilogue, rows, p.rows, p.k);
+        CUDA_CHECK(cudaGetLastError());
+    }
 }
 
 // GEMV for K values that are a whole number of lane packs but not of warp phases (the
@@ -82,7 +96,8 @@ void launch_fp8_a16_mma(const Fp8A16Operands& p, Output output, Epilogue epilogu
     });
 }
 
-template <class Schedule, class Output, class Epilogue, class Rows = Fp8IdentityRows>
+template <class Schedule, class Output, class Epilogue, class Rows = Fp8IdentityRows,
+          bool Pdl = false>
 void launch_fp8_a16_sliced_k_mma(const Fp8A16Operands& p, Output output, Epilogue epilogue,
                                  cudaStream_t stream, Rows rows = {}) {
     validate_fp8_operands<Schedule>(p);
@@ -104,8 +119,14 @@ void launch_fp8_a16_sliced_k_mma(const Fp8A16Operands& p, Output output, Epilogu
     const int bytes       = common::prepare_shared<Schedule::kSharedBytes, kernel>();
     common::for_each_token_slice(p.tokens, capacity, [&](int offset, int count) {
         const dim3 grid(p.rows / Schedule::kBlockRows, common::div_up(count, capacity));
-        kernel<<<grid, Schedule::kThreads, bytes, stream>>>(p, output, epilogue, rows, offset);
-        CUDA_CHECK(cudaGetLastError());
+        if constexpr (Pdl) {
+            CUDA_CHECK(pdl::launch_dependent(
+                {grid, dim3(Schedule::kThreads), static_cast<std::size_t>(bytes), stream}, kernel,
+                p, output, epilogue, rows, offset));
+        } else {
+            kernel<<<grid, Schedule::kThreads, bytes, stream>>>(p, output, epilogue, rows, offset);
+            CUDA_CHECK(cudaGetLastError());
+        }
     });
 }
 

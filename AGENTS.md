@@ -123,7 +123,8 @@ intermediate artifacts are excluded unless requested or themselves the deliverab
 ## Current product contract
 
 NInfer is a from-scratch C++/CUDA inference engine for maximum single-GPU performance on
-Qwen3.5 Dense/MoE and the fixed Qwen3.8 Flash-Next 125B-A6B architecture. V3 artifacts supply
+Qwen3.5 Dense/MoE, the fixed Qwen3.8 Flash-Next 125B-A6B architecture, and the
+Qwen4-35B-A3B variant of the Flash-Next family. V3 artifacts supply
 model configuration, encoded objects, logical bindings, Uses and selected component resources.
 Text, image/video Vision, MTP, prefix reuse, CLI,
 OpenAI/Anthropic serving and measurement share the public `.ninfer` Engine route. The Qwen3.5
@@ -158,12 +159,13 @@ validation host; it holds a `dgx_spark` build tree and local artifact copies.
 The **27B class** (Qwen 3.5/3.6/3.8 27B only) is the fully-hot baseline: its in-memory
 capability on RTX 5090-class hardware — weights, KV, state slots, concurrency, CUDA Graph
 decode, prefix reuse — must not regress, and it is the validation baseline for all strategy
-work. The **MoE class** (Qwen 3.6 35B-A3B fully hot today, Qwen 3.8 Flash-Next 125B-A6B, and
-future MoEs) is the tiering-aligned class. **Qwen 4.0/4.x** is the anticipated family:
-readiness is architectural (one shared core with family math modules, per the strategy's
-reframing). An experimental `src/models/qwen4_exp` family exists at master; the registry selects
-it as `Qwen4ExpForCausalLM` / `qwen4_exp_text`, and it is an experiment rather than a declared
-product family.
+work. The **MoE class** (Qwen 3.6 35B-A3B fully hot today, Qwen 3.8 Flash-Next 125B-A6B,
+Qwen4-35B-A3B, and future MoEs) is the tiering-aligned class. **Qwen 4.0/4.x** is the family
+being brought up on the shared Flash-Next runtime: Qwen4-35B-A3B is a Variant extension of
+`qwen3_8_flash_next` and serves, and the 27B dense and 122B+ MoE peers are anticipated. An
+experimental `src/models/qwen4_exp` family also exists at master; the registry selects it as
+`Qwen4ExpForCausalLM` / `qwen4_exp_text`, and it remains an experiment rather than a product
+route.
 
 The ratified strategy is `docs/maintainer/2026-10-12-fork-strategy.md`. Its packages (tiering,
 the family convergence, EXL3/Trellis, telemetry, multi-GPU phase gates) execute with task-level
@@ -273,6 +275,16 @@ them, but must update the corresponding active authorities and affected implemen
   runtime types; it does not own a copied Program, Text/Vision/speculative schedule, workspace
   composition, state transaction, or graph-capture algorithm. Leaf Ops remain implemented under
   `src/ops`.
+- `src/models/qwen4_35b_a3b` owns its fixed configuration, storage profile, v3 binder, `LoadedModel`,
+  populated family model-view values and private leaf payloads, diagnostics, graph frontier values,
+  and its post-mixer route. The post-mixer is the general `ops::moe` Op on the
+  `h2048_i512_e256_k8` NVFP4 family; the former tiered `sparse_moe` route is gone and the 35B has
+  no EXL3 route. Its decode-side fused Ops — the h2048 NVFP4 chain with the shared expert fused
+  into the routed gate/down, the two-launch FP8 HyperConnection block, and the fused GDN
+  `conv_control` input block — remain implemented under `src/ops` and are guarded by artifact
+  format and geometry. The package aliases and instantiates the Flash-Next family runtime types;
+  it does not own a copied Program, Text/Vision/speculative schedule, workspace composition, state
+  transaction, or graph-capture algorithm.
 - `src/runtime` owns common contracts, generated-token transaction/publication policy, and the
   public Engine PIMPL. It does not own model mathematics or target state.
 - `src/media/decode` consumes already-owned bytes. URL/path/data acquisition belongs to

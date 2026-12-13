@@ -406,6 +406,30 @@ cmake --build build/rtx5090-dev -j --target ninfer_rmsnorm_bench
 ./build/rtx5090-dev/bench/ninfer_rmsnorm_bench --kind hidden27 --tokens 128 --profile
 ```
 
+## HyperConnection gated-residual Op benchmark
+
+`ninfer_gated_residual_bench` measures the public HyperConnection Ops at their model geometry:
+`--op expand-norm|grouped-rmsnorm|combine|combine-norm|add-norm|combine-then-norm|add-then-norm|block-mix|final-mix`,
+`--tokens T[,T...]` or `--sweep START:END[:STEP]`, `--batch B`, and `--alias disjoint|inplace`
+for the combine forms. The mix Ops accept `--geometry 2560x320` (the 125B leaf, the default) or
+`--geometry 2048x256` (Qwen4-35B-A3B); the norm and combine forms are instantiated for the 125B
+geometry only. `streams=4` and `M=tokens*batch` are fixed by the Op contract. `--condition-us N`
+keeps an optional GPU-activity prelude outside the timed interval.
+
+The mix fixture is BF16, so this benchmark measures the BF16 mix route at both geometries. The
+one-token FP8 two-launch HyperConnection block is a production schedule inside the same public
+Op; it is measured by whole-inference captures, not by this benchmark.
+
+```bash
+cmake --build build/rtx5090-dev -j --target ninfer_gated_residual_bench
+./build/rtx5090-dev/bench/ninfer_gated_residual_bench \
+  --op block-mix --geometry 2048x256 --tokens 1,2,4,8,16 --cache cold --warmup 10 --repeat 61
+./build/rtx5090-dev/bench/ninfer_gated_residual_bench \
+  --op combine-norm --tokens 1,2,4,8 --alias inplace --cache cold
+./build/rtx5090-dev/bench/ninfer_gated_residual_bench \
+  --op final-mix --geometry 2560x320 --tokens 1,2,4,8 --execution graph --cache both
+```
+
 ## GDN control-projection Op benchmark
 
 `ninfer_gdn_gating_proj_bench` measures the complete public `gdn_norm_gating_proj` (`--op norm`,
@@ -949,6 +973,65 @@ route, candidate, grid, block, or launch-count fields.
 once, so it is a distribution-aware useful-traffic lower bound rather than measured DRAM traffic.
 Its peak percentage uses the device's theoretical DDR bandwidth. `logical_tflops` counts the
 router plus eight routed and one shared gate/up and down matrix products.
+
+## Block-scaled MoE Op benchmark
+
+`ninfer_moe_block_scaled_bench` measures the public `ops::topk_softmax_swiglu_moe` (complete),
+`ops::topk_softmax_route`, and `ops::routed_swiglu` (routed, or routed-shared with the shared
+term) on the registered block-scaled MoE geometries. `--shape h2560` is the 125B leaf (BF16
+shared term, `--format nvfp4|fp8`); `--shape h2048` is the Qwen4-35B-A3B leaf, whose shared
+expert is the Q8 group-32 row-split FFN the loader builds, and it accepts `--format nvfp4` only.
+`--operation routed|routed-shared|complete|route|shared` selects the Op, and `--shared-intermediate N`
+overrides the shape's shared width. At `h2048` and fewer than 8 tokens the `routed-shared` and
+`complete` rows run the fused shared-expert kernels (the shared gate rides the routed gate grid
+and the shared down folds into the routed down epilogue); `complete` adds the router and select
+launches.
+
+CUDA Graph replay is the default and the timed body is one public Op call; each cold sample
+flushes 256 MiB before the timed interval. The CSV columns are shape, format, operation,
+distribution, shared_intermediate, M, unique, cache, median/p95/min µs, workspace MiB,
+useful_TFLOPs, and `unique_weight_GBps`.
+
+`unique_weight_GBps` counts each selected expert's encoded weights once, plus the router and the
+shared term. **The shared term is currently counted as `6*H*shared_intermediate` bytes, but the
+shared expert is `3*H*shared_intermediate` (gate/up `2*H*I` plus down `H*I`), so the printed
+`complete` and `routed-shared` rates are about 16-18% high.** Use the `routed` row (no shared
+term) for a weight-bandwidth claim, or divide the shared term out. The S3 h2048 gate line used
+the routed row, the op whose bytes are all expert weights; do not compare the printed
+`complete`/`routed-shared` columns against a weight-bandwidth floor.
+
+Recorded `h2048` NVFP4, `independent`, T=1, cold, `unique_weight_GBps` (2026-12-10):
+
+| Operation | Median µs | Printed GB/s | Corrected GB/s |
+|---|---|---|---|
+| routed | 14.336 | 987.4 | 987.4 |
+| routed-shared | 26.624 | 768.0 | 657.2 |
+| complete | 30.720 | 699.9 | 603.9 |
+
+The routed row's recorded token sweep was 987.4 (T=1), 1193.1 (T=8), 1370.2 (T=128) and 1019.3
+(T=2048) GB/s, reproduced within 0.7% by a re-run of the same tree. A later session on the same
+tree read 865.7 GB/s at T=1 cold and 1167.2 warm, so quote the session with any absolute GB/s;
+the ratios hold. The 2560 suite and the h2048 oracle are separate test targets, not benchmark
+rows.
+
+The other two fused decode schedules — the GDN `conv_control` input block and the one-token
+HyperConnection pair — sit inside `flash_next_gdn_batch_update` and the HyperConnection Op, and
+no Op benchmark target calls those entry points. Their isolated measurements were probe programs
+during the port, and their production effect is measured in whole-inference captures. This
+benchmark owns the MoE chain's fused rows (`routed-shared`, `complete`).
+
+```bash
+cmake --build build/rtx5090-dev --parallel --target ninfer_moe_block_scaled_bench
+./build/rtx5090-dev/bench/ninfer_moe_block_scaled_bench \
+  --shape h2048 --format nvfp4 --distribution independent \
+  --operation routed --tokens 1,8,128,2048 --cache both --warmup 3 --repeat 10
+./build/rtx5090-dev/bench/ninfer_moe_block_scaled_bench \
+  --shape h2048 --format nvfp4 --operation routed-shared --tokens 1 --cache cold
+./build/rtx5090-dev/bench/ninfer_moe_block_scaled_bench \
+  --shape h2560 --format nvfp4 --operation complete --tokens 1,8,128 --cache both
+./build/rtx5090-dev/bench/ninfer_moe_block_scaled_bench \
+  --shape h2048 --format nvfp4 --operation shared --tokens 1,2,4
+```
 
 ## Q8 context K/V LinearPair benchmark
 

@@ -44,6 +44,10 @@ __global__ void router_vector(const __nv_bfloat16* x, const __nv_bfloat16* weigh
                               MoeExecutionHints hints) {
     __shared__ float partial[8];
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    // The select launch is a programmatic dependent of this router: its grid can dispatch while
+    // this kernel streams the control rows. The trigger only enables scheduling; the consumer's
+    // cudaGridDependencySynchronize still blocks on this grid's completion.
+    if (!threadIdx.x) { pdl::trigger_dependents(); }
     const auto* row = weights + std::int64_t(blockIdx.x) * Shape::hidden;
     float sum       = 0;
 #pragma unroll
@@ -105,8 +109,10 @@ __global__ void select_routes(const float* scores, int* ids, float* alpha, float
     __shared__ float reduced[Shape::control_rows], selected[Shape::top_k];
     const int token = blockIdx.x, tid = threadIdx.x;
     if (!tid && programmatic) { pdl::trigger_dependents(); }
+    // Every path that reads the router's scores acquires first; the trigger above is what lets
+    // the following gate/up launch dispatch behind this kernel.
+    if (programmatic) { pdl::wait_for_dependencies(); }
     if constexpr (Partial) {
-        if (programmatic) { pdl::wait_for_dependencies(); }
         for (int row = tid; row < Shape::control_rows; row += blockDim.x) {
             float sum = 0;
 #pragma unroll
@@ -223,14 +229,23 @@ void launch_route_shape(const Tensor& x, const Weight& control, const ExpertRout
             CUDA_CHECK(cudaGetLastError());
         }
     } else {
+        // The router -> select edge: the select is the router's programmatic dependent, so its
+        // grid dispatch and preamble hide behind the control-row stream. Its wait blocks until
+        // the router grid completes, so the score reads stay ordered.
+        const auto launch_select = [&](auto kernel) {
+            if (plan.programmatic) {
+                CUDA_CHECK(pdl::launch_dependent({dim3(tokens), dim3(32), 0, stream}, kernel,
+                                                 storage.scores, ids, alpha, beta, true));
+            } else {
+                kernel<<<tokens, 32, 0, stream>>>(storage.scores, ids, alpha, beta, false);
+                CUDA_CHECK(cudaGetLastError());
+            }
+        };
         if (plan.network_topk) {
-            select_routes<S, false, true>
-                <<<tokens, 32, 0, stream>>>(storage.scores, ids, alpha, beta, plan.programmatic);
+            launch_select(select_routes<S, false, true>);
         } else {
-            select_routes<S, false>
-                <<<tokens, 32, 0, stream>>>(storage.scores, ids, alpha, beta, plan.programmatic);
+            launch_select(select_routes<S, false>);
         }
-        CUDA_CHECK(cudaGetLastError());
     }
 }
 

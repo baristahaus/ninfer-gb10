@@ -221,28 +221,27 @@ void launch_vector(const Tensor& x, const CudaSwiGLUExperts& experts, const Expe
              static_cast<const __half*>(shared->weights.down.weight.scales)},
             static_cast<float*>(s.shared_activation),
             static_cast<const float*>(shared->coefficients.data)};
-        nvfp4_vector_gate<SharedQ8><<<dim3(kIntermediate / 4, x.ne[1] * kTopK), 128, 0, stream>>>(
-            static_cast<const __nv_bfloat16*>(x.data), experts.bank.gate_up, ids, subset.kind,
-            mask, s.vector_activation, sh);
-        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(pdl::launch_dependent(
+            {dim3(kIntermediate / 4, x.ne[1] * kTopK), dim3(128), 0, stream},
+            nvfp4_vector_gate<SharedQ8>, static_cast<const __nv_bfloat16*>(x.data),
+            experts.bank.gate_up, ids, subset.kind, mask, s.vector_activation, sh));
         with_output(destination, mode, [&](auto output) {
-            nvfp4_vector_down<8, 2, decltype(output), SharedQ8>
-                <<<dim3(kHidden / 8, x.ne[1]), 2 * 32, 0, stream>>>(
-                    s.vector_activation, experts.bank.down, ids, coefficients, subset.kind, mask,
-                    output, sh);
-            CUDA_CHECK(cudaGetLastError());
+            CUDA_CHECK(pdl::launch_dependent({dim3(kHidden / 8, x.ne[1]), dim3(2 * 32), 0, stream},
+                                             nvfp4_vector_down<8, 2, decltype(output), SharedQ8>,
+                                             s.vector_activation, experts.bank.down, ids,
+                                             coefficients, subset.kind, mask, output, sh));
         });
         return;
     }
-    nvfp4_vector_gate<NoShared><<<dim3(kIntermediate / 4, x.ne[1] * kTopK), 128, 0, stream>>>(
-        static_cast<const __nv_bfloat16*>(x.data), experts.bank.gate_up, ids, subset.kind, mask,
-        s.vector_activation, NoShared{});
-    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(pdl::launch_dependent(
+        {dim3(kIntermediate / 4, x.ne[1] * kTopK), dim3(128), 0, stream},
+        nvfp4_vector_gate<NoShared>, static_cast<const __nv_bfloat16*>(x.data),
+        experts.bank.gate_up, ids, subset.kind, mask, s.vector_activation, NoShared{}));
     const auto down = [&](auto output) {
-        nvfp4_vector_down<8, 2><<<dim3(kHidden / 8, x.ne[1]), 2 * 32, 0, stream>>>(
-            s.vector_activation, experts.bank.down, ids, coefficients, subset.kind, mask, output,
-            NoShared{});
-        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(pdl::launch_dependent({dim3(kHidden / 8, x.ne[1]), dim3(2 * 32), 0, stream},
+                                         nvfp4_vector_down<8, 2, decltype(output), NoShared>,
+                                         s.vector_activation, experts.bank.down, ids, coefficients,
+                                         subset.kind, mask, output, NoShared{}));
     };
     if (shared) {
         down(FloatContribution{s.routed_sum});

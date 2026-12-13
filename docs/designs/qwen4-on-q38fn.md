@@ -64,15 +64,127 @@ runtime (`text_context_impl.h`, `layouts_impl.h`, `program_impl.h`) with
 The ops keep their tuned 125B instantiations; Qwen4 adds the 2048/256/16/128
 instantiations and dispatches on the registered geometry.
 
+## The decode pipeline as built
+
+The 35B text package runs the family runtime with four decode-side structures and mechanisms
+that this variant depends on. The three schedules are Ops under `src/ops` and the launch
+mechanism is `src/core/pdl.cuh`; the model graph keeps its op sequence. The
+[performance record](../performance.md#qwen4-35b-a3b-the-quality-at-speed-lanes)
+carries the measured effect of each.
+
+### The fused MoE chain
+
+At one token the post-mixer is four launches per layer through `ops::moe`'s
+`h2048_i512_e256_k8` NVFP4 family: `router_vector` -> `select_routes` -> `nvfp4_vector_gate`
+-> `nvfp4_vector_down`. The shared expert (Q8 group-32 row-split, the loader's form) is fused
+into the routed gate and down instead of being launched as its own pair:
+
+- the gate's route-0 blocks carry the shared gate/up row, one row per warp — the same row
+  mapping as the standalone `shared_vector_gate`, with the shared accumulation order and the
+  FP32 activation materialization unchanged;
+- the down distributes the shared rows over its routed warps and writes
+  `initial + routed + beta*shared` in one epilogue, the same expression and order as the
+  standalone `shared_vector_down`.
+
+The fusion is the `SharedQ8` template parameter of the two kernels; the separate
+`shared_vector_gate`/`shared_vector_down` launches are gone (80 fewer launches per token). It
+requires the FP32 Vector shared algorithm, which the h2048 shape policy selects below 8 tokens;
+larger token counts keep the separate shared kernels.
+
+### The two-launch HyperConnection block
+
+At one token with row-scaled FP8 down and up projections, `launch_fp8_hc_stream_block` replaces
+the four-launch decode block with a pair:
+
+- `hc_combine_stream_down` (170 CTAs) combines the previous block into the state, computes the
+  gated RMSNorm and the down projection's partials. It reads the state but never writes it —
+  every row group reads the same state, so an in-place combine would race — and the combined
+  residual is staged instead.
+- `hc_up_stream_mma` (256 CTAs) stages the whole up matrix as BF16 in shared memory **before**
+  its dependency wait, then finishes the up projection, the gate mix and the injection, and
+  copies the staged residual into the state after the wait.
+
+The two boundaries that are this tree's, not the reference's, are preserved: the down row is
+represented in BF16 before the 0.25-scaled SiLU, and the up gate logit in BF16 before the
+sigmoid. The reference applies both in FP32. The combine, norm and injection keep this tree's
+exact expressions and reduction order, so the block's normalized values and injection partials
+are bit-identical to the unfused route's; only the two projection accumulations change order.
+
+### The fused GDN input block
+
+`gdn_conv_control_kernel` (768 CTAs, 16 rows each) is the GDN decode input block as one launch:
+the FP8 qkv and z projections, the causal convolution with its state publish, and the a/b
+control dot with g/beta gating, in one SIMT kernel. Blocks 0-7 also carry the 64 control rows,
+one per warp (rows 0-31 the a projection, 32-63 the b). It replaces four launches per GDN layer —
+`project_control_gating`, the qkv projection, the z projection and
+`causal_conv1d_snapshot_decode` — while the recurrence (`packed_batch`) remains its own launch,
+as in the reference. The convolution epilogue and the state publish are bit-identical to the
+unfused route's; the `a_log`/`dt_bias` boundary keeps this tree's BF16 rounding of the control
+dot.
+
+### Programmatic dependent launches
+
+The fused schedules overlap their launches with programmatic dependent launch (PDL), and the
+mechanism is the part that is easy to get wrong:
+
+- A consumer is launched with `pdl::launch_dependent`, which is `cudaLaunchKernelEx` plus the
+  `cudaLaunchAttributeProgrammaticStreamSerialization` attribute. The launch happens **inside**
+  stream capture, so CUDA records the attribute on the graph node at creation time and replay
+  keeps it.
+- Every producer CTA calls `pdl::trigger_dependents()` (`cudaTriggerProgrammaticLaunchCompletion`)
+  at entry, one call per CTA, and every consumer calls `pdl::wait_for_dependencies()`
+  (`cudaGridDependencySynchronize` plus a fence) before its first producer-data read. The fused
+  kernels use one fence per CTA carried by `__syncthreads()`, the same acquire for a fraction of
+  the fence cost.
+- The `cudaGraphKernelNodeSetAttribute` route for this attribute is **invalid by design**: CUDA
+  13.4 returns `cudaErrorInvalidValue` because the attribute is valid for launches only, and a
+  re-apply after capture applies to zero nodes. It is not a fallback; a graph node that was not
+  created with the attribute cannot gain it.
+
+The edges, and where each side sits:
+
+| Edge | Producer trigger | Consumer acquire | Starts/token |
+|---|---|---|---|
+| HC down -> up | `hc_combine_stream_down`, entry | `hc_up_stream_mma`, after the up-weight staging | 80.59 |
+| HC up -> GDN input | `hc_up_stream_mma`, entry | `gdn_conv_control`, entry | 29.85 |
+| router -> select | `router_vector`, entry | `select_routes`, before the first score read | 39.80 |
+| select -> gate | `select_routes`, entry | `nvfp4_vector_gate`, after the shared Q8 row | 39.80 |
+| gate -> down | `nvfp4_vector_gate`, entry | `nvfp4_vector_down`, entry | 39.80 |
+
+`nvfp4_vector_down` has no trigger: nothing in the stream is launched as its dependent. The
+gate's wait sits after its shared Q8 row because that row is the only producer-independent work
+in the chain; hiding it is the whole busy-time saving of that edge.
+
+### Which artifact classes take the fused routes
+
+The guards are per kernel and per geometry, not per recipe:
+
+| Artifact class | Post-mixer | HyperConnection | GDN input block |
+|---|---|---|---|
+| `q4g64` (BF16 dense, groupwise-int experts) | integer `token_gate_up`/`token_down`; takes only the router -> select edge | BF16 weights -> unfused combine/norm, GEMV and `gate_mix_injection_decode` | BF16 dense -> the unfused trio |
+| combined NVFP4 experts + FP8 dense (the speed lane) | the fused h2048 NVFP4 chain, all three edges | FP8 row-scaled down and up at one token -> the two-launch block | FP8 row-scaled qkv/z with BF16 control rows at batch 1 -> `conv_control` |
+| 125B (2560) | the h2560 block-scaled `control_shared` path, or the EXL3 `sparse_moe` route | 2560/320 -> its existing route (the block is instantiated for 2048/256 only) | 2560 geometry -> its existing route |
+
+The q4g64 lane takes the router -> select edge because the routing dispatch is shared between
+the integer and NVFP4 recipes; its cost is a ~1 µs select stall against a deleted launch gap,
+and its wall clock is flat. The 125B keeps its own `flash_next_moe` dispatch and its EXL3 route
+(the `sparse_moe` path marked by a non-null `exl3_routed_gate` payload); the 35B has no EXL3
+route.
+
 ## Converter and artifact
 
 The converter emits the q38fn artifact vocabulary (`text/layers/N/...`,
 `attention_hc`, `moe_hc`, `gdn`, `attention`, `moe`, `ple`) with the Qwen4
 geometry. The 35B source is `Qwen/Qwen4-35B-A3B` (BF16 base), with the same
-expert bank, PLE, Vision and MTP components. The A16 route is the first target;
-the A4 route needs per-layer activation divisors.
+expert bank, PLE and Vision components; the current recipe emits no MTP component.
+The A16 route is the first target; the A4 route needs per-layer activation divisors.
 
 ## Milestones
+
+Milestones 1-3 are delivered for the 35B text package, and the decode pipeline above is the
+built state: the package runs, the artifacts serve, and Vision is bound. The current 35B recipe
+emits no MTP component, so the package refuses the mtp feature. The 27B and 122B+ peers remain
+open.
 
 1. **Family geometry** — config fields, literal removal, 125B no-regression
    build. (delivered in this increment)

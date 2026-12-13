@@ -69,21 +69,20 @@ inline constexpr bool hc_stream_geometry = Hc::kHidden == 2048 && Hc::kRank == 2
 // `state` here would race the other CTAs' reads of the same addresses.
 template <class Hc, int Blocks, bool Combine, bool Inject>
 __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
-    const HcBf* state, const HcBf* block, const HcBf* injection, const HcBf* gain,
-    HcBf* normalized, HcBf* staged, const std::uint8_t* down_codes, const HcBf* injection_weight,
-    float* partials) {
-    constexpr int H       = Hc::kHidden;
-    constexpr int R       = Hc::kRank;
-    constexpr int K       = Hc::kHyper;
-    constexpr int Stride  = HcStreamPartials<Hc>::kStride;
-    constexpr int Streams = Hc::kStreams;
-    constexpr int Threads = 256;
-    constexpr int Warps   = Threads / 32;
+    const HcBf* state, const HcBf* block, const HcBf* injection, const HcBf* gain, HcBf* normalized,
+    HcBf* staged, const std::uint8_t* down_codes, const HcBf* injection_weight, float* partials) {
+    constexpr int H         = Hc::kHidden;
+    constexpr int R         = Hc::kRank;
+    constexpr int K         = Hc::kHyper;
+    constexpr int Stride    = HcStreamPartials<Hc>::kStride;
+    constexpr int Streams   = Hc::kStreams;
+    constexpr int Threads   = 256;
+    constexpr int Warps     = Threads / 32;
     constexpr int PerThread = H / Threads;
     static_assert(H == Threads * PerThread, "the stream slice must divide the block");
 
     const int stream = blockIdx.x % Streams;
-    const int s      = stream;  // decode: one token, so stream == stream index
+    const int s      = stream; // decode: one token, so stream == stream index
     const int group  = blockIdx.x / Streams;
     const int groups = (Blocks + Streams - 1 - stream) / Streams;
     const int first  = group * R / groups;
@@ -95,7 +94,8 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     if (row < end) {
 #pragma unroll
         for (int it = 0; it < 4; ++it) {
-            codes[it] = common::load_ldg<uint4>(down_codes + row * K + s * H + (it * 32 + lane) * 16);
+            codes[it] =
+                common::load_ldg<uint4>(down_codes + row * K + s * H + (it * 32 + lane) * 16);
         }
     }
     __shared__ __align__(16) HcBf z[H];
@@ -103,7 +103,7 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     __shared__ float warp_injection[Warps][Streams];
     __shared__ float inverse;
 
-    const int base = s * H;  // decode: token 0
+    const int base = s * H; // decode: token 0
     // This tree's combine boundary: the injection tensor holds the BF16 raw dot and the
     // sigmoid is applied here, so the coefficient is 2*sigmoid(bf16(dot) * 0.25).
     const float branch_scale = [&] {
@@ -166,19 +166,19 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     float injection_sum[Streams] = {};
 #pragma unroll
     for (int i = 0; i < PerThread; ++i) {
-        const int d             = tid + i * Threads;
-        const float scale       = 1.0F + __bfloat162float(scales[i]);
-        const HcBf represented  = __float2bfloat16_rn(values[i] * inverse * scale);
-        z[d]                    = represented;
+        const int d            = tid + i * Threads;
+        const float scale      = 1.0F + __bfloat162float(scales[i]);
+        const HcBf represented = __float2bfloat16_rn(values[i] * inverse * scale);
+        z[d]                   = represented;
         if (group == 0) normalized[base + d] = represented;
         if constexpr (Inject) {
             if (group == 0) {
                 const float value = __bfloat162float(represented);
 #pragma unroll
                 for (int destination = 0; destination < Streams; ++destination) {
-                    injection_sum[destination] = fmaf(
-                        __bfloat162float(injection_rows[destination][i]), value,
-                        injection_sum[destination]);
+                    injection_sum[destination] =
+                        fmaf(__bfloat162float(injection_rows[destination][i]), value,
+                             injection_sum[destination]);
                 }
             }
         }
@@ -218,7 +218,7 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     float2 acc[2]{};
 #pragma unroll
     for (int it = 0; it < 4; ++it) {
-        const int k          = (it * 32 + lane) * 16;
+        const int k = (it * 32 + lane) * 16;
         const unsigned words[]{codes[it].x, codes[it].y, codes[it].z, codes[it].w};
 #pragma unroll
         for (int i = 0; i < 8; ++i) {
@@ -267,8 +267,8 @@ __global__ __launch_bounds__(256) void hc_up_stream_mma_kernel(
     __shared__ __align__(8) float dots[4][32][8];
 #pragma unroll
     for (int it = 0; it < 2; ++it) {
-        const int k          = it * 32 + (lane % 2) * 16;
-        const auto bytes     = common::load_ldg<uint4>(up_codes + parent * R + part * 64 + k);
+        const int k      = it * 32 + (lane % 2) * 16;
+        const auto bytes = common::load_ldg<uint4>(up_codes + parent * R + part * 64 + k);
         const unsigned words[]{bytes.x, bytes.y, bytes.z, bytes.w};
 #pragma unroll
         for (int i = 0; i < 8; ++i) {

@@ -3,9 +3,8 @@
 
 namespace ninfer::test::hc::mix {
 const char* name(Kind kind) { return kind == Kind::Block ? "block-mix" : "final-mix"; }
-const char* name(Geometry geometry) {
-    return geometry.rank == kHc2560.rank ? "h2560" : "h2048";
-}
+
+const char* name(Geometry geometry) { return geometry.rank == kHc2560.rank ? "h2560" : "h2048"; }
 
 std::vector<int> boundaries(Geometry geometry, Kind kind) {
     // Token extents where this geometry's route table changes, each with its predecessor.
@@ -13,8 +12,7 @@ std::vector<int> boundaries(Geometry geometry, Kind kind) {
     // Down needs fewer row tiles, so the same waves land at 1440 and 1680/2016.
     const bool h2560 = geometry.rank == kHc2560.rank;
     if (kind == Kind::Block)
-        return h2560 ? std::vector<int>{1199, 1200, 1201}
-                     : std::vector<int>{1439, 1440, 1441};
+        return h2560 ? std::vector<int>{1199, 1200, 1201} : std::vector<int>{1439, 1440, 1441};
     return h2560 ? std::vector<int>{1359, 1360, 1361, 1536, 1631, 1632, 1633, 1792}
                  : std::vector<int>{1679, 1680, 1681, 1904, 2015, 2016, 2017, 2176};
 }
@@ -65,7 +63,7 @@ std::vector<float> decode(const std::vector<std::uint16_t>& words) {
 std::size_t capacity_for(const Weights& w, int first, int last) {
     if (w.kind == Kind::Block)
         return ops::hc_mix_workspace_capacity_bytes(ops::HcBf16MixWeights{w.down, w.up}, first,
-                                                   last);
+                                                    last);
     return ops::hc_mix_workspace_capacity_bytes(ops::HcBf16FinalMixWeights{w.down, w.up}, first,
                                                 last);
 }
@@ -73,10 +71,9 @@ std::size_t capacity_for(const Weights& w, int first, int last) {
 
 Weights::Weights(Geometry g, Kind k, Pattern p)
     : geometry(g), kind(k), pattern(p), host_down(matrix(g, k, p, false)),
-      host_up(matrix(g, k, p, true)),
-      down_values(decode(host_down.bits)), up_values(decode(host_up.bits)),
-      device_down(host_down.bits.size() * 2), device_up(host_up.bits.size() * 2),
-      down(host_down.device_weight(device_down.span())),
+      host_up(matrix(g, k, p, true)), down_values(decode(host_down.bits)),
+      up_values(decode(host_up.bits)), device_down(host_down.bits.size() * 2),
+      device_up(host_up.bits.size() * 2), down(host_down.device_weight(device_down.span())),
       up(host_up.device_weight(device_up.span())) {
     device_down.copy_from_host(host_down.bits.data(), device_down.bytes());
     device_up.copy_from_host(host_up.bits.data(), device_up.bytes());

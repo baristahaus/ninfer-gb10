@@ -74,8 +74,8 @@ Fp8WeightGeometry validate_fp8_weight(const Weight& weight, const char* operatio
     const bool codes_inside = codes >= payload && codes + geometry.code_plane_bytes <= payload_end;
     const bool scales_inside =
         scales >= payload && scales + geometry.scale_plane_bytes <= payload_end;
-    const bool disjoint = codes + geometry.code_plane_bytes <= scales ||
-                          scales + geometry.scale_plane_bytes <= codes;
+    const bool disjoint =
+        codes + geometry.code_plane_bytes <= scales || scales + geometry.scale_plane_bytes <= codes;
     if (!codes_inside || !scales_inside || !disjoint) {
         throw std::invalid_argument(std::string(operation) + ": invalid FP8 plane geometry");
     }

@@ -74,16 +74,16 @@ void launch_mma(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertR
     // direction is k=512, so K256Deep (3 stages x 256) would leave an empty
     // stage behind — grouped_mma's static_assert rejects it. Clamp per
     // direction (gate k=2048 keeps the requested depth).
-    constexpr int k_dim         = Gate ? kHidden : kIntermediate;
-    constexpr int kMaxStages    = (k_dim + KStep - 1) / KStep;
-    constexpr int StagesUsed    = Stages < kMaxStages ? Stages : kMaxStages;
-    using S               = Schedule<Columns, Gate, StagesUsed, KStep, Eviction>;
-    constexpr int rows    = Gate ? kIntermediate : kHidden;
-    const int job_columns = plan.job_columns();
-    const int subtiles    = job_columns / Columns;
-    const int max_jobs    = (kTopK * x.ne[1] / job_columns + kExperts) * subtiles;
-    const int blocks      = std::min(max_jobs * (rows / S::rows),
-                                     execution.multiprocessor_count() * plan.queued_ctas_per_sm);
+    constexpr int k_dim      = Gate ? kHidden : kIntermediate;
+    constexpr int kMaxStages = (k_dim + KStep - 1) / KStep;
+    constexpr int StagesUsed = Stages < kMaxStages ? Stages : kMaxStages;
+    using S                  = Schedule<Columns, Gate, StagesUsed, KStep, Eviction>;
+    constexpr int rows       = Gate ? kIntermediate : kHidden;
+    const int job_columns    = plan.job_columns();
+    const int subtiles       = job_columns / Columns;
+    const int max_jobs       = (kTopK * x.ne[1] / job_columns + kExperts) * subtiles;
+    const int blocks         = std::min(max_jobs * (rows / S::rows),
+                                        execution.multiprocessor_count() * plan.queued_ctas_per_sm);
     constexpr auto kernel =
         grouped_mma<Columns, Gate, Atomic, StagesUsed, KStep, Eviction, CachedExpertMajor>;
     constexpr int bytes = sizeof(TileStorage<S>) > 48 * 1024 ? sizeof(TileStorage<S>) : 0;
@@ -214,13 +214,12 @@ void launch_vector(const Tensor& x, const CudaSwiGLUExperts& experts, const Expe
     const auto* mask         = static_cast<const int*>(subset.mask.data);
     const auto* coefficients = static_cast<const float*>(routes.coefficients.data);
     if (shared && fused) {
-        const SharedQ8 sh{
-            {static_cast<const std::int8_t*>(shared->weights.gate_up.weight.qdata),
-             static_cast<const __half*>(shared->weights.gate_up.weight.scales)},
-            {static_cast<const std::int8_t*>(shared->weights.down.weight.qdata),
-             static_cast<const __half*>(shared->weights.down.weight.scales)},
-            static_cast<float*>(s.shared_activation),
-            static_cast<const float*>(shared->coefficients.data)};
+        const SharedQ8 sh{{static_cast<const std::int8_t*>(shared->weights.gate_up.weight.qdata),
+                           static_cast<const __half*>(shared->weights.gate_up.weight.scales)},
+                          {static_cast<const std::int8_t*>(shared->weights.down.weight.qdata),
+                           static_cast<const __half*>(shared->weights.down.weight.scales)},
+                          static_cast<float*>(s.shared_activation),
+                          static_cast<const float*>(shared->coefficients.data)};
         CUDA_CHECK(pdl::launch_dependent(
             {dim3(kIntermediate / 4, x.ne[1] * kTopK), dim3(128), 0, stream},
             nvfp4_vector_gate<SharedQ8>, static_cast<const __nv_bfloat16*>(x.data),

@@ -202,8 +202,8 @@ __global__ void __launch_bounds__(kGroupThreads)
     float sum = 0.0F;
 #pragma unroll
     for (int i = 0; i < kGroupPerThread<G>; ++i) sum = fmaf(values[i], values[i], sum);
-    normalize_group<G,Inject>(values, weight, injection_weight, normalized, partials, stream, token,
-                            sum);
+    normalize_group<G, Inject>(values, weight, injection_weight, normalized, partials, stream,
+                               token, sum);
 }
 
 // Commits the previous branch output into the hyper state, then normalizes. The previous
@@ -238,8 +238,8 @@ __global__ void __launch_bounds__(kGroupThreads)
         values[i]                             = __bfloat162float(represented);
         sum                                   = fmaf(values[i], values[i], sum);
     }
-    normalize_group<G,Inject>(values, weight, injection_weight, normalized, partials, stream, token,
-                            sum);
+    normalize_group<G, Inject>(values, weight, injection_weight, normalized, partials, stream,
+                               token, sum);
 }
 
 __global__ void scaled_silu_kernel(__nv_bfloat16* values, std::int64_t count) {
@@ -280,8 +280,9 @@ __global__ void gate_mix_injection_kernel(const __nv_bfloat16* normalized,
         float logits[kStreams];
 #pragma unroll
         for (int stream = 0; stream < kStreams; ++stream) {
-            logits[stream] = __bfloat162float(
-                gate_logits[d + static_cast<std::int64_t>(G::kHidden) * (stream + kStreams * token)]);
+            logits[stream] =
+                __bfloat162float(gate_logits[d + static_cast<std::int64_t>(G::kHidden) *
+                                                     (stream + kStreams * token)]);
         }
         detail::hyperconnection::gate_mix_position<G>(logits, normalized, block_input, d, token);
     }
@@ -304,8 +305,9 @@ __global__ void gate_mix_injection_decode_kernel(const __nv_bfloat16* normalized
         float logits[kStreams];
 #pragma unroll
         for (int stream = 0; stream < kStreams; ++stream) {
-            logits[stream] = __bfloat162float(
-                gate_logits[d + static_cast<std::int64_t>(G::kHidden) * (stream + kStreams * token)]);
+            logits[stream] =
+                __bfloat162float(gate_logits[d + static_cast<std::int64_t>(G::kHidden) *
+                                                     (stream + kStreams * token)]);
         }
         detail::hyperconnection::gate_mix_position<G>(logits, normalized, block_input, d, token);
         return;
@@ -348,11 +350,11 @@ void validate(const Tensor& hyper, const HyperConnectionWeights& weights, const 
         block.dtype != DType::BF16 || !block.is_contiguous() || block.ne[0] != G::kHidden ||
         block.ne[1] != tokens || block.ne[2] != 1 || block.ne[3] != 1 || block.data == nullptr ||
         weights.norm.dtype != DType::BF16 || weights.norm.ne[0] != G::kHyper ||
-        !weights.norm.is_contiguous() || weights.down.n != G::kRank || weights.down.k != G::kHyper ||
-        weights.up.n != G::kHyper || weights.up.k != G::kRank) {
+        !weights.norm.is_contiguous() || weights.down.n != G::kRank ||
+        weights.down.k != G::kHyper || weights.up.n != G::kHyper || weights.up.k != G::kRank) {
         throw std::invalid_argument("hyperconnection_mix: operands do not match the (" +
-                                    std::to_string(G::kHidden) + ", " +
-                                    std::to_string(G::kRank) + ") route");
+                                    std::to_string(G::kHidden) + ", " + std::to_string(G::kRank) +
+                                    ") route");
     }
     // The low-rank down and up projections are each BF16, row-scaled FP8, or dense
     // block-scale MXFP8; the injection rows are read as BF16.
@@ -366,11 +368,12 @@ void validate(const Tensor& hyper, const HyperConnectionWeights& weights, const 
     if (!projection(weights.down) || !projection(weights.up)) {
         throw std::invalid_argument("hyperconnection_mix: unsupported weight representation");
     }
-    if (injection != nullptr && (injection->dtype != DType::BF16 || !injection->is_contiguous() ||
-                                 injection->ne[0] != kStreams || injection->ne[1] != tokens ||
-                                 weights.injection.n != kStreams || weights.injection.k != G::kHyper ||
-                                 weights.injection.qtype != QType::BF16 ||
-                                 weights.injection.layout != QuantLayout::Contiguous)) {
+    if (injection != nullptr &&
+        (injection->dtype != DType::BF16 || !injection->is_contiguous() ||
+         injection->ne[0] != kStreams || injection->ne[1] != tokens ||
+         weights.injection.n != kStreams || weights.injection.k != G::kHyper ||
+         weights.injection.qtype != QType::BF16 ||
+         weights.injection.layout != QuantLayout::Contiguous)) {
         throw std::invalid_argument("hyperconnection_mix: invalid injection geometry");
     }
 }
@@ -384,8 +387,8 @@ void validate_combine_inputs(const Tensor& hyper, const Tensor& block_output,
         injection.dtype != DType::BF16 || !injection.is_contiguous() ||
         injection.ne[0] != kStreams || injection.ne[1] != hyper.ne[1]) {
         throw std::invalid_argument("hyperconnection_combine: operands do not match the (" +
-                                    std::to_string(G::kHidden) + ", " +
-                                    std::to_string(G::kRank) + ") route");
+                                    std::to_string(G::kHidden) + ", " + std::to_string(G::kRank) +
+                                    ") route");
     }
 }
 
@@ -465,7 +468,7 @@ void finish_mix(const Tensor& normalized, const Tensor* partials,
     }
     if (weights.up.qtype == QType::FP8_E4M3FN_ROW_BF16 && tokens >= 2 && tokens <= 64) {
         detail::flash_next::launch_fp8_hc_up_mix<G>(low_rank, weights.up, normalized, partials,
-                                                 block_input, injection, stream);
+                                                    block_input, injection, stream);
         return;
     }
     Tensor gate = workspace.alloc(DType::BF16, {G::kHyper, tokens});
@@ -485,21 +488,21 @@ void finish_mix(const Tensor& normalized, const Tensor* partials,
     }
     if (injection != nullptr) {
         if (tokens > 16) {
-            gate_mix_injection_kernel<G><<<tokens, block, 0, stream>>>(
-                static_cast<const __nv_bfloat16*>(normalized.data),
-                static_cast<const __nv_bfloat16*>(gate.data),
-                static_cast<const float*>(partials->data),
-                static_cast<__nv_bfloat16*>(block_input.data),
-                static_cast<__nv_bfloat16*>(injection->data));
+            gate_mix_injection_kernel<G>
+                <<<tokens, block, 0, stream>>>(static_cast<const __nv_bfloat16*>(normalized.data),
+                                               static_cast<const __nv_bfloat16*>(gate.data),
+                                               static_cast<const float*>(partials->data),
+                                               static_cast<__nv_bfloat16*>(block_input.data),
+                                               static_cast<__nv_bfloat16*>(injection->data));
         } else {
             constexpr int kDecodeMixBlocks = G::kHidden / block;
-            gate_mix_injection_decode_kernel<G><<<
-                dim3(kDecodeMixBlocks + 1, static_cast<unsigned int>(tokens)), block, 0, stream>>>(
-                static_cast<const __nv_bfloat16*>(normalized.data),
-                static_cast<const __nv_bfloat16*>(gate.data),
-                static_cast<const float*>(partials->data),
-                static_cast<__nv_bfloat16*>(block_input.data),
-                static_cast<__nv_bfloat16*>(injection->data));
+            gate_mix_injection_decode_kernel<G>
+                <<<dim3(kDecodeMixBlocks + 1, static_cast<unsigned int>(tokens)), block, 0,
+                   stream>>>(static_cast<const __nv_bfloat16*>(normalized.data),
+                             static_cast<const __nv_bfloat16*>(gate.data),
+                             static_cast<const float*>(partials->data),
+                             static_cast<__nv_bfloat16*>(block_input.data),
+                             static_cast<__nv_bfloat16*>(injection->data));
         }
     } else {
         gate_mix_kernel<G><<<grid_for(block_input.numel()), block, 0, stream>>>(
@@ -514,8 +517,9 @@ void finish_mix(const Tensor& normalized, const Tensor* partials,
 
 template <class G>
 void repeat_impl(const Tensor& input, Tensor& hyper, cudaStream_t stream) {
-    NINFER_PERF_SCOPE("hyper.repeat", input.ne[1], 0, 0,
-                      flash_next_work::dense(0, input.ne[1], 2 * (G::kHidden + G::kHyper) * input.ne[1]));
+    NINFER_PERF_SCOPE(
+        "hyper.repeat", input.ne[1], 0, 0,
+        flash_next_work::dense(0, input.ne[1], 2 * (G::kHidden + G::kHyper) * input.ne[1]));
 
     if (input.dtype != DType::BF16 || !input.is_contiguous() || input.ne[0] != G::kHidden ||
         input.ne[1] <= 0 || input.ne[2] != 1 || input.ne[3] != 1 || input.data == nullptr ||
@@ -532,10 +536,9 @@ void repeat_impl(const Tensor& input, Tensor& hyper, cudaStream_t stream) {
 
 template <class G>
 void add_repeated_impl(const Tensor& embedding, Tensor& hyper, cudaStream_t stream) {
-    NINFER_PERF_SCOPE(
-        "hyper.add", embedding.ne[1], 0, 0,
-        flash_next_work::dense(0, embedding.ne[1],
-                      2 * (G::kHidden + 2 * G::kHyper) * embedding.ne[1]));
+    NINFER_PERF_SCOPE("hyper.add", embedding.ne[1], 0, 0,
+                      flash_next_work::dense(0, embedding.ne[1],
+                                             2 * (G::kHidden + 2 * G::kHyper) * embedding.ne[1]));
 
     if (embedding.dtype != DType::BF16 || !embedding.is_contiguous() ||
         embedding.ne[0] != G::kHidden || embedding.ne[1] <= 0 || embedding.ne[2] != 1 ||
@@ -552,8 +555,9 @@ void add_repeated_impl(const Tensor& embedding, Tensor& hyper, cudaStream_t stre
 
 template <class G>
 void mean_impl(const Tensor& hyper, Tensor& out, cudaStream_t stream) {
-    NINFER_PERF_SCOPE("hyper.mean", hyper.ne[1], 0, 0,
-                      flash_next_work::dense(0, hyper.ne[1], 3 * (G::kHyper + G::kHidden) * hyper.ne[1]));
+    NINFER_PERF_SCOPE(
+        "hyper.mean", hyper.ne[1], 0, 0,
+        flash_next_work::dense(0, hyper.ne[1], 3 * (G::kHyper + G::kHidden) * hyper.ne[1]));
 
     if (hyper.dtype != DType::BF16 || !hyper.is_contiguous() || hyper.ne[0] != G::kHyper ||
         hyper.ne[1] <= 0 || hyper.ne[2] != 1 || hyper.ne[3] != 1 || hyper.data == nullptr ||
@@ -572,7 +576,8 @@ std::size_t capacity_bytes_impl(std::int32_t tokens, bool with_injection) {
     if (tokens <= 0) {
         throw std::invalid_argument("HyperConnection token count must be positive");
     }
-    const std::uint64_t elements = static_cast<std::uint64_t>(tokens) * (G::kHyper + G::kRank + G::kHyper);
+    const std::uint64_t elements =
+        static_cast<std::uint64_t>(tokens) * (G::kHyper + G::kRank + G::kHyper);
     const std::uint64_t partials = with_injection ? static_cast<std::uint64_t>(tokens) *
                                                         kInjectionPartialsPerToken * sizeof(float)
                                                   : 0;
@@ -580,11 +585,11 @@ std::size_t capacity_bytes_impl(std::int32_t tokens, bool with_injection) {
     // residual and holds one token's four-stream partials, which are larger than the unfused
     // decode path's gate tensor plus its 16-float partials. The fused path is instantiated at
     // one token only; every other width keeps the unfused route.
-    const std::uint64_t fused = tokens == 1
-                                    ? static_cast<std::uint64_t>(G::kHyper) * sizeof(__nv_bfloat16) +
-                                          std::uint64_t(G::kStreams) * (G::kRank + 4) * sizeof(float)
-                                    : 0;
-    const std::uint64_t bytes    = elements * sizeof(__nv_bfloat16) + partials + fused;
+    const std::uint64_t fused =
+        tokens == 1 ? static_cast<std::uint64_t>(G::kHyper) * sizeof(__nv_bfloat16) +
+                          std::uint64_t(G::kStreams) * (G::kRank + 4) * sizeof(float)
+                    : 0;
+    const std::uint64_t bytes = elements * sizeof(__nv_bfloat16) + partials + fused;
     if (bytes > std::numeric_limits<std::size_t>::max()) {
         throw std::overflow_error("HyperConnection workspace size overflow");
     }
@@ -606,8 +611,8 @@ static void wdump_c(const char* dd, const char* name, const void* p, std::size_t
 }
 
 template <class G>
-void mix_impl(const Tensor& hyper, const HyperConnectionWeights& weights,
-              Tensor& block_input, Tensor* injection, MemoryArena& workspace, cudaStream_t stream,
+void mix_impl(const Tensor& hyper, const HyperConnectionWeights& weights, Tensor& block_input,
+              Tensor* injection, MemoryArena& workspace, cudaStream_t stream,
               Bf16GemmContext* bf16_gemm) {
     static std::atomic<int> mix_dump_n{0};
     validate<G>(hyper, weights, block_input, injection);
@@ -713,7 +718,7 @@ void mix_impl(const Tensor& hyper, const HyperConnectionWeights& weights,
             }
         }
         finish_mix<G>(normalized, &partials, weights, block_input, injection, workspace, stream,
-                   bf16_gemm);
+                      bf16_gemm);
         return;
     }
     grouped_rmsnorm_kernel<G, false><<<grid, kGroupThreads, 0, stream>>>(
@@ -797,7 +802,7 @@ void combine_mix_impl(Tensor& hyper, const Tensor& previous_block_output,
             static_cast<const __nv_bfloat16*>(weights.injection.qdata),
             static_cast<__nv_bfloat16*>(normalized.data), static_cast<float*>(partials.data));
         finish_mix<G>(normalized, &partials, weights, block_input, injection, workspace, stream,
-                   bf16_gemm);
+                      bf16_gemm);
         return;
     }
     combine_grouped_rmsnorm_kernel<G, false><<<grid, kGroupThreads, 0, stream>>>(
@@ -815,7 +820,7 @@ void combine_impl(Tensor& hyper, const Tensor& block_output, const Tensor& injec
     NINFER_PERF_SCOPE(
         "hyper.combine", hyper.ne[1], 0, 0,
         flash_next_work::dense(0, hyper.ne[1],
-        2 * (2 * G::kHyper + G::kHidden + kStreams) * hyper.ne[1]));
+                               2 * (2 * G::kHyper + G::kHidden + kStreams) * hyper.ne[1]));
 
     validate_combine_inputs<G>(hyper, block_output, injection);
     constexpr int block = 256;
@@ -850,9 +855,9 @@ void with_geometry(Shape shape, F&& body) {
     } else if (shape.hidden == Hc2048::kHidden) {
         body(Hc2048{});
     } else {
-        throw std::invalid_argument(
-            "hyperconnection: no route instantiates a hidden width of " +
-            std::to_string(shape.hidden) + "; this Op has " + kGeometryList);
+        throw std::invalid_argument("hyperconnection: no route instantiates a hidden width of " +
+                                    std::to_string(shape.hidden) + "; this Op has " +
+                                    kGeometryList);
     }
     if (shape.rank != 0 && shape.rank != Hc2560::kRank && shape.rank != Hc2048::kRank) {
         throw std::invalid_argument(
@@ -873,7 +878,7 @@ void hyperconnection_add_repeated(const Tensor& embedding, Tensor& hyper, cudaSt
     NINFER_PERF_SCOPE("hyper.add_repeated", embedding.ne[1], 0, 0,
                       flash_next_work::dense(0, embedding.ne[1], 0));
     with_geometry(state_shape(hyper),
-                [&](auto g) { add_repeated_impl<decltype(g)>(embedding, hyper, stream); });
+                  [&](auto g) { add_repeated_impl<decltype(g)>(embedding, hyper, stream); });
 }
 
 void hyperconnection_mean(const Tensor& hyper, Tensor& out, cudaStream_t stream) {
@@ -910,9 +915,10 @@ void hyperconnection_mix(const Tensor& hyper, const HyperConnectionWeights& weig
     with_geometry(shape, [&](auto g) {
         if (weights.down.n != decltype(g)::kRank || weights.up.n != decltype(g)::kHyper ||
             weights.up.k != decltype(g)::kRank) {
-            throw std::invalid_argument(
-                "hyperconnection: no route pairs this four-stream state with a low-rank matrix of " +
-                std::to_string(weights.down.n) + " rows; this Op has " + kGeometryList);
+            throw std::invalid_argument("hyperconnection: no route pairs this four-stream state "
+                                        "with a low-rank matrix of " +
+                                        std::to_string(weights.down.n) + " rows; this Op has " +
+                                        kGeometryList);
         }
         mix_impl<decltype(g)>(hyper, weights, block_input, injection, workspace, stream, bf16_gemm);
     });
@@ -932,9 +938,10 @@ void hyperconnection_combine_mix(Tensor& hyper, const Tensor& previous_block_out
     with_geometry(shape, [&](auto g) {
         if (weights.down.n != decltype(g)::kRank || weights.up.n != decltype(g)::kHyper ||
             weights.up.k != decltype(g)::kRank) {
-            throw std::invalid_argument(
-                "hyperconnection: no route pairs this four-stream state with a low-rank matrix of " +
-                std::to_string(weights.down.n) + " rows; this Op has " + kGeometryList);
+            throw std::invalid_argument("hyperconnection: no route pairs this four-stream state "
+                                        "with a low-rank matrix of " +
+                                        std::to_string(weights.down.n) + " rows; this Op has " +
+                                        kGeometryList);
         }
         combine_mix_impl<decltype(g)>(hyper, previous_block_output, previous_injection, weights,
                                       block_input, injection, workspace, stream, bf16_gemm);

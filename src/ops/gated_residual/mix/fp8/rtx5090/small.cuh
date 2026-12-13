@@ -78,12 +78,12 @@ __global__ __launch_bounds__(SmallDownSchedule<G, Columns>::kThreads,
             const int r = warp % S::kWarpsRows * S::kWarpRows + mr * 8 + 2 * (lane % 4);
             constexpr int TokenStride =
                 G::kTokenMajorPartials ? G::kSegmentPartitions * G::kRank : Rows;
-            const int part                  = blockIdx.x % G::kSegmentPartitions;
-            auto* out                       = G::kTokenMajorPartials
-                                                  ? partials +
+            const int part = blockIdx.x % G::kSegmentPartitions;
+            auto* out = G::kTokenMajorPartials
+                            ? partials +
                                   ((token0 + token) * G::kSegmentPartitions + part) * G::kRank +
                                   row + r
-                                                  : partials + blockIdx.x * Columns * Rows + token * Rows + r;
+                            : partials + blockIdx.x * Columns * Rows + token * Rows + r;
             *reinterpret_cast<float2*>(out) = make_float2(sum[mt][mr][0], sum[mt][mr][1]);
             *reinterpret_cast<float2*>(out + 8 * TokenStride) =
                 make_float2(sum[mt][mr][2], sum[mt][mr][3]);
@@ -195,12 +195,12 @@ __global__ __launch_bounds__(G::kUpGroup) void finish_small_down(
         if constexpr (Segmented) {
             constexpr int Rows   = SmallDownSchedule<G, PartialColumns>::kBlockRows;
             constexpr int Tokens = PartialColumns;
-            const int index      = G::kTokenMajorPartials
-                                       ? (token * G::kSegmentPartitions + part) * G::kRank + row
-                                       : ((row / Rows) * G::kSegmentPartitions + part) * Tokens * Rows +
+            const int index = G::kTokenMajorPartials
+                                  ? (token * G::kSegmentPartitions + part) * G::kRank + row
+                                  : ((row / Rows) * G::kSegmentPartitions + part) * Tokens * Rows +
                                         token * Rows + row % Rows;
-            const float value    = partial[index];
-            sum                  = fmaf(value, control[token * G::kSegmentPartitions + part], sum);
+            const float value = partial[index];
+            sum               = fmaf(value, control[token * G::kSegmentPartitions + part], sum);
         } else {
             sum += partial[(std::int64_t(part) * columns + token) * (G::kRank + G::kStreams) + row];
         }

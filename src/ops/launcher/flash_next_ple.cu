@@ -88,7 +88,7 @@ __global__ void gate_kernel(const __nv_bfloat16* hyper, const __nv_bfloat16* key
                         (1.0F + __bfloat162float(key_norm[stream * kHidden + d]));
         dot           = fmaf(q, k, dot);
     }
-    dot = reduce_sum(dot, partial) * rsqrtf(static_cast<float>(kHidden));
+    dot                     = reduce_sum(dot, partial) * rsqrtf(static_cast<float>(kHidden));
     const float transformed = copysignf(sqrtf(fmaxf(fabsf(dot), 1.0e-6F)), dot);
     const float gate        = 1.0F / (1.0F + expf(-transformed));
     for (int d = static_cast<int>(threadIdx.x); d < kHidden; d += static_cast<int>(blockDim.x)) {
@@ -312,9 +312,9 @@ int grid_for(std::int64_t count) {
 //     rows are final values and weights.embedding_scale is unused (null).
 void validate(const Tensor& hyper, const Tensor& gathered, const FlashNextPleWeights& weights,
               const Tensor& state, const Tensor& destination, int hidden, int hyper_width) {
-    const int tokens    = hyper.ne[1];
-    const bool fp8_stage = gathered.dtype == DType::FP8_E4M3FN;
-    const bool bf16_stage = gathered.dtype == DType::BF16;
+    const int tokens       = hyper.ne[1];
+    const bool fp8_stage   = gathered.dtype == DType::FP8_E4M3FN;
+    const bool bf16_stage  = gathered.dtype == DType::BF16;
     const bool scale_bound = fp8_stage ? (weights.embedding_scale.dtype == DType::BF16 &&
                                           weights.embedding_scale.numel() == 1)
                                        : weights.embedding_scale.data == nullptr;
@@ -388,13 +388,13 @@ void ple_impl(const Tensor& hyper, const Tensor& gathered, const FlashNextPleWei
             static_cast<const __nv_bfloat16*>(gated.data),
             static_cast<const __nv_bfloat16*>(weights.convolution_norm.data),
             static_cast<__nv_bfloat16*>(normalized.data));
-    dilated_conv_kernel<hyper_width><<<40, 256, 0, stream>>>(
-        static_cast<const __nv_bfloat16*>(normalized.data),
-        static_cast<const __nv_bfloat16*>(weights.convolution.data),
-        static_cast<const __nv_bfloat16*>(source_state.data),
-        static_cast<__nv_bfloat16*>(destination_state.data),
-        static_cast<const __nv_bfloat16*>(gated.data),
-        static_cast<__nv_bfloat16*>(destination.data), tokens);
+    dilated_conv_kernel<hyper_width>
+        <<<40, 256, 0, stream>>>(static_cast<const __nv_bfloat16*>(normalized.data),
+                                 static_cast<const __nv_bfloat16*>(weights.convolution.data),
+                                 static_cast<const __nv_bfloat16*>(source_state.data),
+                                 static_cast<__nv_bfloat16*>(destination_state.data),
+                                 static_cast<const __nv_bfloat16*>(gated.data),
+                                 static_cast<__nv_bfloat16*>(destination.data), tokens);
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -402,9 +402,9 @@ template <int Hidden>
 void ple_batch_update_impl(const Tensor& hyper, const Tensor& gathered,
                            const FlashNextPleWeights& weights, Tensor& states,
                            const Tensor& valid_columns, const Tensor& source_slots,
-                           const Tensor& destination_slots, std::int32_t width,
-                           std::int32_t batch, Tensor& destination, MemoryArena& workspace,
-                           cudaStream_t stream, Bf16GemmContext* bf16_gemm) {
+                           const Tensor& destination_slots, std::int32_t width, std::int32_t batch,
+                           Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
+                           Bf16GemmContext* bf16_gemm) {
     constexpr int hyper_width = kStreams * Hidden;
     if (width <= 0 || batch <= 0 || batch > 8 || hyper.ne[1] != width * batch ||
         states.dtype != DType::BF16 || !states.is_contiguous() || states.ne[0] != hyper_width ||
@@ -466,8 +466,8 @@ void ple_replay_record_impl(const Tensor& hyper, const Tensor& gathered,
         states.dtype != DType::BF16 || !states.is_contiguous() || states.ne[0] != hyper_width ||
         states.ne[1] != kState || source_slots.dtype != DType::I32 || source_slots.ne[0] != batch ||
         valid_columns.dtype != DType::I32 || valid_columns.ne[0] != batch ||
-        records.dtype != DType::BF16 || !records.is_contiguous() ||
-        records.ne[0] != hyper_width || records.ne[1] != width || records.ne[2] != batch) {
+        records.dtype != DType::BF16 || !records.is_contiguous() || records.ne[0] != hyper_width ||
+        records.ne[1] != width || records.ne[2] != batch) {
         throw std::invalid_argument("flash_next_ple_replay_record: invalid state geometry");
     }
     validate(hyper, gathered, weights, states.slice(2, 0, 1).view({hyper_width, kState}),
@@ -521,9 +521,8 @@ void ple_fold_impl(const Tensor& records, Tensor& states, PleFoldKernelRows pack
     const int width           = records.ne[1];
     const dim3 grid(40, static_cast<unsigned int>(row_count));
     ple_fold_kernel<hyper_width><<<grid, 256, 0, stream>>>(
-        static_cast<const __nv_bfloat16*>(records.data),
-        static_cast<__nv_bfloat16*>(states.data), packed, device_rows, row_count, width,
-        static_cast<std::int64_t>(hyper_width) * kState);
+        static_cast<const __nv_bfloat16*>(records.data), static_cast<__nv_bfloat16*>(states.data),
+        packed, device_rows, row_count, width, static_cast<std::int64_t>(hyper_width) * kState);
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -532,9 +531,12 @@ void ple_fold_impl(const Tensor& records, Tensor& states, PleFoldKernelRows pack
 template <class F>
 decltype(auto) dispatch_hidden(std::int64_t hyper_width, F&& f) {
     switch (hyper_width) {
-    case kHyper125B: return f(std::integral_constant<int, kHidden125B>{});
-    case kHyper35B: return f(std::integral_constant<int, kHidden35B>{});
-    default: throw std::invalid_argument("flash_next_ple: unsupported hyper-state width");
+    case kHyper125B:
+        return f(std::integral_constant<int, kHidden125B>{});
+    case kHyper35B:
+        return f(std::integral_constant<int, kHidden35B>{});
+    default:
+        throw std::invalid_argument("flash_next_ple: unsupported hyper-state width");
     }
 }
 
@@ -554,14 +556,13 @@ std::size_t flash_next_ple_workspace_capacity_bytes(std::int32_t tokens, std::in
     return static_cast<std::size_t>(elements * sizeof(__nv_bfloat16)) + 5 * 256;
 }
 
-void flash_next_ple(const Tensor& hyper, const Tensor& gathered,
-                    const FlashNextPleWeights& weights, const Tensor& source_state,
-                    Tensor& destination_state, Tensor& destination, MemoryArena& workspace,
-                    cudaStream_t stream, Bf16GemmContext* bf16_gemm) {
+void flash_next_ple(const Tensor& hyper, const Tensor& gathered, const FlashNextPleWeights& weights,
+                    const Tensor& source_state, Tensor& destination_state, Tensor& destination,
+                    MemoryArena& workspace, cudaStream_t stream, Bf16GemmContext* bf16_gemm) {
     NINFER_PERF_SCOPE("ple.prefill", hyper.ne[1], 1, 0, flash_next_work::ple(hyper.ne[1]));
     dispatch_hidden(hyper.ne[0], [&](auto hidden) {
         ple_impl<decltype(hidden)::value>(hyper, gathered, weights, source_state, destination_state,
-                                destination, workspace, stream, bf16_gemm);
+                                          destination, workspace, stream, bf16_gemm);
     });
 }
 
@@ -573,9 +574,9 @@ void flash_next_ple_batch_update(const Tensor& hyper, const Tensor& gathered,
                                  cudaStream_t stream, Bf16GemmContext* bf16_gemm) {
     NINFER_PERF_SCOPE("ple.update", hyper.ne[1], batch, 0, flash_next_work::ple(hyper.ne[1]));
     dispatch_hidden(hyper.ne[0], [&](auto hidden) {
-        ple_batch_update_impl<decltype(hidden)::value>(hyper, gathered, weights, states, valid_columns,
-                                              source_slots, destination_slots, width, batch,
-                                              destination, workspace, stream, bf16_gemm);
+        ple_batch_update_impl<decltype(hidden)::value>(
+            hyper, gathered, weights, states, valid_columns, source_slots, destination_slots, width,
+            batch, destination, workspace, stream, bf16_gemm);
     });
 }
 
@@ -587,9 +588,9 @@ void flash_next_ple_replay_record(const Tensor& hyper, const Tensor& gathered,
                                   Bf16GemmContext* bf16_gemm) {
     NINFER_PERF_SCOPE("ple.record", hyper.ne[1], batch, 0, flash_next_work::ple(hyper.ne[1]));
     dispatch_hidden(hyper.ne[0], [&](auto hidden) {
-        ple_replay_record_impl<decltype(hidden)::value>(hyper, gathered, weights, states, valid_columns,
-                                               source_slots, width, batch, records, destination,
-                                               workspace, stream, bf16_gemm);
+        ple_replay_record_impl<decltype(hidden)::value>(
+            hyper, gathered, weights, states, valid_columns, source_slots, width, batch, records,
+            destination, workspace, stream, bf16_gemm);
     });
 }
 
@@ -602,9 +603,8 @@ void flash_next_ple_replay_fold(const Tensor& records, Tensor& states,
     dispatch_hidden(records.ne[0], [&](auto hidden) {
         constexpr int hyper_width = kStreams * decltype(hidden)::value;
         if (!records.is_contiguous() || records.ne[0] != hyper_width ||
-            records.ne[2] < static_cast<std::int32_t>(rows.size()) ||
-            states.dtype != DType::BF16 || !states.is_contiguous() ||
-            states.ne[0] != hyper_width || states.ne[1] != kState) {
+            records.ne[2] < static_cast<std::int32_t>(rows.size()) || states.dtype != DType::BF16 ||
+            !states.is_contiguous() || states.ne[0] != hyper_width || states.ne[1] != kState) {
             throw std::invalid_argument("flash_next_ple_replay_fold: invalid geometry");
         }
         PleFoldKernelRows packed{};
@@ -618,7 +618,7 @@ void flash_next_ple_replay_fold(const Tensor& records, Tensor& states,
             packed.rows[i] = rows[i];
         }
         ple_fold_impl<decltype(hidden)::value>(records, states, packed, nullptr,
-                                     static_cast<int>(rows.size()), stream);
+                                               static_cast<int>(rows.size()), stream);
     });
 }
 
@@ -631,16 +631,16 @@ void flash_next_ple_replay_fold_device(const Tensor& records, Tensor& states,
     }
     dispatch_hidden(records.ne[0], [&](auto hidden) {
         constexpr int hyper_width = kStreams * decltype(hidden)::value;
-        if (!records.is_contiguous() || records.ne[0] != hyper_width ||
-            records.ne[2] < row_count || states.dtype != DType::BF16 || !states.is_contiguous() ||
-            states.ne[0] != hyper_width || states.ne[1] != kState || device_rows.data == nullptr ||
+        if (!records.is_contiguous() || records.ne[0] != hyper_width || records.ne[2] < row_count ||
+            states.dtype != DType::BF16 || !states.is_contiguous() || states.ne[0] != hyper_width ||
+            states.ne[1] != kState || device_rows.data == nullptr ||
             device_rows.dtype != DType::I32 || !device_rows.is_contiguous() ||
             device_rows.numel() < static_cast<std::int64_t>(4) * row_count) {
             throw std::invalid_argument("flash_next_ple_replay_fold: invalid device geometry");
         }
         ple_fold_impl<decltype(hidden)::value>(records, states, PleFoldKernelRows{},
-                                     static_cast<const std::int32_t*>(device_rows.data), row_count,
-                                     stream);
+                                               static_cast<const std::int32_t*>(device_rows.data),
+                                               row_count, stream);
     });
 }
 

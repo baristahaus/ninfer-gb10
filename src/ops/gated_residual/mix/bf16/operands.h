@@ -19,6 +19,7 @@ struct Shape {
 };
 
 constexpr std::int32_t residual_width(Shape shape) { return shape.width * hc::kStreams; }
+
 constexpr std::int32_t down_rows(Shape shape, Kind kind) {
     return shape.rank + (kind == Kind::Block ? hc::kStreams : 0);
 }
@@ -29,14 +30,16 @@ template <int Width, int Rank>
 struct Geometry {
     static constexpr int kWidth = Width, kRank = Rank, kStreams = hc::kStreams;
     static constexpr int kResidualWidth = Width * kStreams;
+
     static constexpr Shape shape() { return Shape{Width, Rank}; }
+
     static constexpr std::int32_t down_rows(Kind kind) {
         return Rank + (kind == Kind::Block ? kStreams : 0);
     }
 };
 
-using Hc2560 = Geometry<2560, 320>;  // Qwen3.8 Flash-Next 125B-A6B
-using Hc2048 = Geometry<2048, 256>;  // Qwen4.0 35B-A3B
+using Hc2560 = Geometry<2560, 320>; // Qwen3.8 Flash-Next 125B-A6B
+using Hc2048 = Geometry<2048, 256>; // Qwen4.0 35B-A3B
 
 struct Weights {
     Kind kind;

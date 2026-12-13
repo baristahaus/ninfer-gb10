@@ -25,24 +25,24 @@ inline constexpr int kGroupedRouterFirst = 47;
 
 inline void select_block_scaled(kernel::block_scaled::h2048_i512_e256_k8::Plan& plan, int tokens) {
     const int columns = tokens <= 16 ? 8 : tokens <= 128 ? 32 : 64;
-    plan              = {.format                = QType::NVFP4,
-                         .gate_columns          = tokens >= 3584 ? 128 : columns,
-                         .down_columns          = columns,
-                         .vector                = tokens == 1,
-                         .atomic_output         = tokens >= 128,
-                         .single_block_grouping = tokens <= 64,
-                         .shared_algorithm      = tokens < 8
-                                                     ? kernel::block_scaled::SharedAlgorithm::Vector
-                                                     : kernel::block_scaled::SharedAlgorithm::Mma,
-                         .queued_ctas_per_sm    = 6};
+    plan = {.format                = QType::NVFP4,
+            .gate_columns          = tokens >= 3584 ? 128 : columns,
+            .down_columns          = columns,
+            .vector                = tokens == 1,
+            .atomic_output         = tokens >= 128,
+            .single_block_grouping = tokens <= 64,
+            .shared_algorithm      = tokens < 8 ? kernel::block_scaled::SharedAlgorithm::Vector
+                                                : kernel::block_scaled::SharedAlgorithm::Mma,
+            .queued_ctas_per_sm    = 6};
 }
 
 // Unlike the fused-control h2560 path, this shape routes through the routing
 // op, so the router plan is part of the shape policy.
 inline void select_router(kernel::routing::RouterPlan& router, int tokens) {
-    router = {.algorithm    = tokens == 1                  ? kernel::routing::RouterAlgorithm::Vector
-                           : tokens >= kGroupedRouterFirst ? kernel::routing::RouterAlgorithm::Mma
-                                                           : kernel::routing::RouterAlgorithm::TokenTile,
+    router = {.algorithm    = tokens == 1 ? kernel::routing::RouterAlgorithm::Vector
+                              : tokens >= kGroupedRouterFirst
+                                  ? kernel::routing::RouterAlgorithm::Mma
+                                  : kernel::routing::RouterAlgorithm::TokenTile,
               .programmatic = true};
 }
 

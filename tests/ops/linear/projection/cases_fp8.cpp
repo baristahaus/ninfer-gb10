@@ -272,79 +272,77 @@ void run_fp8_a16(Suite& suite) {
     // accepts it only when both planes lie inside the parent payload and are disjoint. This case
     // builds the parent, slices it exactly as the model's row_view does, and checks every slice
     // against the parent's own rows through the public linear entry point.
-    suite.add(linear_suite::make_case("fp8", 640, 2048, 0, ops::LinearPolicy::A16Only,
-                                      linear_suite::Execution::Eager, "row-view-indexer"),
-              [] {
-                  int failures                = 0;
-                  constexpr std::int32_t kRows = 640;
-                  constexpr std::int32_t kCols = 2048;
-                  auto packed = make_fp8_weight(kRows, kCols, 937U);
-                  std::vector<std::int32_t> all_rows(kRows);
-                  for (std::int32_t row = 0; row < kRows; ++row) all_rows[row] = row;
-                  const auto reference =
-                      ninfer::test::quantized_weight::materialize_rows_fp32(packed, all_rows);
-                  DeviceBuffer device_weight(ninfer::test::cuda_environment().context.device(),
-                                             packed.payload.size());
-                  device_weight.copy_from_host(packed.payload.data(), device_weight.size());
-                  const Weight parent = packed.device_weight(device_weight.span());
-                  const auto slice  = [&](std::int32_t begin, std::int32_t rows) {
-                      Weight out      = parent;
-                      out.qdata       = static_cast<const std::byte*>(parent.qdata) +
-                                        static_cast<std::size_t>(begin) * parent.k;
-                      out.scales      = static_cast<const std::byte*>(parent.scales) +
-                                        static_cast<std::size_t>(begin) * 2;
-                      out.scale_ne[0] = rows;
-                      out.scale_nb[1] = out.scale_nb[2] = out.scale_nb[3] =
-                          static_cast<std::int64_t>(rows) * 2;
-                      out.n = out.shape[0] = out.padded_shape[0] = rows;
-                      return out;
-                  };
-                  const std::array slices{std::pair{0, 512}, std::pair{512, 128}};
-                  for (const auto& [begin, rows] : slices) {
-                      const Weight weight = slice(begin, rows);
-                      for (const int tokens : {1, 3, 17}) {
-                          std::vector<float> input(static_cast<std::size_t>(kCols) * tokens);
-                          test::fill_uniform(input, 947U + static_cast<std::uint32_t>(tokens),
-                                             -1.0F, 1.0F);
-                          test::round_to_bf16(input);
-                          auto device_input = test::to_device_bf16(input);
-                          test::GuardedDeviceBuffer device_output(
-                              static_cast<std::size_t>(rows) * tokens * sizeof(std::uint16_t));
-                          Tensor x(device_input.span(), DType::BF16, {kCols, tokens});
-                          Tensor y(device_output.span(), DType::BF16, {rows, tokens});
-                          ninfer::DeviceBuffer workspace_storage(
-                              ninfer::test::cuda_environment().context.device(), 256);
-                          MemoryArena workspace(workspace_storage.span());
-                          ops::linear(x, weight, y, ops::LinearPolicy::A16Only, workspace,
-                                      ninfer::test::cuda_environment().default_execution);
-                          test::cuda_synchronize();
-                          std::vector<double> expected(static_cast<std::size_t>(rows) * tokens);
-                          for (int token = 0; token < tokens; ++token) {
-                              for (std::int32_t row = 0; row < rows; ++row) {
-                                  double value = 0.0;
-                                  for (std::int32_t column = 0; column < kCols; ++column) {
-                                      value += double(reference[
-                                                   static_cast<std::size_t>(begin + row) * kCols +
-                                                   column]) *
-                                               input[static_cast<std::size_t>(token) * kCols +
-                                                     column];
-                                  }
-                                  expected[static_cast<std::size_t>(token) * rows + row] = value;
-                              }
-                          }
-                          const std::string label = "FP8 row view begin=" +
-                                                    std::to_string(begin) + " rows=" +
-                                                    std::to_string(rows) + " T=" +
-                                                    std::to_string(tokens);
-                          failures += test::verify_pointwise(
-                              label,
-                              test::from_device_bf16(device_output.data(), expected.size()),
-                              expected, {/*absolute*/ 2.0e-2, /*relative*/ 1.0e-2});
-                          failures += device_output.verify_guards(label.c_str());
-                      }
-                  }
-                  return failures;
-              });
+    suite.add(
+        linear_suite::make_case("fp8", 640, 2048, 0, ops::LinearPolicy::A16Only,
+                                linear_suite::Execution::Eager, "row-view-indexer"),
+        [] {
+            int failures                 = 0;
+            constexpr std::int32_t kRows = 640;
+            constexpr std::int32_t kCols = 2048;
+            auto packed                  = make_fp8_weight(kRows, kCols, 937U);
+            std::vector<std::int32_t> all_rows(kRows);
+            for (std::int32_t row = 0; row < kRows; ++row) all_rows[row] = row;
+            const auto reference =
+                ninfer::test::quantized_weight::materialize_rows_fp32(packed, all_rows);
+            DeviceBuffer device_weight(ninfer::test::cuda_environment().context.device(),
+                                       packed.payload.size());
+            device_weight.copy_from_host(packed.payload.data(), device_weight.size());
+            const Weight parent = packed.device_weight(device_weight.span());
+            const auto slice    = [&](std::int32_t begin, std::int32_t rows) {
+                Weight out      = parent;
+                out.qdata       = static_cast<const std::byte*>(parent.qdata) +
+                                  static_cast<std::size_t>(begin) * parent.k;
+                out.scales      = static_cast<const std::byte*>(parent.scales) +
+                                  static_cast<std::size_t>(begin) * 2;
+                out.scale_ne[0] = rows;
+                out.scale_nb[1] = out.scale_nb[2] = out.scale_nb[3] =
+                    static_cast<std::int64_t>(rows) * 2;
+                out.n = out.shape[0] = out.padded_shape[0] = rows;
+                return out;
+            };
+            const std::array slices{std::pair{0, 512}, std::pair{512, 128}};
+            for (const auto& [begin, rows] : slices) {
+                const Weight weight = slice(begin, rows);
+                for (const int tokens : {1, 3, 17}) {
+                    std::vector<float> input(static_cast<std::size_t>(kCols) * tokens);
+                    test::fill_uniform(input, 947U + static_cast<std::uint32_t>(tokens), -1.0F,
+                                       1.0F);
+                    test::round_to_bf16(input);
+                    auto device_input = test::to_device_bf16(input);
+                    test::GuardedDeviceBuffer device_output(static_cast<std::size_t>(rows) *
+                                                            tokens * sizeof(std::uint16_t));
+                    Tensor x(device_input.span(), DType::BF16, {kCols, tokens});
+                    Tensor y(device_output.span(), DType::BF16, {rows, tokens});
+                    ninfer::DeviceBuffer workspace_storage(
+                        ninfer::test::cuda_environment().context.device(), 256);
+                    MemoryArena workspace(workspace_storage.span());
+                    ops::linear(x, weight, y, ops::LinearPolicy::A16Only, workspace,
+                                ninfer::test::cuda_environment().default_execution);
+                    test::cuda_synchronize();
+                    std::vector<double> expected(static_cast<std::size_t>(rows) * tokens);
+                    for (int token = 0; token < tokens; ++token) {
+                        for (std::int32_t row = 0; row < rows; ++row) {
+                            double value = 0.0;
+                            for (std::int32_t column = 0; column < kCols; ++column) {
+                                value +=
+                                    double(reference[static_cast<std::size_t>(begin + row) * kCols +
+                                                     column]) *
+                                    input[static_cast<std::size_t>(token) * kCols + column];
+                            }
+                            expected[static_cast<std::size_t>(token) * rows + row] = value;
+                        }
+                    }
+                    const std::string label = "FP8 row view begin=" + std::to_string(begin) +
+                                              " rows=" + std::to_string(rows) +
+                                              " T=" + std::to_string(tokens);
+                    failures += test::verify_pointwise(
+                        label, test::from_device_bf16(device_output.data(), expected.size()),
+                        expected, {/*absolute*/ 2.0e-2, /*relative*/ 1.0e-2});
+                    failures += device_output.verify_guards(label.c_str());
+                }
+            }
+            return failures;
+        });
     for (const auto& shape : kWidthTwoFp8Shapes) {
         add_workspace_cases(suite, QType::FP8_E4M3FN_ROW_BF16, shape.n, shape.k);
     }

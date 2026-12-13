@@ -5,7 +5,7 @@
 #include "core/device.h"
 
 namespace ninfer::test::hc::mix {
-inline constexpr int kStreams = 4;
+inline constexpr int kStreams        = 4;
 inline constexpr int kCatalogColumns = 17;
 enum class Kind { Block, Final };
 enum class Pattern { Dense, Zero, InjectionOnly, RowMapping, Saturation };
@@ -15,12 +15,14 @@ const char* name(Kind kind);
 // against each geometry so a route, kernel or sizing change is checked on both.
 struct Geometry {
     int width, rank;
+
     int total() const { return width * kStreams; }
+
     int rows(Kind kind) const { return rank + (kind == Kind::Block ? kStreams : 0); }
 };
 
-inline constexpr Geometry kHc2560{2560, 320};  // Qwen3.8 Flash-Next 125B-A6B
-inline constexpr Geometry kHc2048{2048, 256};  // Qwen4.0 35B-A3B
+inline constexpr Geometry kHc2560{2560, 320}; // Qwen3.8 Flash-Next 125B-A6B
+inline constexpr Geometry kHc2048{2048, 256}; // Qwen4.0 35B-A3B
 const char* name(Geometry geometry);
 
 // Token extents where this geometry changes production route, plus their neighbours.

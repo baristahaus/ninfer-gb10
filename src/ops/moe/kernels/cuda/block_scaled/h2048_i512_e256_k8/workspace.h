@@ -23,9 +23,9 @@ Storage allocate(Arena& arena, const Plan& plan, int tokens, bool routed, int sh
         const auto integers = [&](int count) {
             return static_cast<int*>(arena.alloc(DType::I32, {count}).data);
         };
-        out.input_codes   = bytes(std::size_t(tokens) * kHidden / 2);
-        out.input_scales  = bytes(std::size_t(tokens) * (kHidden / 16));
-        out.product_codes = bytes(std::size_t(assignments) * kIntermediate / 2);
+        out.input_codes    = bytes(std::size_t(tokens) * kHidden / 2);
+        out.input_scales   = bytes(std::size_t(tokens) * (kHidden / 16));
+        out.product_codes  = bytes(std::size_t(assignments) * kIntermediate / 2);
         out.product_scales = bytes(std::size_t(assignments) * (kIntermediate / 16));
         if (plan.atomic_output) {
             out.routed_sum = static_cast<float*>(arena.alloc(DType::FP32, {kHidden, tokens}).data);
@@ -46,9 +46,9 @@ Storage allocate(Arena& arena, const Plan& plan, int tokens, bool routed, int sh
         if (!plan.atomic_output) { g.inverse = integers(assignments); }
     }
     if (shared_intermediate) {
-        const bool vector = plan.shared_algorithm == SharedAlgorithm::Vector;
-        const auto type   = vector ? DType::FP32 : DType::BF16;
-        const int planes  = vector || !plan.shared_split_activation ? 1 : 2;
+        const bool vector     = plan.shared_algorithm == SharedAlgorithm::Vector;
+        const auto type       = vector ? DType::FP32 : DType::BF16;
+        const int planes      = vector || !plan.shared_split_activation ? 1 : 2;
         out.shared_activation = arena.alloc(type, {shared_intermediate, tokens, planes}).data;
     }
     return out;

@@ -17,7 +17,7 @@ inline constexpr std::int32_t kFlashNextPleStageMaxTokens = 64;
 // resource), because the per-head vocab sizes and offsets differ between the tables.
 // This is a device-passable POD: the publish Op passes it to its kernel by value.
 struct FlashNextPleHashControls {
-    std::int64_t multipliers[3]      = {};
+    std::int64_t multipliers[3]                       = {};
     std::int64_t vocab_sizes[kFlashNextPleStageHeads] = {};
     std::int64_t offsets[kFlashNextPleStageHeads]     = {};
 };

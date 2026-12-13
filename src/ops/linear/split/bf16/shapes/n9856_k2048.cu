@@ -46,7 +46,7 @@ void launch_split(const Tensor& x, Weights weights, std::span<const Tensor> out,
 }
 } // namespace
 
-const SplitShape kBf16SplitN9856K2048{9856, 2048,
-                                     kSplitRows<512, 512, 128, 4096, 4096, 512>, launch_split};
+const SplitShape kBf16SplitN9856K2048{9856, 2048, kSplitRows<512, 512, 128, 4096, 4096, 512>,
+                                      launch_split};
 
 } // namespace ninfer::ops::detail::linear_split

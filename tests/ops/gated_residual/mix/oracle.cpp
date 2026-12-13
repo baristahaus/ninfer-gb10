@@ -49,7 +49,7 @@ Column reference_column(const Weights& w, std::span<const float> z) {
 }
 
 std::vector<Column> reference(const Weights& weights, std::span<const float> catalog) {
-    const int kTotal  = weights.geometry.total(), kRank = weights.geometry.rank;
+    const int kTotal = weights.geometry.total(), kRank = weights.geometry.rank;
     const int columns = int(catalog.size()) / kTotal;
     std::vector<Column> result(columns);
     parallel_rows(columns, std::uint64_t(columns) * kTotal * kRank, [&](int first, int last) {
@@ -60,8 +60,8 @@ std::vector<Column> reference(const Weights& weights, std::span<const float> cat
 }
 
 int verify(const Fixture& f, std::span<const Column> ref, const std::string& label) {
-    const int kWidth = f.geometry.width;
-    const auto output = from_device_bf16(f.x.data, std::size_t(kWidth) * f.columns);
+    const int kWidth           = f.geometry.width;
+    const auto output          = from_device_bf16(f.x.data, std::size_t(kWidth) * f.columns);
     const auto injection_words = from_device<float>(
         f.j.data, f.weights.kind == Kind::Block ? std::size_t(kStreams) * f.columns : 0);
     const std::vector<double> injection(injection_words.begin(), injection_words.end());

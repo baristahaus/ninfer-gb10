@@ -15,8 +15,7 @@
 #include <stdexcept>
 #include <string>
 
-#define NINFER_QWEN38_FLASH_NEXT_VARIANT                                                           \
-    ::ninfer::models::qwen4_35b_a3b::detail::Variant
+#define NINFER_QWEN38_FLASH_NEXT_VARIANT    ::ninfer::models::qwen4_35b_a3b::detail::Variant
 #define NINFER_QWEN38_FLASH_NEXT_RUNTIME_NS qwen4_35b_a3b_runtime
 #define NINFER_QWEN38_FLASH_NEXT            1
 #include "models/qwen3_8_flash_next/impl/runtime/instantiate.h"
@@ -204,8 +203,8 @@ void Variant::gdn_norm_control_projection(const Tensor& residual, const Tensor& 
     auto scope = workspace.scope();
     // The gating projections have one row per GDN value head (32), derived as
     // 2 * gdn_value_heads = 64 rows of workspace (125B: 2 * 48 = 96).
-    Tensor a   = workspace.alloc(DType::BF16, {TextConfig::gdn_value_heads, hidden.ne[1]});
-    Tensor b   = workspace.alloc(DType::BF16, {TextConfig::gdn_value_heads, hidden.ne[1]});
+    Tensor a = workspace.alloc(DType::BF16, {TextConfig::gdn_value_heads, hidden.ne[1]});
+    Tensor b = workspace.alloc(DType::BF16, {TextConfig::gdn_value_heads, hidden.ne[1]});
     ops::linear(hidden, weights.a_projection, a, execution);
     ops::linear(hidden, weights.b_projection, b, execution);
     ops::gdn_gating(a, b, weights.a_log, weights.dt_bias, g, beta, execution.stream());
@@ -303,8 +302,7 @@ std::size_t Variant::gdn_output_projection_workspace_capacity_bytes(
 std::size_t Variant::gdn_norm_control_projection_workspace_capacity_bytes(std::int32_t,
                                                                           std::int32_t last) {
     // The a/b gating tensors: 2 * gdn_value_heads rows (2 * 32 = 64; 125B: 2 * 48 = 96).
-    return static_cast<std::size_t>(2 * TextConfig::gdn_value_heads) * last *
-           sizeof(std::uint16_t);
+    return static_cast<std::size_t>(2 * TextConfig::gdn_value_heads) * last * sizeof(std::uint16_t);
 }
 
 std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
@@ -313,13 +311,12 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
     const std::size_t delta = static_cast<std::size_t>(TextConfig::hidden) *
                               static_cast<std::size_t>(last) * sizeof(std::uint16_t);
     // The shared expert is always the Q8 row-split bank the load-time quantization emits.
-    constexpr ops::SwiGLUProfile shared{
-        .hidden        = TextConfig::hidden,
-        .intermediate  = TextConfig::intermediate,
-        .gate_up_type  = QType::Q8_G32_FP16,
-        .down_type     = QType::Q8_G32_FP16,
-        .gate_up_layout = QuantLayout::RowSplit,
-        .down_layout   = QuantLayout::RowSplit};
+    constexpr ops::SwiGLUProfile shared{.hidden         = TextConfig::hidden,
+                                        .intermediate   = TextConfig::intermediate,
+                                        .gate_up_type   = QType::Q8_G32_FP16,
+                                        .down_type      = QType::Q8_G32_FP16,
+                                        .gate_up_layout = QuantLayout::RowSplit,
+                                        .down_layout    = QuantLayout::RowSplit};
     // One capacity query has to cover every artifact this package serves, and the grouped
     // expert kernel's layout differs between the routes, so the answer is the maximum of the
     // registered profiles: the q8/q8 and q4/q5 row-split pairs and, since S3 registered the
@@ -328,10 +325,9 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
     // scratch begins on the 256-byte boundary its workspace contract requires.
     const auto capacity = [&](ops::SwiGLUProfile routed_ffn) {
         const ops::MoeProfile profile{
-            .routed =
-                ops::RoutedSwiGLUProfile{.ffn     = routed_ffn,
-                                         .experts = TextConfig::moe_experts,
-                                         .top_k   = TextConfig::moe_top_k},
+            .routed = ops::RoutedSwiGLUProfile{.ffn     = routed_ffn,
+                                               .experts = TextConfig::moe_experts,
+                                               .top_k   = TextConfig::moe_top_k},
             .shared = shared};
         return ops::topk_softmax_swiglu_moe_workspace_capacity_bytes(
             profile, ops::ExpertSubsetKind::All, ops::MoeEpilogue::AddResidual, first, last);
@@ -360,14 +356,16 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile,
 
 void Variant::flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                              const Tensor& rope_positions, const Tensor& valid_columns,
-                             const Tensor& table_rows, const FullAttentionProjectionWeights& weights,
-                             PagedKVBatchLayerView cache, ops::CausalAttentionExecutionEnvelope envelope,
-                             Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
-                             ops::Bf16GemmContext* bf16_gemm, ops::FlashNextQsaIndexControl index_control) {
+                             const Tensor& table_rows,
+                             const FullAttentionProjectionWeights& weights,
+                             PagedKVBatchLayerView cache,
+                             ops::CausalAttentionExecutionEnvelope envelope, Tensor& destination,
+                             MemoryArena& workspace, cudaStream_t stream,
+                             ops::Bf16GemmContext* bf16_gemm,
+                             ops::FlashNextQsaIndexControl index_control) {
     // The QSA block dispatches on the registered head geometry (16/2 for the 35B).
     ops::flash_next_qsa(input, cache_positions, rope_positions, valid_columns, table_rows, weights,
-                        cache, envelope, destination, workspace, stream, bf16_gemm,
-                        index_control);
+                        cache, envelope, destination, workspace, stream, bf16_gemm, index_control);
 }
 
 void Variant::flash_next_gdn(const Tensor& input, const GdnProjectionWeights& weights,
@@ -413,27 +411,26 @@ void Variant::flash_next_ple(const Tensor& hyper, const Tensor& gathered,
 
 void Variant::flash_next_ple_batch_update(const Tensor& hyper, const Tensor& gathered,
                                           const ops::FlashNextPleWeights& weights, Tensor& states,
-                                          const Tensor& valid_columns,
-                                          const Tensor& source_slots,
+                                          const Tensor& valid_columns, const Tensor& source_slots,
                                           const Tensor& destination_slots, std::int32_t width,
                                           std::int32_t batch, Tensor& destination,
                                           MemoryArena& workspace, cudaStream_t stream,
                                           ops::Bf16GemmContext* bf16_gemm) {
-    ops::flash_next_ple_batch_update(hyper, gathered, weights, states, valid_columns,
-                                     source_slots, destination_slots, width, batch, destination,
-                                     workspace, stream, bf16_gemm);
+    ops::flash_next_ple_batch_update(hyper, gathered, weights, states, valid_columns, source_slots,
+                                     destination_slots, width, batch, destination, workspace,
+                                     stream, bf16_gemm);
 }
 
 void Variant::flash_next_ple_replay_record(const Tensor& hyper, const Tensor& gathered,
                                            const ops::FlashNextPleWeights& weights,
                                            const Tensor& states, const Tensor& valid_columns,
                                            const Tensor& source_slots, std::int32_t width,
-                                           std::int32_t batch, Tensor& records,
-                                           Tensor& destination, MemoryArena& workspace,
-                                           cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
-    ops::flash_next_ple_replay_record(hyper, gathered, weights, states, valid_columns,
-                                      source_slots, width, batch, records, destination, workspace,
-                                      stream, bf16_gemm);
+                                           std::int32_t batch, Tensor& records, Tensor& destination,
+                                           MemoryArena& workspace, cudaStream_t stream,
+                                           ops::Bf16GemmContext* bf16_gemm) {
+    ops::flash_next_ple_replay_record(hyper, gathered, weights, states, valid_columns, source_slots,
+                                      width, batch, records, destination, workspace, stream,
+                                      bf16_gemm);
 }
 
 void Variant::hyperconnection_repeat(const Tensor& input, Tensor& hyper, cudaStream_t stream) {
@@ -452,8 +449,7 @@ void Variant::hyperconnection_mean(const Tensor& hyper, Tensor& out, cudaStream_
 void Variant::hyperconnection_mix(const Tensor& hyper, const ops::HyperConnectionWeights& weights,
                                   Tensor& block_input, Tensor* injection, MemoryArena& workspace,
                                   cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
-    ops::hyperconnection_mix(hyper, weights, block_input, injection, workspace, stream,
-                             bf16_gemm);
+    ops::hyperconnection_mix(hyper, weights, block_input, injection, workspace, stream, bf16_gemm);
 }
 
 void Variant::hyperconnection_combine_mix(Tensor& hyper, const Tensor& previous_block_output,
@@ -475,8 +471,8 @@ std::size_t Variant::mtp_post_mixer_workspace_capacity_bytes(std::int32_t first,
                                                              std::int32_t last) {
     // The MTP hook refuses (no 35B MTP component); the capacity still sizes the same native
     // route the plan structure binds, so planning never sees a foreign shape.
-    return post_mixer_workspace_capacity_bytes(
-        WeightsProfile::Nvfp4, qwen3_8_flash_next::TextPhase::Verify, first, last);
+    return post_mixer_workspace_capacity_bytes(WeightsProfile::Nvfp4,
+                                               qwen3_8_flash_next::TextPhase::Verify, first, last);
 }
 
 } // namespace ninfer::models::qwen4_35b_a3b::detail

@@ -45,8 +45,8 @@ std::vector<Ids> reference_ids(const std::vector<std::int32_t>& sequence,
             const auto size  = controls.vocab_sizes[h];
             std::int64_t rem = value % size;
             if (rem < 0) { rem += size; }
-            out[p][h] = static_cast<std::uint32_t>(controls.offsets[h]) +
-                        static_cast<std::uint32_t>(rem);
+            out[p][h] =
+                static_cast<std::uint32_t>(controls.offsets[h]) + static_cast<std::uint32_t>(rem);
         }
         segment = sequence[p] == kEosToken ? 0 : segment + 1;
     }

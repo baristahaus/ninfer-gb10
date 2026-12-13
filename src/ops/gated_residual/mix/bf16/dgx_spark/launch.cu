@@ -61,23 +61,23 @@ void down(Operands o, Down schedule, Scratch scratch, cudaStream_t stream) {
         launch_bf16_a16_simt<DownSimt4<G>>(p, output, identity, stream);
         break;
     case Down::Direct64S6:
-        launch_bf16_a16_tma_mma<DirectSchedule<G,
-            Form, Bf16A16TmaMmaSchedule<64, 64, 64, 32, 16, 6, 1, Bf16MmaRaster::RowFast>>>(
+        launch_bf16_a16_tma_mma<DirectSchedule<
+            G, Form, Bf16A16TmaMmaSchedule<64, 64, 64, 32, 16, 6, 1, Bf16MmaRaster::RowFast>>>(
             p, output, identity, stream);
         break;
     case Down::Direct64S3:
-        launch_bf16_a16_tma_mma<DirectSchedule<G,
-            Form, Bf16A16TmaMmaSchedule<64, 64, 64, 32, 16, 3, 2, Bf16MmaRaster::RowFast>>>(
+        launch_bf16_a16_tma_mma<DirectSchedule<
+            G, Form, Bf16A16TmaMmaSchedule<64, 64, 64, 32, 16, 3, 2, Bf16MmaRaster::RowFast>>>(
             p, output, identity, stream);
         break;
     case Down::Direct128S4:
-        launch_bf16_a16_tma_mma<DirectSchedule<G,
-            Form, Bf16A16TmaMmaSchedule<128, 64, 64, 64, 16, 4, 1, Bf16MmaRaster::RowFast>>>(
+        launch_bf16_a16_tma_mma<DirectSchedule<
+            G, Form, Bf16A16TmaMmaSchedule<128, 64, 64, 64, 16, 4, 1, Bf16MmaRaster::RowFast>>>(
             p, output, identity, stream);
         break;
     case Down::Direct128S2:
-        launch_bf16_a16_tma_mma<DirectSchedule<G,
-            Form, Bf16A16TmaMmaSchedule<128, 64, 64, 64, 16, 2, 2, Bf16MmaRaster::RowFast>>>(
+        launch_bf16_a16_tma_mma<DirectSchedule<
+            G, Form, Bf16A16TmaMmaSchedule<128, 64, 64, 64, 16, 2, 2, Bf16MmaRaster::RowFast>>>(
             p, output, identity, stream);
         break;
     case Down::Split8x16:
@@ -109,7 +109,8 @@ void down(Operands o, Down schedule, Scratch scratch, cudaStream_t stream) {
             p, output, identity, partials, stream);
         break;
     case Down::Tma80:
-        launch_bf16_a16_tma_mma<DownSchedule<G, Form, Bf16A16TmaMmaSchedule<32, 80, 64, 16, 8, 5, 1>>>(
+        launch_bf16_a16_tma_mma<
+            DownSchedule<G, Form, Bf16A16TmaMmaSchedule<32, 80, 64, 16, 8, 5, 1>>>(
             p, output, identity, stream);
         break;
     }
@@ -130,8 +131,9 @@ void folded_up(Operands o, Scratch scratch, cudaStream_t stream) {
 
 template <class G, int Features>
 void tma_folded_up(Operands o, Scratch scratch, cudaStream_t stream) {
-    using S = Bf16ScheduleInstance<
-        Bf16A16TmaMmaSchedule<G::kStreams * Features, 64, 64, 32, 16, 2, 1>, G::kRank>;
+    using S =
+        Bf16ScheduleInstance<Bf16A16TmaMmaSchedule<G::kStreams * Features, 64, 64, 32, 16, 2, 1>,
+                             G::kRank>;
     const Bf16A16Operands p{static_cast<const __nv_bfloat16*>(scratch.activation),
                             static_cast<const __nv_bfloat16*>(o.up), G::kResidualWidth, G::kRank,
                             o.columns};
@@ -142,8 +144,9 @@ void tma_folded_up(Operands o, Scratch scratch, cudaStream_t stream) {
 
 template <class G, bool Prefetched>
 void tma_wide_up(Operands o, Scratch scratch, cudaStream_t stream) {
-    using S = Bf16ScheduleInstance<
-        Bf16A16TmaMmaSchedule<128, 64, 64, 64, 16, 2, Prefetched ? 2 : 1>, G::kRank>;
+    using S =
+        Bf16ScheduleInstance<Bf16A16TmaMmaSchedule<128, 64, 64, 64, 16, 2, Prefetched ? 2 : 1>,
+                             G::kRank>;
     using E = std::conditional_t<Prefetched, TmaEarlyMixEpilogue<G>, TmaMixEpilogue<G>>;
     const Bf16A16Operands p{static_cast<const __nv_bfloat16*>(scratch.activation),
                             static_cast<const __nv_bfloat16*>(o.up), G::kResidualWidth, G::kRank,

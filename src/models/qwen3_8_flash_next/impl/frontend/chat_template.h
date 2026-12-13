@@ -139,8 +139,8 @@ enum class ChatTemplateSemantics : std::uint8_t {
     ReasoningEffort,
     // The Qwen4-35B-A3B tokenizer-compat template: reasoning efforts {xhigh, high, low, off}
     // with a default of high, a terse "Reasoning effort is set to <effort>." system line, an
-    // unconditional `<tool_call>` assistant open (off renders the open plus an immediate close), and
-    // per-message `<|im_start|>tool` result blocks.
+    // unconditional `<tool_call>` assistant open (off renders the open plus an immediate close),
+    // and per-message `<|im_start|>tool` result blocks.
     Qwen4ReasoningEffort,
 };
 

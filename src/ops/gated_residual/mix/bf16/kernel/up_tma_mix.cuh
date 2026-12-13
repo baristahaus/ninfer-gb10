@@ -229,6 +229,7 @@ struct TmaEarlyMixEpilogue : TmaPrefetchedMixEpilogue<Geometry> {
     using Base = TmaPrefetchedMixEpilogue<Geometry>;
     template <class S>
     using PreparedInputs = typename Base::template PreparedInputs<S>;
+
     template <class S, bool FullTokens>
     __device__ __forceinline__ PreparedInputs<S> prepare_tile(int row_begin, int token_begin, int,
                                                               int tokens) const {

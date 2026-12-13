@@ -2480,9 +2480,7 @@ private:
         if (words > stride) {
             throw std::invalid_argument("grammar mask exceeds the vocabulary row stride");
         }
-        if (words < stride) {
-            mask.resize(stride, 0);
-        }
+        if (words < stride) { mask.resize(stride, 0); }
         instance_.program->stage_grammar_mask(sequence, mask);
     }
 

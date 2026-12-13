@@ -102,9 +102,7 @@ int validate(Weights& w, std::span<const Column> ref, CudaExecutionView e) {
         std::string message;
         try {
             f.invoke(e);
-        } catch (const std::invalid_argument& error) {
-            message = error.what();
-        }
+        } catch (const std::invalid_argument& error) { message = error.what(); }
         const auto names = [&](int value) {
             return message.find(std::to_string(value)) != std::string::npos;
         };
@@ -165,8 +163,7 @@ int validate(Weights& w, std::span<const Column> ref, CudaExecutionView e) {
     std::vector<std::pair<int, int>> intervals{{1, 2048},  {128, 129}, {160, 161}, {192, 193},
                                                {224, 225}, {320, 321}, {384, 385}, {448, 449},
                                                {512, 513}, {672, 673}, {768, 769}};
-    for (std::size_t i = 1; i < edges.size(); ++i)
-        intervals.push_back({edges[i - 1], edges[i]});
+    for (std::size_t i = 1; i < edges.size(); ++i) intervals.push_back({edges[i - 1], edges[i]});
     for (const auto [first, last] : intervals) {
         std::size_t maximum = 0;
         for (int m = first; m <= last; ++m) maximum = std::max(maximum, f.query(m, m));

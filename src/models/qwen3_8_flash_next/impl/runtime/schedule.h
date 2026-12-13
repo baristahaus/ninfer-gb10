@@ -96,8 +96,8 @@ struct MtpBatchContext {
     std::int32_t pending_fold_rows           = 0;
     // The host PLE gather stage (Flash-Next): the round publishes its verify columns' row IDs
     // at its head and waits for the staged rows before its first PLE consumer.
-    ops::FlashNextPleStageMailbox* ple_stage_mailbox = nullptr;
-    const void* ple_stage_staging                    = nullptr;
+    ops::FlashNextPleStageMailbox* ple_stage_mailbox    = nullptr;
+    const void* ple_stage_staging                       = nullptr;
     const qwen3_8_flash_next::PleHashControls* ple_hash = nullptr;
 };
 
@@ -111,9 +111,9 @@ struct DFlashBatchContext {
     Tensor& continuation_hidden_store;
     // The Flash-Next target's verify columns consume PLE rows exactly as the MTP round's do:
     // either pre-staged rows or the host gather stage the round publishes into.
-    const Tensor* ple_embeddings                     = nullptr;
-    ops::FlashNextPleStageMailbox* ple_stage_mailbox = nullptr;
-    const void* ple_stage_staging                    = nullptr;
+    const Tensor* ple_embeddings                        = nullptr;
+    ops::FlashNextPleStageMailbox* ple_stage_mailbox    = nullptr;
+    const void* ple_stage_staging                       = nullptr;
     const qwen3_8_flash_next::PleHashControls* ple_hash = nullptr;
 };
 

@@ -212,10 +212,9 @@ Tensor UploadSlots::device_slot(std::uint32_t slot, std::uint32_t tokens,
                                 std::uint32_t batch) const {
     auto& p          = *impl_;
     const auto bytes = p.bytes(tokens, batch);
-    return Tensor(
-        p.slots.at(slot).device.span().subspan(0, bytes), DType::BF16,
-        {static_cast<std::int32_t>(p.embedding), static_cast<std::int32_t>(tokens),
-         static_cast<std::int32_t>(batch)});
+    return Tensor(p.slots.at(slot).device.span().subspan(0, bytes), DType::BF16,
+                  {static_cast<std::int32_t>(p.embedding), static_cast<std::int32_t>(tokens),
+                   static_cast<std::int32_t>(batch)});
 }
 
 DeviceEmbedding UploadSlots::binding(std::uint32_t slot, std::uint32_t tokens,
@@ -226,8 +225,7 @@ DeviceEmbedding UploadSlots::binding(std::uint32_t slot, std::uint32_t tokens,
 
 UploadMemory UploadSlots::memory() const noexcept {
     const auto& p = *impl_;
-    return memory(p.embedding, p.max_positions,
-                  static_cast<std::uint32_t>(p.slots.size()));
+    return memory(p.embedding, p.max_positions, static_cast<std::uint32_t>(p.slots.size()));
 }
 
 } // namespace ninfer::models::qwen4_exp::ple

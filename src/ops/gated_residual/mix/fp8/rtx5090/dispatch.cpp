@@ -23,7 +23,7 @@ const Implementation& implementation(LinearProfile down, LinearProfile up) {
                      std::to_string(entry.width) + "x" + std::to_string(entry.rank);
     throw std::invalid_argument("hc_mix FP8: unsupported down/up geometry: got down " +
                                 std::to_string(down.n) + "x" + std::to_string(down.k) + ", up " +
-                                std::to_string(up.n) + "x" + std::to_string(up.k) + "; this target " +
-                                "instantiates " + supported);
+                                std::to_string(up.n) + "x" + std::to_string(up.k) +
+                                "; this target " + "instantiates " + supported);
 }
 } // namespace ninfer::ops::detail::hc::mix::fp8

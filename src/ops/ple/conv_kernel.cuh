@@ -75,8 +75,8 @@ __global__ void conv_add_kernel(const __grid_constant__ ConvArguments a) {
 template <int Block, int Width, int Tile>
 __global__ void conv_add_tiled_kernel(const __grid_constant__ ConvArguments a) {
     const int channel_tiles = (a.channels + Block * Width - 1) / (Block * Width);
-    const auto time_tiles  = (std::int64_t(a.tokens) + Tile - 1) / Tile;
-    const auto work        = time_tiles * a.batch * channel_tiles;
+    const auto time_tiles   = (std::int64_t(a.tokens) + Tile - 1) / Tile;
+    const auto work         = time_tiles * a.batch * channel_tiles;
     for (std::int64_t job = blockIdx.x; job < work; job += gridDim.x) {
         const int c = (job % channel_tiles * Block + threadIdx.x) * Width;
         if (c >= a.channels) continue;
@@ -132,7 +132,7 @@ __global__ void conv_add_tiled_kernel(const __grid_constant__ ConvArguments a) {
 template <int Block, int Width, bool WithConv>
 __global__ void conv_norm_kernel(const __grid_constant__ ConvArguments a) {
     constexpr int kMaxItems = (kMaximumFeatures + Block * Width - 1) / (Block * Width);
-    const int items = (a.features + Block * Width - 1) / (Block * Width);
+    const int items         = (a.features + Block * Width - 1) / (Block * Width);
     __shared__ float sums[Block / 32];
     __shared__ float inverse;
     const std::int64_t work = std::int64_t(a.tokens) * a.batch * kStreams;
@@ -164,7 +164,8 @@ __global__ void conv_norm_kernel(const __grid_constant__ ConvArguments a) {
                     values[i] = conv_value<Width>(a, source, column, t, c);
                     values[i].store(a.updated + column * a.channels + c);
                 } else
-                    values[i] = common::Bf16Vector<Width>::load(a.updated + column * a.channels + c);
+                    values[i] =
+                        common::Bf16Vector<Width>::load(a.updated + column * a.channels + c);
 #pragma unroll
                 for (int v = 0; v < Width; ++v) {
                     const float y = __bfloat162float(values[i].word[v]);

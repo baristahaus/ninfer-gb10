@@ -104,7 +104,7 @@ ExecutionPlan physical_plan(std::shared_ptr<const execution::ModelProfile> profi
         std::max(o.prefill_chunk, o.max_concurrency * (o.speculative.draft_tokens + 1));
     if (out.profile->ple_placement == ple::Placement::Disk) {
         out.ple_upload        = ple::UploadSlots::memory(out.profile->config.text.ple.embedding,
-                                                        out.ple.max_positions, 2);
+                                                         out.ple.max_positions, 2);
         out.ple_prepare_bytes = ple::disk::PrepareService::memory_bytes(table, out.ple, 2);
     }
     if (out.profile->local.size > 1 && o.context_cache.host_capacity_bytes.value_or(0)) {

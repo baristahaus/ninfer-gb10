@@ -27,7 +27,8 @@ struct MixWeights {
                          6203, -std::sqrt(3.F / (geometry.width * kStreams)),
                          std::sqrt(3.F / (geometry.width * kStreams)))),
           up(make_bf16(std::size_t(geometry.width) * kStreams * geometry.rank, 6207,
-                       -4.F * std::sqrt(3.F / geometry.rank), 4.F * std::sqrt(3.F / geometry.rank))),
+                       -4.F * std::sqrt(3.F / geometry.rank),
+                       4.F * std::sqrt(3.F / geometry.rank))),
           wd(bf16_weight(down, geometry.rank + (op == Op::BlockMix ? kStreams : 0),
                          geometry.width * kStreams)),
           wu(bf16_weight(up, geometry.width * kStreams, geometry.rank)) {}
@@ -60,8 +61,7 @@ struct MixFixture {
         if (op == Op::BlockMix)
             ops::hc_mix(z, ops::HcBf16MixWeights{weights.wd, weights.wu}, arena, x, j, execution);
         else
-            ops::hc_mix(z, ops::HcBf16FinalMixWeights{weights.wd, weights.wu}, arena, x,
-                        execution);
+            ops::hc_mix(z, ops::HcBf16FinalMixWeights{weights.wd, weights.wu}, arena, x, execution);
     }
 
     void restore(CudaExecutionView) {}

@@ -42,14 +42,14 @@ __global__ void publish_ids_kernel(const std::int32_t* tokens, const std::int32_
             product(current, static_cast<unsigned long long>(controls.multipliers[0])) ^
             product(shifted1, static_cast<unsigned long long>(controls.multipliers[1]));
         const unsigned long long hashed =
-            head < 8
-                ? bigram
-                : bigram ^ product(shifted2, static_cast<unsigned long long>(controls.multipliers[2]));
-        const auto modulus = static_cast<long long>(controls.vocab_sizes[head]);
+            head < 8 ? bigram
+                     : bigram ^ product(shifted2,
+                                        static_cast<unsigned long long>(controls.multipliers[2]));
+        const auto modulus  = static_cast<long long>(controls.vocab_sizes[head]);
         long long remainder = static_cast<long long>(hashed) % modulus;
         if (remainder < 0) { remainder += modulus; }
-        mailbox->ids[item] =
-            static_cast<std::uint32_t>(controls.offsets[head]) + static_cast<std::uint32_t>(remainder);
+        mailbox->ids[item] = static_cast<std::uint32_t>(controls.offsets[head]) +
+                             static_cast<std::uint32_t>(remainder);
     }
     // Every writer orders its IDs at system scope before the barrier, so the host never sees
     // the new sequence ahead of any ID.
@@ -98,7 +98,9 @@ void flash_next_ple_publish_ids(const Tensor& tokens, const Tensor& history,
         throw std::invalid_argument("flash_next_ple_publish_ids: invalid tokens or history");
     }
     for (const auto size : controls.vocab_sizes) {
-        if (size <= 0) { throw std::invalid_argument("flash_next_ple_publish_ids: invalid hash controls"); }
+        if (size <= 0) {
+            throw std::invalid_argument("flash_next_ple_publish_ids: invalid hash controls");
+        }
     }
     publish_ids_kernel<<<1, 256, 0, stream>>>(static_cast<const std::int32_t*>(tokens.data),
                                               static_cast<const std::int32_t*>(history.data),

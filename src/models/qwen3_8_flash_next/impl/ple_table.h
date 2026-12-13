@@ -30,17 +30,19 @@ inline constexpr std::int32_t kPleHeadWidth35B  = 128;
 constexpr std::int32_t ple_stage_element_bytes(std::int32_t ple_width) {
     return ple_width == kPleHeadWidth35B ? 2 : 1;
 }
+
 constexpr std::int32_t ple_stage_bytes_per_token(std::int32_t ple_width) {
     return kPleHeads * ple_width * ple_stage_element_bytes(ple_width);
 }
+
 constexpr DType ple_stage_dtype(std::int32_t ple_width) {
     return ple_width == kPleHeadWidth35B ? DType::BF16 : DType::FP8_E4M3FN;
 }
 
 /** Row count and hashed-row width of one package's PLE table, from its TextConfig. */
 struct PleTableGeometry {
-    std::uint64_t rows       = 0;
-    std::int32_t head_width  = 0;
+    std::uint64_t rows      = 0;
+    std::int32_t head_width = 0;
 };
 
 using PleIds = std::array<std::uint32_t, kPleHeads>;
@@ -52,10 +54,10 @@ using PleHashControls = ops::FlashNextPleHashControls;
 
 inline constexpr PleHashControls kPleHashControls125B = {
     {23703573157769LL, 20109073645365LL, 8052911324071LL},
-    {20000003, 20000023, 20000033, 20000047, 20000059, 20000063, 20000069, 20000077,
-     20000081, 20000093, 20000107, 20000147, 20000153, 20000159, 20000161, 20000171},
-    {0,         20000003,  40000026,  60000059,  80000106,  100000165, 120000228, 140000297,
-     160000374, 180000455, 200000548, 220000655, 240000802, 260000955, 280001114, 300001275},
+    {20000003, 20000023, 20000033, 20000047, 20000059, 20000063, 20000069, 20000077, 20000081,
+     20000093, 20000107, 20000147, 20000153, 20000159, 20000161, 20000171},
+    {0, 20000003, 40000026, 60000059, 80000106, 100000165, 120000228, 140000297, 160000374,
+     180000455, 200000548, 220000655, 240000802, 260000955, 280001114, 300001275},
 };
 
 /** Parses a frontend/ple_hash_controls resource: 280 bytes, three int64 LE arrays
@@ -107,9 +109,9 @@ public:
      * callers that already own the mapping, e.g. qualification over host memory). */
     struct ShardSpec {
         artifact::MappedRange pages;
-        std::uint64_t rows      = 0;
-        std::int32_t row_width  = 0;
-        float divisor           = 1.0F;
+        std::uint64_t rows     = 0;
+        std::int32_t row_width = 0;
+        float divisor          = 1.0F;
     };
 
     /** Binds every complete part of the table object; validates the representation and
@@ -123,7 +125,9 @@ public:
     ~PleNf4Table();
 
     [[nodiscard]] std::uint64_t rows() const noexcept { return rows_; }
+
     [[nodiscard]] std::int32_t head_width() const noexcept { return head_width_; }
+
     [[nodiscard]] std::size_t shard_count() const noexcept;
 
     /** Token-major BF16 staging of the selected rows; output is
@@ -144,6 +148,7 @@ inline void gather_ple(const artifact::MappedRange& table, std::span<const PleId
                        std::span<std::byte> output, PleTableGeometry geometry) {
     gather_ple_fp8(table, ids, output, geometry);
 }
+
 inline void gather_ple(const PleNf4Table& table, std::span<const PleIds> ids,
                        std::span<std::byte> output, PleTableGeometry geometry) {
     if (table.rows() != geometry.rows || table.head_width() != geometry.head_width) {

@@ -17,7 +17,7 @@ const ShapePolicy& shape_dispatch(const RoutedSwiGLUProfile& profile) {
     case QType::NVFP4:
         // Geometry-aware: intermediate 512 is the 35B leaf, 640 the 125B leaf.
         return profile.ffn.intermediate == 512 ? nvfp4_h2048_i512_e256_k8()
-                                              : nvfp4_h2560_i640_e512_k10();
+                                               : nvfp4_h2560_i640_e512_k10();
     case QType::Q5_G64_FP16:
         return q4_q5_h2048_i512_e256_k8();
     case QType::Q6_G64_FP16:

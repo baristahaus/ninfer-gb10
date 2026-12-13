@@ -73,8 +73,10 @@ void copy_i32(const std::int32_t* source, Tensor& destination, cudaStream_t stre
 // implements `Variant::post_mixer_moe` with the same overwrite contract. The Qwen4-35B cut over
 // to the general `ops::moe` route (scope §5 S2) and therefore owns its route; the Flash-Next
 // packages that keep the family's two routes fall through to the dispatch below, unchanged.
-template <class V> inline constexpr bool variant_owns_post_mixer_v = false;
-template <class V> requires requires { V::owns_post_mixer_route; }
+template <class V>
+inline constexpr bool variant_owns_post_mixer_v = false;
+template <class V>
+    requires requires { V::owns_post_mixer_route; }
 inline constexpr bool variant_owns_post_mixer_v<V> = V::owns_post_mixer_route;
 
 // The package-owned route, wrapped so the call depends on a template parameter: a package that
@@ -586,7 +588,7 @@ void TextContext::mtp_forward_flash_next(const Tensor& ids, const Tensor& hidden
     Tensor block_output = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
     Tensor injection    = work_.alloc(DType::BF16, {4, tokens});
     Variant::hyperconnection_mix(hyper, mtp_.payload->attention_hc, block_input, &injection, work_,
-                             stream);
+                                 stream);
 
     Tensor cache_positions = positions.view({width, batch});
     // Three-axis MRoPE positions hold three values per token ([T,3] or [width,batch,3]); text
@@ -623,7 +625,7 @@ void TextContext::mtp_forward_flash_next(const Tensor& ids, const Tensor& hidden
         envelope, block_output, work_, stream, bf16_gemm_,
         {.selected_indices = selected_qsa_indices, .reused_indices = reused_qsa_indices});
     Variant::hyperconnection_combine_mix(hyper, block_output, injection, mtp_.payload->mlp_hc,
-                                     block_input, &injection, work_, stream);
+                                         block_input, &injection, work_, stream);
     post_mixer_moe(block_input, mtp_.payload->post_mixer, block_output, work_, execution);
 
     Variant::hyperconnection_combine(hyper, block_output, injection, stream);
@@ -1442,24 +1444,24 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                     }
                     Tensor records = ple_replay_records_->slice(2, 0, batch).slice(1, 0, width);
                     Variant::flash_next_ple_replay_record(hyper, gathered, source.ple, *ple_state_,
-                                                      valid, *active_linear_state_source_slots_,
-                                                      width, batch, records, ple_output, work_,
-                                                      stream, bf16_gemm_);
+                                                          valid, *active_linear_state_source_slots_,
+                                                          width, batch, records, ple_output, work_,
+                                                          stream, bf16_gemm_);
                 } else {
-                    Variant::flash_next_ple_batch_update(hyper, gathered, source.ple, *ple_state_,
-                                                     valid, *active_linear_state_source_slots_,
-                                                     *active_linear_state_destination_slots_, width,
-                                                     batch, ple_output, work_, stream, bf16_gemm_);
+                    Variant::flash_next_ple_batch_update(
+                        hyper, gathered, source.ple, *ple_state_, valid,
+                        *active_linear_state_source_slots_, *active_linear_state_destination_slots_,
+                        width, batch, ple_output, work_, stream, bf16_gemm_);
                 }
             } else {
                 // A fork continues from the source checkpoint into another slot, exactly as
                 // the GDN layers do; the destination slot's prior content is never read.
-                const Tensor ple_source =
-                    ple_state_->slice(2, linear_state_source_slot_, 1).view({TextConfig::residual_width, 9});
-                Tensor ple_destination =
-                    ple_state_->slice(2, linear_state_destination_slot_, 1).view({TextConfig::residual_width, 9});
+                const Tensor ple_source = ple_state_->slice(2, linear_state_source_slot_, 1)
+                                              .view({TextConfig::residual_width, 9});
+                Tensor ple_destination  = ple_state_->slice(2, linear_state_destination_slot_, 1)
+                                              .view({TextConfig::residual_width, 9});
                 Variant::flash_next_ple(hyper, gathered, source.ple, ple_source, ple_destination,
-                                    ple_output, work_, stream, bf16_gemm_);
+                                        ple_output, work_, stream, bf16_gemm_);
             }
             ops::residual_add(ple_output, hyper, execution);
         }
@@ -1467,9 +1469,10 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
         const ops::HyperConnectionWeights& attention_hc = source.attention_hc;
         if (pending) {
             Variant::hyperconnection_combine_mix(hyper, block_output, injection, attention_hc,
-                                             block_input, &injection, work_, stream);
+                                                 block_input, &injection, work_, stream);
         } else {
-            Variant::hyperconnection_mix(hyper, attention_hc, block_input, &injection, work_, stream);
+            Variant::hyperconnection_mix(hyper, attention_hc, block_input, &injection, work_,
+                                         stream);
         }
         // block_input now carries the completed previous layer (residual, attention, and MLP);
         // that is the target hidden state the masked-draft feature projection consumes.
@@ -1495,8 +1498,8 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                           kv_.layer_view(static_cast<std::uint32_t>(full_index)))
                     : batch_text_kv_->batch_layer_view(static_cast<std::uint32_t>(full_index));
             Variant::flash_next_qsa(block_input, positions, rope_positions, valid, table_rows,
-                                source.projection, cache, *active_causal_attention_envelope_,
-                                block_output, work_, stream, bf16_gemm_);
+                                    source.projection, cache, *active_causal_attention_envelope_,
+                                    block_output, work_, stream, bf16_gemm_);
             ++full_index;
         } else {
             if (ph == Phase::Verify) {
@@ -1536,14 +1539,15 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
                                                              linear_state_source_slot_);
                 Tensor recurrent_out = state_.recurrent_slot(static_cast<std::uint32_t>(gdn_index),
                                                              linear_state_destination_slot_);
-                Variant::flash_next_gdn(block_input, source.projection, conv_in, conv_out, recurrent_in,
-                                    recurrent_out, block_output, work_, execution, bf16_gemm_);
+                Variant::flash_next_gdn(block_input, source.projection, conv_in, conv_out,
+                                        recurrent_in, recurrent_out, block_output, work_, execution,
+                                        bf16_gemm_);
             }
             ++gdn_index;
         }
 
-        Variant::hyperconnection_combine_mix(hyper, block_output, injection, source.mlp_hc, block_input,
-                                         &injection, work_, stream);
+        Variant::hyperconnection_combine_mix(hyper, block_output, injection, source.mlp_hc,
+                                             block_input, &injection, work_, stream);
         post_mixer_moe(block_input, source.post_mixer, block_output, work_, execution);
 
         pending = true;
@@ -1738,9 +1742,9 @@ TextContext::prefill_impl(std::span<const int> ids, const TextPrefill* text_pref
                 gathered,
                 qwen3_8_flash_next::PleTableGeometry{
                     static_cast<std::uint64_t>(TextConfig::ple_rows), TextConfig::ple_width});
-            Tensor gathered_device = work_.alloc(
-                qwen3_8_flash_next::ple_stage_dtype(TextConfig::ple_width),
-                {TextConfig::hidden, len});
+            Tensor gathered_device =
+                work_.alloc(qwen3_8_flash_next::ple_stage_dtype(TextConfig::ple_width),
+                            {TextConfig::hidden, len});
             CUDA_CHECK(cudaMemcpyAsync(gathered_device.data, gathered.data(), gathered.size(),
                                        cudaMemcpyHostToDevice, s));
             ScopedPositions scoped_ple(active_ple_embeddings_, gathered_device);

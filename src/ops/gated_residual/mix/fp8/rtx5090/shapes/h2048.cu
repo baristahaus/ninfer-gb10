@@ -35,9 +35,9 @@ struct Schedule : Hc2048 {
     using DownBulk    = Fp8A8TmaMmaSchedule<64, 64, 128, 2, 2, 3, 2, Fp8MmaRaster::RowFast>;
     using DownPrefill = Fp8A8TmaMmaSchedule<64, 128, 128, 2, 4, 3, 1, Fp8MmaRaster::RowFast>;
     using UpThin      = Fp8ScheduleInstance<
-             Fp8A8MmaSchedule<32, 64, 128, 1, 4, 2, 4, Cache::cg, Cache::ca,
-                              Fp8MmaFragmentPipeline::PingPong, Fp8MmaRaster::TokenFast>,
-             kRank>;
+        Fp8A8MmaSchedule<32, 64, 128, 1, 4, 2, 4, Cache::cg, Cache::ca,
+                         Fp8MmaFragmentPipeline::PingPong, Fp8MmaRaster::TokenFast>,
+        kRank>;
     using UpMedium = Fp8ScheduleInstance<
         Fp8A8MmaSchedule<32, 64, 64, 1, 4, 2, 4, Cache::cg, Cache::ca,
                          Fp8MmaFragmentPipeline::PingPong, Fp8MmaRaster::TokenFast>,
@@ -105,9 +105,9 @@ struct Schedule : Hc2048 {
     template <class F>
     static decltype(auto) with_vector(int m, bool grouped, F&& f) {
         const auto submit = [&]<int Columns, bool Grouped>() -> decltype(auto) {
-            return f.template operator() < Columns, Vector<Columns, Grouped>,
-                   vector_parts<Columns, Grouped>(),
-                   Grouped ? UpEncoding::Group : UpEncoding::None > ();
+            return f.template
+            operator()<Columns, Vector<Columns, Grouped>, vector_parts<Columns, Grouped>(),
+                       Grouped ? UpEncoding::Group : UpEncoding::None>();
         };
         if (grouped) {
             if (m < 2 || m > kDownVectorColumns)

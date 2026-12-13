@@ -119,7 +119,7 @@ struct RowReader::Impl {
 
     const Table& table;
     std::uint32_t owner_rows, part_capacity, read_bytes = 4096;
-    std::size_t row_bytes = 0;
+    std::size_t row_bytes      = 0;
     std::uint32_t row_elements = 0;
     std::vector<Owner> owners;
     std::vector<Target> targets;
@@ -150,8 +150,8 @@ struct RowReader::Impl {
                    (std::bit_ceil(std::size_t(rows) * 2) +
                     std::bit_ceil(std::size_t(fragments) * 2)) *
                        sizeof(std::uint32_t) +
-                   (rows + cache_sets * 4) * row_bytes +
-                   cache_sets * sizeof(CacheSet) + segments * sizeof(artifact::ReadSegment) +
+                   (rows + cache_sets * 4) * row_bytes + cache_sets * sizeof(CacheSet) +
+                   segments * sizeof(artifact::ReadSegment) +
                    depth * (read_bytes + sizeof(MemorySpan) + sizeof(io::ReadCompletion) +
                             sizeof(std::uint32_t));
         }
@@ -401,8 +401,7 @@ void RowReader::begin(std::uint32_t id, std::span<std::uint16_t> output, bool re
 void RowReader::request(std::uint32_t owner_id, std::uint32_t destination, std::uint32_t row_id) {
     auto& p     = *impl_;
     auto& owner = p.owner(owner_id);
-    if (destination >= owner.output.size() / p.row_elements ||
-        row_id >= p.table.parameters().rows)
+    if (destination >= owner.output.size() / p.row_elements || row_id >= p.table.parameters().rows)
         throw std::invalid_argument("invalid PLE row request");
     const auto target_id = owner_id * p.owner_rows + destination;
     auto& target         = p.targets[target_id];
@@ -483,9 +482,9 @@ void RowReader::request(std::uint32_t owner_id, std::uint32_t destination, std::
     row.head = target_id;
     owner.targets.push_back(target_id);
     if (row.ready) {
-        decode_nf4_row(row.bytes, *row.lut,
-                       owner.output.subspan(std::size_t(destination) * p.row_elements,
-                                            p.row_elements));
+        decode_nf4_row(
+            row.bytes, *row.lut,
+            owner.output.subspan(std::size_t(destination) * p.row_elements, p.row_elements));
     } else {
         ++row.active;
         ++owner.pending;

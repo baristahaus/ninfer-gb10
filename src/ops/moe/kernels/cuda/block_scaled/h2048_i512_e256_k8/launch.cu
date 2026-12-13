@@ -288,7 +288,7 @@ void launch(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertRoute
     }
     if (shared) {
         h2048_i512_e256_k8::launch_shared(x, *shared, routes, mode, destination, s, plan,
-                                  execution);
+                                          execution);
     } else {
         with_output(destination, mode, [&](auto output) {
             const int elements = x.ne[1] * kHidden;

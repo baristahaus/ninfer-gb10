@@ -11,8 +11,8 @@ struct Geometry {
     bool operator==(const Geometry&) const = default;
 };
 
-inline constexpr Geometry kHc2560{2560, 320};  // Qwen3.8 Flash-Next 125B-A6B
-inline constexpr Geometry kHc2048{2048, 256};  // Qwen4.0 35B-A3B
+inline constexpr Geometry kHc2560{2560, 320}; // Qwen3.8 Flash-Next 125B-A6B
+inline constexpr Geometry kHc2048{2048, 256}; // Qwen4.0 35B-A3B
 inline constexpr int kWidth   = kHc2560.width;
 inline constexpr int kStreams = 4;
 inline constexpr int kRank    = kHc2560.rank;
@@ -121,8 +121,7 @@ inline Options parse(int argc, char** argv) {
                 throw std::invalid_argument("geometry: WIDTHxRANK");
             o.geometry = Geometry{measurement::integer(value.substr(0, split)),
                                   measurement::integer(value.substr(split + 1))};
-        }
-        else if (flag == "--tokens") {
+        } else if (flag == "--tokens") {
             o.tokens    = measurement::integers(value);
             have_tokens = true;
         } else if (flag == "--sweep") {

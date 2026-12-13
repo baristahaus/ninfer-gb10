@@ -31,20 +31,20 @@ struct Shape {
 template <int Hidden_, int Rank_>
 struct Geometry {
     static constexpr int kHidden = Hidden_, kRank = Rank_, kStreams = hyperconnection::kStreams;
-    static constexpr int kHyper  = kStreams * kHidden;
+    static constexpr int kHyper = kStreams * kHidden;
+
     static constexpr Shape shape() { return Shape{kHidden, kRank}; }
 };
 
-using Hc2560 = Geometry<2560, 320>;  // Qwen3.8 Flash-Next 125B-A6B
-using Hc2048 = Geometry<2048, 256>;  // Qwen4-35B-A3B on the Flash-Next family
+using Hc2560 = Geometry<2560, 320>; // Qwen3.8 Flash-Next 125B-A6B
+using Hc2048 = Geometry<2048, 256>; // Qwen4-35B-A3B on the Flash-Next family
 
 // block_input[d, t] = bf16(0.25 * sum_s sigmoid(bf16(logit_s)) * normalized[s, d, t]), with the
 // gate logits the up projection's outputs for rows s * Hidden + d, summed over s in order.
 template <class G>
-__device__ __forceinline__ void gate_mix_position(const float* logits,
-                                                  const __nv_bfloat16* normalized,
-                                                  __nv_bfloat16* block_input, int position,
-                                                  int token) {
+__device__ __forceinline__ void
+gate_mix_position(const float* logits, const __nv_bfloat16* normalized, __nv_bfloat16* block_input,
+                  int position, int token) {
     float sum = 0.0F;
 #pragma unroll
     for (int stream = 0; stream < G::kStreams; ++stream) {

@@ -393,18 +393,18 @@ __global__ void nvfp4_vector_gate(const __nv_bfloat16* x, ExpertMatrixDeviceView
             const auto* sup   = sgate + std::int64_t(kIntermediate) * kHidden;
             float ssum = 0, sproduct = 0;
             for (int k = lane * 8; k < kHidden; k += 32 * 8) {
-                const float gs = shared.gate_up.scale(row, k, kHidden);
-                const float us = shared.gate_up.scale(row + kIntermediate, k, kHidden);
-                const auto xv = load_vec<uint4>(input + k);
-                const auto gc = load_vec<uint2>(sgate + k);
-                const auto uc = load_vec<uint2>(sup + k);
-                const std::int8_t* g = reinterpret_cast<const std::int8_t*>(&gc);
-                const std::int8_t* u = reinterpret_cast<const std::int8_t*>(&uc);
+                const float gs        = shared.gate_up.scale(row, k, kHidden);
+                const float us        = shared.gate_up.scale(row + kIntermediate, k, kHidden);
+                const auto xv         = load_vec<uint4>(input + k);
+                const auto gc         = load_vec<uint2>(sgate + k);
+                const auto uc         = load_vec<uint2>(sup + k);
+                const std::int8_t* g  = reinterpret_cast<const std::int8_t*>(&gc);
+                const std::int8_t* u  = reinterpret_cast<const std::int8_t*>(&uc);
                 const unsigned* words = reinterpret_cast<const unsigned*>(&xv);
 #pragma unroll
                 for (int pair = 0; pair < 4; ++pair) {
                     const auto value = bf16x2_bits_to_float2(words[pair]);
-                    ssum     = fmaf(static_cast<float>(g[pair * 2]) * gs, value.x, ssum);
+                    ssum             = fmaf(static_cast<float>(g[pair * 2]) * gs, value.x, ssum);
                     ssum     = fmaf(static_cast<float>(g[pair * 2 + 1]) * gs, value.y, ssum);
                     sproduct = fmaf(static_cast<float>(u[pair * 2]) * us, value.x, sproduct);
                     sproduct = fmaf(static_cast<float>(u[pair * 2 + 1]) * us, value.y, sproduct);
@@ -413,7 +413,8 @@ __global__ void nvfp4_vector_gate(const __nv_bfloat16* x, ExpertMatrixDeviceView
             ssum     = warp_reduce_sum(ssum);
             sproduct = warp_reduce_sum(sproduct);
             if (!lane)
-                shared.activation[std::int64_t(token) * kIntermediate + row] = silu(ssum) * sproduct;
+                shared.activation[std::int64_t(token) * kIntermediate + row] =
+                    silu(ssum) * sproduct;
         }
     }
     // The shared row above and the input addresses are independent of the route ids, so they run
@@ -508,7 +509,7 @@ __global__ void nvfp4_vector_down(const float* activation, ExpertMatrixDeviceVie
             // One lane covers eight consecutive Q8 codes and their FP32
             // activations; the 32-element group scale is constant over them.
             for (int base = 0; base < kIntermediate; base += 32 * 8) {
-                const int k = base + lane * 8;
+                const int k       = base + lane * 8;
                 const float scale = shared.down.scale(row, k, kIntermediate);
                 const auto codes  = load_vec<uint2>(w + k);
                 const auto* c     = reinterpret_cast<const std::int8_t*>(&codes);
@@ -531,7 +532,7 @@ __global__ void nvfp4_vector_down(const float* activation, ExpertMatrixDeviceVie
         const int i = token * kHidden + blockIdx.x * Rows + threadIdx.x;
         if constexpr (has_shared) {
             output.store(i, output.initial(i) + result +
-                                 shared.beta[token] * shared_values[threadIdx.x]);
+                                shared.beta[token] * shared_values[threadIdx.x]);
         } else {
             output.store(i, output.initial(i) + result);
         }

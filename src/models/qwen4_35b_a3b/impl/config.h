@@ -21,15 +21,15 @@
 namespace ninfer::models::qwen4_35b_a3b::detail {
 
 struct TextConfig {
-    static constexpr int hidden                   = 2048;
-    static constexpr int layers                   = 40;
-    static constexpr int intermediate             = 512;
+    static constexpr int hidden       = 2048;
+    static constexpr int layers       = 40;
+    static constexpr int intermediate = 512;
     // The post-mixer MoE geometry the ops::moe h2048_i512_e256_k8 profile registers.
-    static constexpr int moe_experts              = 256;
-    static constexpr int moe_top_k                = 8;
-    static constexpr int output_rows              = 248320;
-    static constexpr int token_domain             = 248320;
-    static constexpr int residual_width           = hidden * 4;
+    static constexpr int moe_experts    = 256;
+    static constexpr int moe_top_k      = 8;
+    static constexpr int output_rows    = 248320;
+    static constexpr int token_domain   = 248320;
+    static constexpr int residual_width = hidden * 4;
     // HyperConnection low-rank width: the Down matrix has this many rows.
     static constexpr int hc_rank                  = 256;
     static constexpr int ple_width                = 128;
@@ -88,21 +88,21 @@ struct VisionConfig : qwen3_8_flash_next::VisionBackboneConfig {
 // runtime source instantiates. The values below are hidden-2048 placeholders pending a
 // real 35B companion checkpoint.
 struct DFlashConfig {
-    static constexpr bool supported     = false;
-    static constexpr int layers         = 5;
-    static constexpr int local_layers   = 5;
-    static constexpr int local_capacity = 2048;
-    static constexpr int query_heads    = 32;
-    static constexpr int kv_heads       = 8;
-    static constexpr int head_dim       = 128;
-    static constexpr int hidden         = 2048;
-    static constexpr int intermediate   = 6144;
-    static constexpr int query_size     = query_heads * head_dim;
-    static constexpr int kv_size        = kv_heads * head_dim;
-    static constexpr int groups         = hidden / 16;
-    static constexpr int feature_rows   = 5 * hidden;
-    static constexpr int mask_token     = 248077;
-    static constexpr float rms_epsilon  = 1.0e-6F;
+    static constexpr bool supported                           = false;
+    static constexpr int layers                               = 5;
+    static constexpr int local_layers                         = 5;
+    static constexpr int local_capacity                       = 2048;
+    static constexpr int query_heads                          = 32;
+    static constexpr int kv_heads                             = 8;
+    static constexpr int head_dim                             = 128;
+    static constexpr int hidden                               = 2048;
+    static constexpr int intermediate                         = 6144;
+    static constexpr int query_size                           = query_heads * head_dim;
+    static constexpr int kv_size                              = kv_heads * head_dim;
+    static constexpr int groups                               = hidden / 16;
+    static constexpr int feature_rows                         = 5 * hidden;
+    static constexpr int mask_token                           = 248077;
+    static constexpr float rms_epsilon                        = 1.0e-6F;
     static constexpr float rope_theta                         = 1.0e4F;
     static constexpr float attention_scale                    = 1.0F / 11.3137085F; // 1/sqrt(128)
     static constexpr std::array<int, 5> target_feature_layers = {4, 12, 20, 28, 36};
@@ -132,7 +132,7 @@ struct DFlash2Config {
     static constexpr std::size_t target_layers = 5;
     static constexpr int feature_projection_cols                     = target_layers * hidden;
     static constexpr std::array<int, target_layers> target_layer_ids = {4, 12, 20, 28, 36};
-    static constexpr float rope_theta = 1.0e4F;
+    static constexpr float rope_theta                                = 1.0e4F;
 };
 
 inline constexpr float kAttentionScale                    = 0.0625F; // 1/sqrt(256)

@@ -109,9 +109,11 @@ void contracts(ninfer::text::GrammarCompiler& compiler) {
         check(!accepts(compiler, object, text), "JSON object admitted invalid content");
     auto schema = Constraint::json_schema(
         R"({"type":"object","properties":{"description":{"const":"first"},"second":{"const":{"description":"second"}}},"required":["description","second"],"additionalProperties":false})");
-    check(accepts(compiler, schema, R"({"description": "first", "second": {"description":"second"}})"),
+    check(accepts(compiler, schema,
+                  R"({"description": "first", "second": {"description":"second"}})"),
           "annotation-named properties were lost");
-    check(!accepts(compiler, schema, R"({"description": "first", "second": {"description":"first"}})"),
+    check(!accepts(compiler, schema,
+                   R"({"description": "first", "second": {"description":"first"}})"),
           "literal data was aliased in schema cache");
     auto length = Constraint::json_schema(R"({"type":"string","minLength":1,"maxLength":1})");
     for (const std::string value :

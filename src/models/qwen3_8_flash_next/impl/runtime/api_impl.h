@@ -530,8 +530,7 @@ PendingBatch<Variant> Program<Variant>::decode(std::span<const SequenceHandle<Va
 template <>
 void Program<Variant>::stage_grammar_mask(SequenceHandle<Variant> sequence,
                                           std::span<const std::uint32_t> words) {
-    impl_->stage_grammar_mask(detail::RuntimeContractAccess<Variant>::lane(sequence).value,
-                              words);
+    impl_->stage_grammar_mask(detail::RuntimeContractAccess<Variant>::lane(sequence).value, words);
 }
 
 template <>

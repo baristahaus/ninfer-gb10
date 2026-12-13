@@ -29,7 +29,7 @@ LookupParameters load_lookup_parameters(const artifact::Reader& reader,
             part.end != geometry.elements) {
             throw ArtifactError("PLE requires complete NF4 G16 shards of one width");
         }
-        row_width = static_cast<std::uint32_t>(geometry.shape[1]);
+        row_width   = static_cast<std::uint32_t>(geometry.shape[1]);
         result.rows = checked_add(result.rows, geometry.shape[0], "PLE rows");
         std::array<std::byte, 4> word{};
         reader.read_into(checked_add(reader.directory().tensor(part.object).offset,
@@ -45,7 +45,7 @@ LookupParameters load_lookup_parameters(const artifact::Reader& reader,
         checked_mul(result.rows, row_width, "PLE elements") != table.elements) {
         throw ArtifactError("PLE table logical extent is inconsistent");
     }
-    result.row_width = row_width;
+    result.row_width     = row_width;
     const auto embedding = checked_mul(row_width, kHeads, "PLE embedding");
     if (embedding > std::numeric_limits<std::uint32_t>::max())
         throw ArtifactError("PLE embedding width exceeds uint32");

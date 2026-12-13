@@ -80,16 +80,14 @@ struct Matrix {
                 QType::NVFP4, n, k, seed + slot,
                 {.weight_scale_divisor = 1, .input_scale_divisor = 1});
             for (std::size_t b = 0; b < p.code_plane_bytes; ++b) {
-                p.payload[b] =
-                    quantized_weight::detail::mix64(b + seed + slot * 998123ULL) & 255;
+                p.payload[b] = quantized_weight::detail::mix64(b + seed + slot * 998123ULL) & 255;
             }
             code_bytes   = p.code_plane_bytes;
             scale_bytes  = p.scale_plane_bytes;
             scale_offset = p.scale_plane_offset;
             for (int r = 0; r < n; ++r) {
                 for (int c = 0; c < k; ++c) {
-                    values[std::size_t(r) * k + c] =
-                        quantized_weight::logical_weight_fp64(p, r, c);
+                    values[std::size_t(r) * k + c] = quantized_weight::logical_weight_fp64(p, r, c);
                 }
             }
             bytes = std::move(p.payload);
@@ -175,8 +173,7 @@ struct Fixture {
     std::array<std::vector<double>, 3> logits;
 
     explicit Fixture(DivisorMode divisors)
-        : mode(divisors),
-          gu(2 * I, H, 101, divisors, true), down(H, I, 211, divisors, false),
+        : mode(divisors), gu(2 * I, H, 101, divisors, true), down(H, I, 211, divisors, false),
           control(random_values(std::size_t(E + 1) * H, 303, .0004F)) {
         for (int p = 0; p < 3; ++p) {
             x.push_back(random_values(H, 1701 + p, .7F));
@@ -208,37 +205,37 @@ struct Fixture {
                 }
             }
         }
-        control_d = to_device_bf16(control);
-        const auto shared_gu_source = random_values(std::size_t(2 * I) * H, 404, .012F);
+        control_d                     = to_device_bf16(control);
+        const auto shared_gu_source   = random_values(std::size_t(2 * I) * H, 404, .012F);
         const auto shared_down_source = random_values(std::size_t(H) * I, 505, .025F);
         shared_gu_host   = quantized_weight::pack_q8_g32_row_split(shared_gu_source, 2 * I, H);
         shared_down_host = quantized_weight::pack_q8_g32_row_split(shared_down_source, H, I);
-        shared_gu_device = DeviceBuffer(cuda_environment().context.device(),
-                                        shared_gu_host.payload.size());
-        shared_down_device = DeviceBuffer(cuda_environment().context.device(),
-                                          shared_down_host.payload.size());
+        shared_gu_device =
+            DeviceBuffer(cuda_environment().context.device(), shared_gu_host.payload.size());
+        shared_down_device =
+            DeviceBuffer(cuda_environment().context.device(), shared_down_host.payload.size());
         shared_gu_device.copy_from_host(shared_gu_host.payload.data(),
                                         shared_gu_host.payload.size());
         shared_down_device.copy_from_host(shared_down_host.payload.data(),
                                           shared_down_host.payload.size());
         for (int p = 0; p < 3; ++p) {
-            shared_values.push_back(ffn(x[p], shared_gu_host.dequant, shared_down_host.dequant,
-                                        1, 1, I));
+            shared_values.push_back(
+                ffn(x[p], shared_gu_host.dequant, shared_down_host.dequant, 1, 1, I));
         }
         weights = {dense(control_d, E + 1, H),
                    {{gu.view(), down.view(), E, control_d.device()},
                     ops::ExpertActivationDivisors{kActivationGateUp, kActivationDown}},
                    {
-                     {shared_gu_host.device_weight(shared_gu_device.span())},
-                     {shared_down_host.device_weight(shared_down_device.span())},
+                       {shared_gu_host.device_weight(shared_gu_device.span())},
+                       {shared_down_host.device_weight(shared_down_device.span())},
                    }};
-        profile = ops::MoeProfile{ {{H, I, QType::NVFP4, QType::NVFP4,
-                                     QuantLayout::BlockScaleK16M128x4,
-                                     QuantLayout::BlockScaleK16M128x4, ops::LinearPolicy::AllowA4,
-                                     ops::LinearPolicy::AllowA4},
-                                   E,
-                                   TopK},
-                                  ops::swiglu_profile(weights.shared)};
+        profile =
+            ops::MoeProfile{{{H, I, QType::NVFP4, QType::NVFP4, QuantLayout::BlockScaleK16M128x4,
+                              QuantLayout::BlockScaleK16M128x4, ops::LinearPolicy::AllowA4,
+                              ops::LinearPolicy::AllowA4},
+                             E,
+                             TopK},
+                            ops::swiglu_profile(weights.shared)};
     }
 
     const std::vector<double>& expert(int p, int e, bool flip) {
@@ -340,14 +337,14 @@ int run(Fixture& f, CudaExecutionView execution, int tokens, ops::ExpertSubsetKi
             std::array<double, TopK> coefficients;
             double total = 0;
             for (int j = 0; j < TopK; ++j) {
-                const int e = complete ? order[j] : (replay == 1 ? j : (t * 13 + j * 31) % E);
-                ids[t * TopK + j]   = e;
+                const int e       = complete ? order[j] : (replay == 1 ? j : (t * 13 + j * 31) % E);
+                ids[t * TopK + j] = e;
                 alpha[t * TopK + j] = .025F + j * .007F;
                 coefficients[j] =
                     complete ? std::exp(logits[e] - logits[order[0]]) : alpha[t * TopK + j];
                 total += coefficients[j];
             }
-            beta[t] = .25F + p * .125F;
+            beta[t]                         = .25F + p * .125F;
             const double shared_coefficient = complete ? 1 / (1 + std::exp(-logits[E])) : beta[t];
             for (int j = 0; j < TopK; ++j) {
                 if (complete) { coefficients[j] /= total; }
@@ -392,13 +389,14 @@ int run(Fixture& f, CudaExecutionView execution, int tokens, ops::ExpertSubsetKi
             const auto values = from_device<float>(output.data, x.size());
             actual.assign(values.begin(), values.end());
         }
-        const std::string label =
-            std::string(complete ? "complete" : "routed") +
-            (f.mode == DivisorMode::Uniform ? " nvfp4-h2048 uniform-div " : " nvfp4-h2048 ramp-div ") +
-            std::to_string(tokens) + " subset=" + std::to_string(int(kind)) +
-            " shared=" + std::to_string(shared) + " replay=" + std::to_string(replay);
-        failures += verify_reduction(
-            label, actual, ref, kind == ops::ExpertSubsetKind::None ? kA16 : kA4);
+        const std::string label = std::string(complete ? "complete" : "routed") +
+                                  (f.mode == DivisorMode::Uniform ? " nvfp4-h2048 uniform-div "
+                                                                  : " nvfp4-h2048 ramp-div ") +
+                                  std::to_string(tokens) + " subset=" + std::to_string(int(kind)) +
+                                  " shared=" + std::to_string(shared) +
+                                  " replay=" + std::to_string(replay);
+        failures +=
+            verify_reduction(label, actual, ref, kind == ops::ExpertSubsetKind::None ? kA16 : kA4);
         failures +=
             scratch.verify_guards(label + " scratch") + result.verify_guards(label + " output");
         if (arena.used() || arena.peak_used() != bytes) {
@@ -426,11 +424,13 @@ int graph_bitwise_cases(Fixture& f, CudaExecutionView execution) {
     using ops::ExpertSubsetKind;
     using ops::MoeEpilogue;
     int failures = 0;
+
     struct Probe {
         int tokens;
         bool shared;
         bool atomic; // policy: atomic_output = tokens >= 128
     };
+
     for (auto [tokens, shared, atomic] :
          {Probe{1, false, false}, Probe{8, true, false}, Probe{65, false, false},
           Probe{128, true, true}, Probe{1024, false, true}}) {
@@ -456,13 +456,14 @@ int graph_bitwise_cases(Fixture& f, CudaExecutionView execution) {
         ops::ExpertRoutes routes{Tensor(di.span(), DType::I32, {TopK, tokens}),
                                  Tensor(da.span(), DType::FP32, {TopK, tokens})};
         ops::ExpertSubset subset{ExpertSubsetKind::All, Tensor(dm.span(), DType::I32, {E})};
-        const std::size_t bytes = shared
-            ? ops::routed_swiglu_workspace_capacity_bytes(f.profile.routed, f.profile.shared,
-                                                          ExpertSubsetKind::All, dtype,
-                                                          MoeEpilogue::Write, tokens, tokens)
-            : ops::routed_swiglu_workspace_capacity_bytes(f.profile.routed,
-                                                          ExpertSubsetKind::All, dtype,
-                                                          MoeEpilogue::Write, tokens, tokens);
+        const std::size_t bytes =
+            shared
+                ? ops::routed_swiglu_workspace_capacity_bytes(f.profile.routed, f.profile.shared,
+                                                              ExpertSubsetKind::All, dtype,
+                                                              MoeEpilogue::Write, tokens, tokens)
+                : ops::routed_swiglu_workspace_capacity_bytes(f.profile.routed,
+                                                              ExpertSubsetKind::All, dtype,
+                                                              MoeEpilogue::Write, tokens, tokens);
         GuardedDeviceBuffer scratch(bytes), result(x.size() * 4);
         MemoryArena arena(scratch.span());
         Tensor output(result.span(), dtype, {H, tokens});
@@ -478,7 +479,7 @@ int graph_bitwise_cases(Fixture& f, CudaExecutionView execution) {
         };
         invoke();
         cuda_synchronize(execution.stream());
-        auto eager = from_device<float>(output.data, x.size());
+        auto eager                 = from_device<float>(output.data, x.size());
         cudaGraph_t captured       = nullptr;
         cudaGraphExec_t executable = nullptr;
         cuda_check(cudaStreamBeginCapture(execution.stream(), cudaStreamCaptureModeGlobal),
@@ -503,14 +504,14 @@ int graph_bitwise_cases(Fixture& f, CudaExecutionView execution) {
             // missed reset or double accumulation would produce.
             const bool within = exact || (atomic && worst <= 1e-5 * std::max(1.0, scale));
             if (!exact && !within) {
-                std::cerr << "graph bitwise mismatch: tokens=" << tokens
-                          << " shared=" << shared << " replay=" << replay << " max_abs_diff="
-                          << worst << " max_ref=" << scale << '\n';
+                std::cerr << "graph bitwise mismatch: tokens=" << tokens << " shared=" << shared
+                          << " replay=" << replay << " max_abs_diff=" << worst
+                          << " max_ref=" << scale << '\n';
                 ++failures;
             }
             if (within && !exact) {
-                std::cout << "graph replay within ULP budget (atomic epilogue): tokens="
-                          << tokens << " shared=" << shared << " max_abs_diff=" << worst << '\n';
+                std::cout << "graph replay within ULP budget (atomic epilogue): tokens=" << tokens
+                          << " shared=" << shared << " max_abs_diff=" << worst << '\n';
             }
         }
         cuda_check(cudaGraphExecDestroy(executable), "destroy bitwise exec");
@@ -701,8 +702,7 @@ int main(int argc, char** argv) {
         using ops::MoeEpilogue;
         // Brief §6 token set plus every shape-policy allocation boundary
         // {2,17,65,128,129,3584} and the 128-column gate branch at 3585.
-        for (int m : {1,   2,  8,  16, 17, 33, 64, 65, 128, 129,
-                      512, 1024, 3583, 3584, 3585}) {
+        for (int m : {1, 2, 8, 16, 17, 33, 64, 65, 128, 129, 512, 1024, 3583, 3584, 3585}) {
             add(m, ExpertSubsetKind::All, false, false, DType::FP32, MoeEpilogue::Write, false);
         }
         for (auto subset :
@@ -761,11 +761,11 @@ int main(int argc, char** argv) {
                         f.profile.routed, f.profile.shared, ops::ExpertSubsetKind::None,
                         DType::FP32, MoeEpilogue::Write, first, last);
                 };
-                for (auto [first, last] :
-                     {std::pair{1, 128}, {63, 129}, {1, 3585}}) {
+                for (auto [first, last] : {std::pair{1, 128}, {63, 129}, {1, 3585}}) {
                     const auto available = capacity(first, last);
                     for (int tokens : {first, 17, 65, 128, 129, last})
-                        if (tokens >= first && tokens <= last && capacity(tokens, tokens) > available)
+                        if (tokens >= first && tokens <= last &&
+                            capacity(tokens, tokens) > available)
                             throw std::runtime_error(
                                 "h2048 shared workspace misses a representation boundary");
                 }

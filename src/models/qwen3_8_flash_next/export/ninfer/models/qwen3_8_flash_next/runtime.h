@@ -961,8 +961,7 @@ public:
                                                runtime::ExecutionTiming* failed_timing = nullptr);
     // Stage one packed vocabulary mask (constrained decoding) for the lane of `sequence`, before
     // its next sampling round. The device buffer address is graph-stable; only contents change.
-    void stage_grammar_mask(SequenceHandle<Variant> sequence,
-                            std::span<const std::uint32_t> words);
+    void stage_grammar_mask(SequenceHandle<Variant> sequence, std::span<const std::uint32_t> words);
     // Packed-vocabulary row stride (one bit per sampling token_domain) of the grammar mask
     // buffer; the grammar's tokenizer-domain mask is padded to this width when staged.
     [[nodiscard]] std::size_t grammar_mask_stride() const noexcept;

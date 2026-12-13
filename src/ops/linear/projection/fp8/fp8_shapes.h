@@ -25,7 +25,7 @@ extern const Fp8LinearShape kFp8N248320K2560;
 extern const Fp8LinearShape kFp8N248320K2048;
 extern const Fp8LinearShape kFp8ProjN12288K2560;
 extern const Fp8LinearShape kFp8ProjN10240K320;
-extern const Fp8LinearShape kFp8ProjN8192K256;  // Qwen4-35B-A3B HyperConnection up
+extern const Fp8LinearShape kFp8ProjN8192K256; // Qwen4-35B-A3B HyperConnection up
 extern const Fp8LinearShape kFp8ProjN2560K640;
 // The Qwen4-35B-A3B dense projections on the S1 FP8 lane: GDN in_proj_qkv (8192x2048) and
 // in_proj_z (4096x2048), the GDN/QSA output projections (2048x4096), the QSA k/v and indexer

@@ -16,8 +16,7 @@ struct Q8Matrix {
 
     __device__ __forceinline__ float scale(int row, int k, int K) const {
         return __half2float(
-            scales[std::int64_t(row) *
-                       (K / ninfer::ops::common::Q8RowSplitStorage::kGroupK) +
+            scales[std::int64_t(row) * (K / ninfer::ops::common::Q8RowSplitStorage::kGroupK) +
                    k / ninfer::ops::common::Q8RowSplitStorage::kGroupK]);
     }
 };

@@ -72,8 +72,8 @@ void validate_pipeline(const Json& root, const Json& model) {
     }
     // The converted Qwen4 tiktoken vocabulary carries a complete merge ranking; its
     // ignore_merges flag is a whole-word shortcut that produces the same ids.
-    const auto& ignore_merges = model.contains("ignore_merges") ? model["ignore_merges"]
-                                                               : Json(false);
+    const auto& ignore_merges =
+        model.contains("ignore_merges") ? model["ignore_merges"] : Json(false);
     require(ignore_merges.is_boolean(), "model.ignore_merges");
 }
 

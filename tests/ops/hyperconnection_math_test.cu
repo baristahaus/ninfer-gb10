@@ -64,8 +64,9 @@ __global__ void gate_mix_kernel(const float* logits, const std::uint16_t* normal
             stream_logits[stream] = logits[static_cast<std::int64_t>(token) * hc::Hc2560::kHyper +
                                            stream * hc::Hc2560::kHidden + position];
         }
-        hc::gate_mix_position<hc::Hc2560>(stream_logits, reinterpret_cast<const __nv_bfloat16*>(normalized),
-                              reinterpret_cast<__nv_bfloat16*>(block_input), position, token);
+        hc::gate_mix_position<hc::Hc2560>(
+            stream_logits, reinterpret_cast<const __nv_bfloat16*>(normalized),
+            reinterpret_cast<__nv_bfloat16*>(block_input), position, token);
     }
 }
 
@@ -85,9 +86,10 @@ std::vector<float> make_logits(int tokens) {
     for (int token = 0; token < tokens; ++token) {
         for (int stream = 0; stream < hc::kStreams; ++stream) {
             for (int position = 0; position < hc::Hc2560::kHidden; ++position) {
-                const int step   = (position * 7 + stream * 13 + token * 29) % 33;
-                logits[static_cast<std::size_t>(token) * hc::Hc2560::kHyper + stream * hc::Hc2560::kHidden +
-                       position] = static_cast<float>(step) * 0.25F - 4.0F;
+                const int step = (position * 7 + stream * 13 + token * 29) % 33;
+                logits[static_cast<std::size_t>(token) * hc::Hc2560::kHyper +
+                       stream * hc::Hc2560::kHidden + position] =
+                    static_cast<float>(step) * 0.25F - 4.0F;
             }
         }
     }
@@ -95,8 +97,8 @@ std::vector<float> make_logits(int tokens) {
 }
 
 std::vector<std::uint16_t> make_normalized(int tokens) {
-    std::vector<std::uint16_t> normalized(static_cast<std::size_t>(hc::Hc2560::kHidden) * hc::kStreams *
-                                          tokens);
+    std::vector<std::uint16_t> normalized(static_cast<std::size_t>(hc::Hc2560::kHidden) *
+                                          hc::kStreams * tokens);
     for (int token = 0; token < tokens; ++token) {
         for (int stream = 0; stream < hc::kStreams; ++stream) {
             for (int position = 0; position < hc::Hc2560::kHidden; ++position) {
@@ -136,10 +138,11 @@ int run_gate_mix(int tokens) {
                 const double logit = static_cast<double>(
                     bf16_round(logits[static_cast<std::size_t>(token) * hc::Hc2560::kHyper +
                                       stream * hc::Hc2560::kHidden + position]));
-                const double gate        = 1.0 / (1.0 + std::exp(-logit));
-                const std::uint16_t bits = normalized[static_cast<std::size_t>(position) +
-                                                      static_cast<std::size_t>(hc::Hc2560::kHidden) *
-                                                          (stream + hc::kStreams * token)];
+                const double gate = 1.0 / (1.0 + std::exp(-logit));
+                const std::uint16_t bits =
+                    normalized[static_cast<std::size_t>(position) +
+                               static_cast<std::size_t>(hc::Hc2560::kHidden) *
+                                   (stream + hc::kStreams * token)];
                 __nv_bfloat16 value;
                 std::memcpy(&value, &bits, sizeof(value));
                 sum += gate * static_cast<double>(__bfloat162float(value));

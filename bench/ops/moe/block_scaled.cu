@@ -73,8 +73,8 @@ Options parse(int argc, char** argv) {
             throw std::invalid_argument("unknown option: " + key);
         }
     }
-    if ((o.shape != "h2560" && o.shape != "h2048") ||
-        (o.format != "nvfp4" && o.format != "fp8") || o.tokens.empty() ||
+    if ((o.shape != "h2560" && o.shape != "h2048") || (o.format != "nvfp4" && o.format != "fp8") ||
+        o.tokens.empty() ||
         std::any_of(o.tokens.begin(), o.tokens.end(), [](int x) { return x <= 0; }) ||
         o.warmup < 0 || o.repeat <= 0 ||
         (o.distribution != "all" && o.distribution != "independent" && o.distribution != "same" &&
@@ -122,9 +122,8 @@ struct Bank {
 
     Bank(int rows, int columns, unsigned seed, bool is_fp8)
         : codes(bench::make_buffer(std::size_t(E) * rows * columns / (is_fp8 ? 1 : 2))),
-          scales(bench::make_buffer(std::size_t(E) *
-                                    (is_fp8 ? rows / 128 * (columns / 128) * 2
-                                            : rows * columns / 16))),
+          scales(bench::make_buffer(
+              std::size_t(E) * (is_fp8 ? rows / 128 * (columns / 128) * 2 : rows * columns / 16))),
           divisors(bench::make_buffer(is_fp8 ? 0 : E * 4)), fp8(is_fp8),
           code_bytes(codes.size() / E), scale_bytes(scales.size() / E) {
         if (fp8) {
@@ -207,10 +206,10 @@ struct Fixture {
           shared_down(std::is_same_v<Shape, H2048>
                           ? bench::make_buffer(std::size_t(H) * shared_intermediate)
                           : bench::make_bf16(H * shared_intermediate, 1011, -.025F, .025F)),
-          shared_gu_scales(std::is_same_v<Shape, H2048>
-                               ? bench::make_buffer(std::size_t(2 * shared_intermediate) * H / 32 *
-                                                    2)
-                               : DeviceBuffer{}),
+          shared_gu_scales(
+              std::is_same_v<Shape, H2048>
+                  ? bench::make_buffer(std::size_t(2 * shared_intermediate) * H / 32 * 2)
+                  : DeviceBuffer{}),
           shared_down_scales(std::is_same_v<Shape, H2048>
                                  ? bench::make_buffer(std::size_t(H) * shared_intermediate / 32 * 2)
                                  : DeviceBuffer{}) {
@@ -228,8 +227,8 @@ struct Fixture {
                 const auto fill = [](DeviceBuffer& scales, unsigned seed) {
                     std::vector<std::uint16_t> halves(scales.size() / 2);
                     for (std::size_t i = 0; i < halves.size(); ++i) {
-                        halves[i] = bench::f32_to_bf16(
-                            bench::fixture::uniform(i, seed, .001F, .004F));
+                        halves[i] =
+                            bench::f32_to_bf16(bench::fixture::uniform(i, seed, .001F, .004F));
                     }
                     scales.copy_from_host(halves.data(), scales.size());
                 };
@@ -348,10 +347,10 @@ struct Workload {
 
 template <class Shape>
 void measure_shared(const Options& options) {
-    const int intermediate  = options.shared_intermediate;
-    constexpr int H         = Shape::H, I = Shape::I, E = Shape::E, TopK = Shape::TopK;
-    const bool fp8          = options.format == "fp8";
-    const auto type         = fp8 ? QType::FP8_E4M3FN_BLOCK128X128_BF16 : QType::NVFP4;
+    const int intermediate = options.shared_intermediate;
+    constexpr int H = Shape::H, I = Shape::I, E = Shape::E, TopK = Shape::TopK;
+    const bool fp8    = options.format == "fp8";
+    const auto type   = fp8 ? QType::FP8_E4M3FN_BLOCK128X128_BF16 : QType::NVFP4;
     const auto layout = fp8 ? QuantLayout::BlockScaleM128K128 : QuantLayout::BlockScaleK16M128x4;
     const auto policy = fp8 ? ops::LinearPolicy::AllowA8 : ops::LinearPolicy::AllowA4;
     const ops::RoutedSwiGLUProfile routed{
@@ -441,8 +440,8 @@ void run(const Options& options) {
                     if (r >= 0) { samples.push_back(us); }
                 }
                 const auto stats = bench::moe::summarize(samples);
-                double flops     = options.operation == "route" ? 2.0 * H * (E + 1) * m
-                                                                : 6.0 * H * I * TopK * m;
+                double flops =
+                    options.operation == "route" ? 2.0 * H * (E + 1) * m : 6.0 * H * I * TopK * m;
                 if (options.operation == "complete" || options.operation == "routed-shared") {
                     flops += 6.0 * H * options.shared_intermediate * m;
                 }
@@ -450,17 +449,16 @@ void run(const Options& options) {
                 double bytes =
                     options.operation == "route"
                         ? 2.0 * H * (E + 1)
-                        : double(state.unique) *
-                              (fixture.gu.code_bytes + fixture.gu.scale_bytes +
-                               fixture.down.code_bytes + fixture.down.scale_bytes +
-                               (fixture.fp8 ? 0 : 8));
+                        : double(state.unique) * (fixture.gu.code_bytes + fixture.gu.scale_bytes +
+                                                  fixture.down.code_bytes +
+                                                  fixture.down.scale_bytes + (fixture.fp8 ? 0 : 8));
                 if (options.operation == "complete" || options.operation == "routed-shared")
                     bytes += 6.0 * H * options.shared_intermediate;
                 if (options.operation == "complete") bytes += 2.0 * H * (E + 1);
-                std::printf("%s,%s,%s,%s,%d,%d,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n",
-                            Shape::name, options.format.c_str(), options.operation.c_str(),
-                            distribution.c_str(), options.shared_intermediate, m, state.unique,
-                            cache.c_str(), stats.median_us, stats.p95_us, stats.min_us,
+                std::printf("%s,%s,%s,%s,%d,%d,%d,%s,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n", Shape::name,
+                            options.format.c_str(), options.operation.c_str(), distribution.c_str(),
+                            options.shared_intermediate, m, state.unique, cache.c_str(),
+                            stats.median_us, stats.p95_us, stats.min_us,
                             state.workspace_bytes / 1048576.0, flops / stats.median_us / 1e6,
                             bytes / stats.median_us / 1e3);
                 std::fflush(stdout);

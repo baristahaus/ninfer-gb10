@@ -90,9 +90,9 @@ struct Schedule : Hc5120 {
     template <class F>
     static decltype(auto) with_vector(int m, bool grouped, F&& f) {
         const auto submit = [&]<int Columns, bool Grouped>() -> decltype(auto) {
-            return f.template operator() < Columns, Vector<Columns, Grouped>,
-                   vector_parts<Columns, Grouped>(),
-                   Grouped ? UpEncoding::Group : UpEncoding::None > ();
+            return f.template
+            operator()<Columns, Vector<Columns, Grouped>, vector_parts<Columns, Grouped>(),
+                       Grouped ? UpEncoding::Group : UpEncoding::None>();
         };
         if (grouped) {
             if (m < 3 || m > kDownVectorColumns)

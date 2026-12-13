@@ -156,13 +156,13 @@ GenerationResult GenerationHandle::wait(OutputSink* sink, const CancellationView
 
 class Engine::Impl {
 public:
-    using Qwen35              = runtime::InferenceInstance<models::qwen3_5::RuntimeTypes>;
-    using GenerationCore      = runtime::EngineCore<Qwen35>;
-    using ScoringCore         = runtime::CausalScoreCore<Qwen35>;
-    using Qwen4               = runtime::InferenceInstance<models::qwen4_exp::RuntimeTypes>;
-    using FlashInstance       = flashnext_runtime::FlashNextInstance;
-    using FlashGenerationCore = flashnext_runtime::EngineCore<FlashInstance>;
-    using FlashScoringCore    = flashnext_runtime::CausalScoreCore<FlashInstance>;
+    using Qwen35                 = runtime::InferenceInstance<models::qwen3_5::RuntimeTypes>;
+    using GenerationCore         = runtime::EngineCore<Qwen35>;
+    using ScoringCore            = runtime::CausalScoreCore<Qwen35>;
+    using Qwen4                  = runtime::InferenceInstance<models::qwen4_exp::RuntimeTypes>;
+    using FlashInstance          = flashnext_runtime::FlashNextInstance;
+    using FlashGenerationCore    = flashnext_runtime::EngineCore<FlashInstance>;
+    using FlashScoringCore       = flashnext_runtime::CausalScoreCore<FlashInstance>;
     using FlashInstance35B       = flashnext_runtime::FlashNext35BInstance;
     using FlashGenerationCore35B = flashnext_runtime::EngineCore<FlashInstance35B>;
     using FlashScoringCore35B    = flashnext_runtime::CausalScoreCore<FlashInstance35B>;
@@ -171,8 +171,7 @@ public:
                      std::unique_ptr<runtime::EngineCore<Qwen4>>,
                      std::unique_ptr<runtime::CausalScoreCore<Qwen4>>,
                      std::unique_ptr<FlashGenerationCore>, std::unique_ptr<FlashScoringCore>,
-                     std::unique_ptr<FlashGenerationCore35B>,
-                     std::unique_ptr<FlashScoringCore35B>>;
+                     std::unique_ptr<FlashGenerationCore35B>, std::unique_ptr<FlashScoringCore35B>>;
 
     explicit Impl(EngineOptions engine_options)
         : options(runtime::normalize_engine_options(std::move(engine_options))) {

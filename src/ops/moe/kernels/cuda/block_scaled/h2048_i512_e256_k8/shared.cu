@@ -25,25 +25,27 @@ using namespace common;
 // shared weight set is streamed once and MMA staging would dominate.
 template <int Intermediate, class Output>
 __global__ void shared_vector_gate(const __nv_bfloat16* x, Q8Matrix weights, float* activation) {
-    const int row   = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y, lane = threadIdx.x & 31;
+    const int row = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y,
+              lane   = threadIdx.x & 31;
     const auto* gate = weights.codes + std::int64_t(row) * kHidden;
     const auto* up   = gate + std::int64_t(Intermediate) * kHidden;
     float sum = 0, product = 0;
     for (int k = lane * 8; k < kHidden; k += 32 * 8) {
-        const float gs = weights.scale(row, k, kHidden), us = weights.scale(row + Intermediate, k, kHidden);
-        const auto xv = load_vec<uint4>(x + std::int64_t(token) * kHidden + k);
-        const auto gc = load_vec<uint2>(gate + k);
-        const auto uc = load_vec<uint2>(up + k);
-        const std::int8_t* g = reinterpret_cast<const std::int8_t*>(&gc);
-        const std::int8_t* u = reinterpret_cast<const std::int8_t*>(&uc);
+        const float gs        = weights.scale(row, k, kHidden),
+                    us        = weights.scale(row + Intermediate, k, kHidden);
+        const auto xv         = load_vec<uint4>(x + std::int64_t(token) * kHidden + k);
+        const auto gc         = load_vec<uint2>(gate + k);
+        const auto uc         = load_vec<uint2>(up + k);
+        const std::int8_t* g  = reinterpret_cast<const std::int8_t*>(&gc);
+        const std::int8_t* u  = reinterpret_cast<const std::int8_t*>(&uc);
         const unsigned* words = reinterpret_cast<const unsigned*>(&xv);
 #pragma unroll
         for (int pair = 0; pair < 4; ++pair) {
             const auto value = bf16x2_bits_to_float2(words[pair]);
-            sum     = fmaf(static_cast<float>(g[pair * 2]) * gs, value.x, sum);
-            sum     = fmaf(static_cast<float>(g[pair * 2 + 1]) * gs, value.y, sum);
-            product = fmaf(static_cast<float>(u[pair * 2]) * us, value.x, product);
-            product = fmaf(static_cast<float>(u[pair * 2 + 1]) * us, value.y, product);
+            sum              = fmaf(static_cast<float>(g[pair * 2]) * gs, value.x, sum);
+            sum              = fmaf(static_cast<float>(g[pair * 2 + 1]) * gs, value.y, sum);
+            product          = fmaf(static_cast<float>(u[pair * 2]) * us, value.x, product);
+            product          = fmaf(static_cast<float>(u[pair * 2 + 1]) * us, value.y, product);
         }
     }
     sum     = warp_reduce_sum(sum);
@@ -54,9 +56,10 @@ __global__ void shared_vector_gate(const __nv_bfloat16* x, Q8Matrix weights, flo
 template <int Intermediate, class Output>
 __global__ void shared_vector_down(const float* activation, Q8Matrix weights, Storage storage,
                                    const float* coefficients, const float* beta, Output output) {
-    const int row   = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y, lane = threadIdx.x & 31;
-    const auto* w   = weights.codes + std::int64_t(row) * Intermediate;
-    float sum = 0;
+    const int row = blockIdx.x * 4 + (threadIdx.x >> 5), token = blockIdx.y,
+              lane = threadIdx.x & 31;
+    const auto* w  = weights.codes + std::int64_t(row) * Intermediate;
+    float sum      = 0;
     for (int k = lane; k < Intermediate; k += 32) {
         sum = fmaf(static_cast<float>(w[k]) * weights.scale(row, k, Intermediate),
                    activation[std::int64_t(token) * Intermediate + k], sum);
@@ -75,8 +78,8 @@ __global__ void shared_vector_down(const float* activation, Q8Matrix weights, St
 // matching weight tile into the other buffer synchronously.
 template <bool Gate, int Columns, int Intermediate, bool SplitActivation, class Output>
 __global__ __launch_bounds__(128) void shared_mma(const __nv_bfloat16* x, Q8Matrix weights,
-                                                 Storage storage, const float* coefficients,
-                                                 const float* beta, Output output, int tokens) {
+                                                  Storage storage, const float* coefficients,
+                                                  const float* beta, Output output, int tokens) {
     constexpr int BK = 64, BN = Columns, Rows = Gate ? 32 : 64, K = Gate ? kHidden : Intermediate;
     constexpr int WarpColumns = BN / 2, NT = WarpColumns / 8;
     constexpr int Planes = Gate || !SplitActivation ? 1 : 2;
@@ -87,7 +90,7 @@ __global__ __launch_bounds__(128) void shared_mma(const __nv_bfloat16* x, Q8Matr
     const int row0   = blockIdx.x * Rows;
     const int token0 = blockIdx.y * BN;
     auto* h          = static_cast<__nv_bfloat16*>(storage.shared_activation);
-    auto stage = [&](int s, int kt) {
+    auto stage       = [&](int s, int kt) {
         for (int task = threadIdx.x; task < BN * (BK / 8); task += 128) {
             const int row = task / (BK / 8), k = task % (BK / 8) * 8;
             const int token = token0 + row;
@@ -111,7 +114,7 @@ __global__ __launch_bounds__(128) void shared_mma(const __nv_bfloat16* x, Q8Matr
         for (int task = threadIdx.x; task < 64 * (BK / 8); task += 128) {
             const int row = task / (BK / 8), c = task % (BK / 8) * 8;
             // A gate tile covers 32 gate rows plus their 32 up partners.
-            const int wr = row0 + (Gate ? (row < 32 ? row : row - 32 + Intermediate) : row);
+            const int wr      = row0 + (Gate ? (row < 32 ? row : row - 32 + Intermediate) : row);
             const float scale = weights.scale(wr, kt * BK + c, K);
             *reinterpret_cast<int4*>(ws[s] + row * BK + swizzle_xor_64(row, c)) =
                 int8_dequant_bf16x8(weights.codes + std::int64_t(wr) * K + kt * BK + c, scale);
@@ -131,7 +134,7 @@ __global__ __launch_bounds__(128) void shared_mma(const __nv_bfloat16* x, Q8Matr
             for (int m = 0; m < 2; ++m) {
                 const int row = (Gate ? wm * 16 + m * 32 : wm * 32 + m * 16) + (lane & 7) +
                                 ((lane >> 3 & 1) * 8);
-                const int k = ki * 16 + (lane >> 4) * 8;
+                const int k   = ki * 16 + (lane >> 4) * 8;
                 ldmatrix_x4(a[m][0], a[m][1], a[m][2], a[m][3],
                             smem_addr(ws[s] + row * BK + swizzle_xor_64(row, k)));
             }
@@ -165,11 +168,11 @@ __global__ __launch_bounds__(128) void shared_mma(const __nv_bfloat16* x, Q8Matr
             const int token = token0 + wn * WarpColumns + n * 8 + (lane & 3) * 2 + (v & 1);
             if (token < tokens) {
                 if constexpr (Gate) {
-                    const int row              = row0 + wm * 16 + (lane >> 2) + (v / 2) * 8;
-                    const float value          = silu(acc[0][n][v]) * acc[1][n][v];
-                    const auto hi              = __float2bfloat16_rn(value);
-                    const int index            = token * Intermediate + row;
-                    h[index]                   = hi;
+                    const int row     = row0 + wm * 16 + (lane >> 2) + (v / 2) * 8;
+                    const float value = silu(acc[0][n][v]) * acc[1][n][v];
+                    const auto hi     = __float2bfloat16_rn(value);
+                    const int index   = token * Intermediate + row;
+                    h[index]          = hi;
                     if constexpr (SplitActivation)
                         h[tokens * Intermediate + index] =
                             __float2bfloat16_rn(value - __bfloat162float(hi));
@@ -243,10 +246,10 @@ void launch_shared(const Tensor& x, const ScaledSwiGLUTerm& shared, const Expert
     }
     if (plan.shared_split_activation) {
         launch_shared_impl<kIntermediate, true>(x, shared, routes, mode, destination, storage, plan,
-                                               execution);
+                                                execution);
     } else {
         launch_shared_impl<kIntermediate, false>(x, shared, routes, mode, destination, storage,
-                                                plan, execution);
+                                                 plan, execution);
     }
 }
 } // namespace ninfer::ops::detail::moe_cuda::block_scaled::h2048_i512_e256_k8

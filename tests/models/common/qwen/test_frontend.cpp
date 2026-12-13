@@ -484,19 +484,18 @@ int test_declared_frontend_semantics() {
         source.tokenizer_json            = compat.dump();
         const fi::Tokenizer accepted(
             {source.tokenizer_json, source.tokenizer_config_json, source.generation_config_json});
-        failures += check(supported.encode("ABC e\xcc\x81") ==
-                              accepted.encode("ABC e\xcc\x81"),
+        failures += check(supported.encode("ABC e\xcc\x81") == accepted.encode("ABC e\xcc\x81"),
                           "ignore_merges changed the declared BPE ids");
         for (const auto* value : {"true", "1"}) {
             auto invalid                      = tokenizer;
             invalid["model"]["ignore_merges"] = value;
             source.tokenizer_json             = invalid.dump();
-            failures += check(throws_invalid_argument([&] {
-                                  (void)fi::Tokenizer({source.tokenizer_json,
-                                                       source.tokenizer_config_json,
-                                                       source.generation_config_json});
-                              }),
-                              "non-boolean ignore_merges was accepted");
+            failures +=
+                check(throws_invalid_argument([&] {
+                          (void)fi::Tokenizer({source.tokenizer_json, source.tokenizer_config_json,
+                                               source.generation_config_json});
+                      }),
+                      "non-boolean ignore_merges was accepted");
         }
         source.tokenizer_json = tokenizer.dump();
     }

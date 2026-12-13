@@ -310,12 +310,11 @@ PersistentLayout persistent_layout(const SequencePlanImpl& plan) {
     out.sampling_config = add_tensor(
         builder, DType::I32, {config_words, static_cast<std::int32_t>(plan.max_concurrency)},
         "sampling config");
-    out.grammar_masks = add_tensor(
-        builder, DType::I32,
-        {static_cast<std::int32_t>((TextConfig::token_domain + 31) / 32),
-         static_cast<std::int32_t>(plan.max_concurrency)},
-        "grammar masks");
-    out.bytes = builder.finish(kArenaAlign, "persistent layout");
+    out.grammar_masks = add_tensor(builder, DType::I32,
+                                   {static_cast<std::int32_t>((TextConfig::token_domain + 31) / 32),
+                                    static_cast<std::int32_t>(plan.max_concurrency)},
+                                   "grammar masks");
+    out.bytes         = builder.finish(kArenaAlign, "persistent layout");
     out.kv_payload_bytes =
         out.decoder.kv_payload_bytes() + (out.dflash ? out.dflash->kv_payload_bytes() : 0);
     return out;
@@ -417,12 +416,12 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
             matrix(layout, DType::BF16, TextConfig::hidden, last);
             matrix(layout, DType::BF16, 4, last);
             scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(
-                {TextConfig::hidden, TextConfig::hc_rank}, last, true));
+                                {TextConfig::hidden, TextConfig::hc_rank}, last, true));
             {
                 auto ple = layout.scope();
                 matrix(layout, DType::BF16, TextConfig::residual_width, last);
-                scratch(layout, ops::flash_next_ple_workspace_capacity_bytes(
-                                    last, TextConfig::hidden));
+                scratch(layout,
+                        ops::flash_next_ple_workspace_capacity_bytes(last, TextConfig::hidden));
             }
             scratch(layout, ops::flash_next_gdn_workspace_capacity_bytes(last));
         }
@@ -462,7 +461,7 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
             {
                 auto nested = layout.scope();
                 scratch(layout, ops::hyperconnection_mix_workspace_capacity_bytes(
-                    {TextConfig::hidden, TextConfig::hc_rank}, tokens, true));
+                                    {TextConfig::hidden, TextConfig::hc_rank}, tokens, true));
             }
             {
                 auto nested = layout.scope();

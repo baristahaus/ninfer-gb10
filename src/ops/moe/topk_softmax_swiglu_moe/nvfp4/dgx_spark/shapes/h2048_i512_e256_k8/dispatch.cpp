@@ -5,6 +5,7 @@
 
 namespace ninfer::ops::detail::moe_complete {
 namespace policy = moe_nvfp4_h2048;
+
 namespace {
 constexpr std::array kAllocationBoundaries{2, 17, 65, 128, 129, 3584};
 

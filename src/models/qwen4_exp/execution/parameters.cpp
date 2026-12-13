@@ -27,9 +27,8 @@ public:
     }
 
     HcParameters hc(const HcWeights& w) const {
-        return {hc_norm(w.norm),
-                ops::HcBf16MixWeights{linear({w.down, w.injection.value()}).weight,
-                                      linear({w.up}).weight}};
+        return {hc_norm(w.norm), ops::HcBf16MixWeights{linear({w.down, w.injection.value()}).weight,
+                                                       linear({w.up}).weight}};
     }
 
     FinalHcParameters final_hc(const HcWeights& w) const {

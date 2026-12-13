@@ -63,9 +63,8 @@ HyperConnectionPlan bind_hc(artifact::Binder& binder, const std::string& prefix,
         .block_inject = device(binder, prefix + "block_inject_weight.weight", QType::BF16,
                                {4, 8192}, placement),
         .norm         = device(binder, prefix + "hc_norm.weight", QType::BF16, {8192}, placement),
-        .down =
-            projection(binder, prefix + "input_mix_weight_down.weight", {256, 8192}, placement),
-        .up = projection(binder, prefix + "input_mix_weight_up.weight", {8192, 256}, placement),
+        .down = projection(binder, prefix + "input_mix_weight_down.weight", {256, 8192}, placement),
+        .up   = projection(binder, prefix + "input_mix_weight_up.weight", {8192, 256}, placement),
     };
 }
 
@@ -73,9 +72,8 @@ FinalHyperConnectionPlan bind_final_hc(artifact::Binder& binder, const std::stri
                                        Placement placement = Placement::Device) {
     return {
         .norm = device(binder, prefix + "hc_norm.weight", QType::BF16, {8192}, placement),
-        .down =
-            projection(binder, prefix + "input_mix_weight_down.weight", {256, 8192}, placement),
-        .up = projection(binder, prefix + "input_mix_weight_up.weight", {8192, 256}, placement),
+        .down = projection(binder, prefix + "input_mix_weight_down.weight", {256, 8192}, placement),
+        .up   = projection(binder, prefix + "input_mix_weight_up.weight", {8192, 256}, placement),
     };
 }
 
@@ -92,8 +90,8 @@ void require_registered_route(const std::string& name, QType gate_up, QType down
         return;
     }
     const bool q8 = gate_up == QType::Q8_G32_FP16 && down == QType::Q8_G32_FP16;
-    const bool q4 = gate_up == QType::Q4_G64_FP16 &&
-                    (down == QType::Q5_G64_FP16 || down == QType::Q6_G64_FP16);
+    const bool q4 =
+        gate_up == QType::Q4_G64_FP16 && (down == QType::Q5_G64_FP16 || down == QType::Q6_G64_FP16);
     if (!q8 && !q4) {
         throw artifact::ArtifactError(
             name + ": the routed bank pair must be q8_g32_fp16/q8_g32_fp16 or q4_g64_fp16/"
@@ -103,7 +101,7 @@ void require_registered_route(const std::string& name, QType gate_up, QType down
 
 QType bank_format(artifact::Binder& binder, const std::string& name) {
     const auto& bindings = binder.reader().directory().bindings;
-    const auto found = bindings.find(name);
+    const auto found     = bindings.find(name);
     if (found == bindings.end() || found->second.parts.empty()) {
         throw artifact::ArtifactError("missing logical parameter " + name);
     }
@@ -112,7 +110,7 @@ QType bank_format(artifact::Binder& binder, const std::string& name) {
 
 std::string bank_layout(artifact::Binder& binder, const std::string& name) {
     const auto& bindings = binder.reader().directory().bindings;
-    const auto found = bindings.find(name);
+    const auto found     = bindings.find(name);
     if (found == bindings.end() || found->second.parts.empty()) {
         throw artifact::ArtifactError("missing logical parameter " + name);
     }
@@ -125,8 +123,7 @@ std::string bank_layout(artifact::Binder& binder, const std::string& name) {
 std::vector<float> activation_divisors(artifact::Binder& binder, const std::string& name,
                                        std::size_t experts) {
     const auto& use = binder.use(name, name + "/input");
-    if (!use.activation_policy ||
-        *use.activation_policy != artifact::ActivationPolicy::AllowA4) {
+    if (!use.activation_policy || *use.activation_policy != artifact::ActivationPolicy::AllowA4) {
         throw artifact::ArtifactError(name + ": the block-scaled expert Use must allow A4");
     }
     const auto auxiliary = use.auxiliaries.find("activation_divisor");
@@ -135,8 +132,7 @@ std::vector<float> activation_divisors(artifact::Binder& binder, const std::stri
     }
     auto values = binder.values(auxiliary->second, QType::FP32);
     if (values.elements != experts || values.data.size() != experts * sizeof(float)) {
-        throw artifact::ArtifactError(name +
-                                      ": activation_divisor must hold one FP32 per expert");
+        throw artifact::ArtifactError(name + ": activation_divisor must hold one FP32 per expert");
     }
     std::vector<float> out(experts);
     std::memcpy(out.data(), values.data.data(), values.data.size());
@@ -149,7 +145,7 @@ MoePlan bind_main_moe(artifact::Binder& binder, const std::string& prefix) {
     // compose into the op's [257,2048] control matrix at view construction, and the BF16
     // shared expert quantizes to the op's Q8 shared banks there. The route discriminator is
     // the routed bank's recorded format; both roles must resolve to the same route.
-    constexpr std::size_t kExperts   = 256;
+    constexpr std::size_t kExperts = 256;
     const std::string gate_up_name = prefix + "experts.gate_up";
     const std::string down_name    = prefix + "experts.down";
     const auto gate_up             = bank_format(binder, gate_up_name);
@@ -171,8 +167,10 @@ MoePlan bind_main_moe(artifact::Binder& binder, const std::string& prefix) {
             const auto actual = bank_layout(binder, name);
             if (actual != "expert_block_scale_k16_m128x4_v1" &&
                 actual != "batched_block_scale_k16_m128x4_v1") {
-                throw artifact::ArtifactError(name + ": the NVFP4 routed bank must be a rank-3 "
-                                                      "block-scale bank, found " + actual);
+                throw artifact::ArtifactError(name +
+                                              ": the NVFP4 routed bank must be a rank-3 "
+                                              "block-scale bank, found " +
+                                              actual);
             }
         };
         bank(gate_up_name);
@@ -183,30 +181,25 @@ MoePlan bind_main_moe(artifact::Binder& binder, const std::string& prefix) {
     }
 
     MoePlan out;
-    out.route          = blockscaled ? MoeRoute::BlockScaled : MoeRoute::RowSplit;
-    out.router         = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048});
-    out.shared_score =
-        device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048});
-    out.shared_gate = projection(binder, prefix + "shared_expert.gate_proj.weight", {512, 2048});
-    out.shared_up   = projection(binder, prefix + "shared_expert.up_proj.weight", {512, 2048});
-    out.shared_down =
-        projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512});
+    out.route        = blockscaled ? MoeRoute::BlockScaled : MoeRoute::RowSplit;
+    out.router       = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048});
+    out.shared_score = device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048});
+    out.shared_gate  = projection(binder, prefix + "shared_expert.gate_proj.weight", {512, 2048});
+    out.shared_up    = projection(binder, prefix + "shared_expert.up_proj.weight", {512, 2048});
+    out.shared_down  = projection(binder, prefix + "shared_expert.down_proj.weight", {2048, 512});
     if (blockscaled) {
-        out.routed_gate_up =
-            binder.parameter(gate_up_name, {kExperts, 1024, 2048}, artifact::Residency::Device,
-                             QType::NVFP4);
-        out.routed_down =
-            binder.parameter(down_name, {kExperts, 2048, 512}, artifact::Residency::Device,
-                             QType::NVFP4);
+        out.routed_gate_up          = binder.parameter(gate_up_name, {kExperts, 1024, 2048},
+                                                       artifact::Residency::Device, QType::NVFP4);
+        out.routed_down             = binder.parameter(down_name, {kExperts, 2048, 512},
+                                                       artifact::Residency::Device, QType::NVFP4);
         out.routed_gate_up_divisors = activation_divisors(binder, gate_up_name, kExperts);
         out.routed_down_divisors    = activation_divisors(binder, down_name, kExperts);
         return out;
     }
-    out.routed_gate_up =
-        binder.parameter(gate_up_name, {kExperts * 1024, 2048}, artifact::Residency::Device,
-                         gate_up);
-    out.routed_down = binder.parameter(down_name, {kExperts * 2048, 512},
-                                       artifact::Residency::Device, down);
+    out.routed_gate_up = binder.parameter(gate_up_name, {kExperts * 1024, 2048},
+                                          artifact::Residency::Device, gate_up);
+    out.routed_down =
+        binder.parameter(down_name, {kExperts * 2048, 512}, artifact::Residency::Device, down);
     return out;
 }
 
@@ -291,8 +284,8 @@ MoePlan bind_mtp_moe(artifact::Binder& binder, const std::string& prefix, Placem
         return binder.parameter(name, shape, artifact::Residency::Device, QType::Q8_G32_FP16);
     };
     return {
-        .route         = MoeRoute::RowSplit,
-        .router        = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}, placement),
+        .route  = MoeRoute::RowSplit,
+        .router = device(binder, prefix + "gate.weight", QType::BF16, {256, 2048}, placement),
         .shared_score =
             device(binder, prefix + "shared_expert_gate.weight", QType::BF16, {1, 2048}, placement),
         .shared_gate =
@@ -368,11 +361,10 @@ PlePlan bind_ple(artifact::Binder& binder, const std::string& prefix, BindingPla
     // The NF4 disk table stages final BF16 words whose divisors the host gather folds in
     // through the exact decode LUT: the leaf's BF16 route applies no embedding scale, so the
     // weights carry a null scale (unlike the FP8/NVFP4 tables' device one-scale).
-    out.nvfp4_table      = false;
-    out.embedding_table  = bind_ple_table(binder, prefix + "ple_embedding.ngram_embedding.weight");
-    bindings.ple_nf4_table =
-        std::make_unique<qwen3_8_flash_next::PleNf4Table>(binder.reader(),
-                                                          out.embedding_table.binding);
+    out.nvfp4_table     = false;
+    out.embedding_table = bind_ple_table(binder, prefix + "ple_embedding.ngram_embedding.weight");
+    bindings.ple_nf4_table = std::make_unique<qwen3_8_flash_next::PleNf4Table>(
+        binder.reader(), out.embedding_table.binding);
     bindings.ple_hash = qwen3_8_flash_next::parse_ple_hash_controls(
         binder.resource_bytes(binder.resource("text", "ple_hash_controls")),
         detail::TextConfig::ple_rows);
@@ -516,9 +508,7 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
             target.gdn = bind_gdn(binder, prefix + "linear_attn.");
         }
         target.has_ple = layer == 1;
-        if (target.has_ple) {
-            target.ple = bind_ple(binder, prefix + "ple.", out.bindings);
-        }
+        if (target.has_ple) { target.ple = bind_ple(binder, prefix + "ple.", out.bindings); }
         target.mlp_hc = bind_hc(binder, prefix + "mlp_hyper_connection.");
         target.moe    = bind_main_moe(binder, prefix + "mlp.");
     }
@@ -532,23 +522,19 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
         auto& mtp = out.bindings.mtp;
         mtp.embedding_norm =
             device(binder, "mtp.pre_fc_norm_embedding.weight", QType::BF16, {2048});
-        mtp.hidden_norm =
-            device(binder, "mtp.pre_fc_norm_hidden.weight", QType::BF16, {8192});
+        mtp.hidden_norm = device(binder, "mtp.pre_fc_norm_hidden.weight", QType::BF16, {8192});
         mtp.embedding_projection =
             device(binder, "mtp.fc_embedding.weight", QType::BF16, {2048, 2048});
-        mtp.hidden_projection =
-            device(binder, "mtp.fc_hidden.weight", QType::BF16, {2048, 2048});
-        mtp.attention_hc = bind_hc(binder, "mtp.layers.0.attn_hyper_connection.");
-        mtp.attention    = bind_attention(binder, "mtp.layers.0.self_attn.");
-        mtp.mlp_hc       = bind_hc(binder, "mtp.layers.0.mlp_hyper_connection.");
-        mtp.moe          = bind_mtp_moe(binder, "mtp.layers.0.mlp.", Placement::Device);
-        mtp.final_hc     = bind_final_hc(binder, "mtp.hyper_connection_mixer.");
+        mtp.hidden_projection = device(binder, "mtp.fc_hidden.weight", QType::BF16, {2048, 2048});
+        mtp.attention_hc      = bind_hc(binder, "mtp.layers.0.attn_hyper_connection.");
+        mtp.attention         = bind_attention(binder, "mtp.layers.0.self_attn.");
+        mtp.mlp_hc            = bind_hc(binder, "mtp.layers.0.mlp_hyper_connection.");
+        mtp.moe               = bind_mtp_moe(binder, "mtp.layers.0.mlp.", Placement::Device);
+        mtp.final_hc          = bind_final_hc(binder, "mtp.hyper_connection_mixer.");
     }
     // Same as MTP: the 35B recipe carries no DFlash2 objects, so the bindings stay unbound
     // (the Disabled placements only matter for recipes that ship the component).
-    if (features.dflash2()) {
-        out.bindings.dflash2 = bind_dflash2(binder, Placement::Device);
-    }
+    if (features.dflash2()) { out.bindings.dflash2 = bind_dflash2(binder, Placement::Device); }
     const Placement vision_placement = features.vision ? Placement::Device : Placement::Disabled;
     out.bindings.vision              = bind_vision(binder, vision_placement);
 

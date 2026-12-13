@@ -61,11 +61,11 @@ Weight row_view(const Weight& parent, int begin, int rows) {
         // RowScale FP8: one code-plane row is k bytes and one BF16 scale per row follows the
         // 256-aligned code plane (see common::validate_fp8_weight). `begin` must stay a
         // multiple of 8 so the sliced scale pointer keeps its 16-byte alignment.
-        Weight out      = parent;
-        out.qdata       = static_cast<const std::byte*>(parent.qdata) +
-                          static_cast<std::size_t>(begin) * parent.k;
-        out.scales      = static_cast<const std::uint8_t*>(parent.scales) +
-                          static_cast<std::size_t>(begin) * 2;
+        Weight out = parent;
+        out.qdata  = static_cast<const std::byte*>(parent.qdata) +
+                     static_cast<std::size_t>(begin) * parent.k;
+        out.scales =
+            static_cast<const std::uint8_t*>(parent.scales) + static_cast<std::size_t>(begin) * 2;
         out.scale_ne[0] = rows;
         out.scale_nb[1] = static_cast<std::size_t>(rows) * 2;
         out.scale_nb[2] = out.scale_nb[1];
@@ -146,15 +146,15 @@ QuantizedBank quantize_q8_rows(std::span<const std::uint16_t> source, std::size_
     for (std::size_t row = 0; row < rows; ++row) {
         for (std::size_t group = 0; group < groups_per_row; ++group) {
             const std::size_t begin = row * columns + group * 32;
-            float max_abs = 0;
+            float max_abs           = 0;
             for (std::size_t i = 0; i < 32; ++i) {
-                const auto bits = std::uint32_t(source[begin + i]) << 16;
+                const auto bits   = std::uint32_t(source[begin + i]) << 16;
                 const float value = std::bit_cast<float>(bits);
-                max_abs = std::max(max_abs, std::abs(value));
+                max_abs           = std::max(max_abs, std::abs(value));
             }
             const auto raw_scale = static_cast<float>(static_cast<double>(max_abs) / 127.0);
-            const auto scale = static_cast<_Float16>(raw_scale);
-            float reciprocal = 0;
+            const auto scale     = static_cast<_Float16>(raw_scale);
+            float reciprocal     = 0;
             if (max_abs > 0) {
                 const auto stored = static_cast<float>(scale);
                 if (!(stored > 0) || !std::isfinite(stored)) {
@@ -163,13 +163,14 @@ QuantizedBank quantize_q8_rows(std::span<const std::uint16_t> source, std::size_
                 reciprocal = static_cast<float>(1.0 / static_cast<double>(stored));
             }
             const auto scale_bits = std::bit_cast<std::uint16_t>(scale);
-            if (scale_bits == 0 && max_abs > 0) { throw std::runtime_error("quantization underflow"); }
+            if (scale_bits == 0 && max_abs > 0) {
+                throw std::runtime_error("quantization underflow");
+            }
             out.scales[row * groups_per_row + group] = scale_bits;
             for (std::size_t i = 0; i < 32; ++i) {
-                const auto bits  = std::uint32_t(source[begin + i]) << 16;
+                const auto bits   = std::uint32_t(source[begin + i]) << 16;
                 const float value = std::bit_cast<float>(bits);
-                const auto code =
-                    std::lrint(static_cast<double>(value) * reciprocal);
+                const auto code   = std::lrint(static_cast<double>(value) * reciprocal);
                 out.codes[begin + i] =
                     static_cast<std::uint8_t>(std::clamp<std::int32_t>(code, -128, 127));
             }
@@ -183,8 +184,8 @@ QuantizedBank quantize_q8_rows(std::span<const std::uint16_t> source, std::size_
 Weight quantized_bank_weight(std::vector<DeviceBuffer>& storage, const Device& device,
                              const QuantizedBank& bank, std::size_t rows, std::size_t columns) {
     const std::size_t scale_offset = (rows * columns + 0xF) & ~std::size_t{0xF};
-    auto& buffer = storage.emplace_back();
-    buffer = DeviceBuffer(device, scale_offset + bank.scales.size() * 2);
+    auto& buffer                   = storage.emplace_back();
+    buffer                         = DeviceBuffer(device, scale_offset + bank.scales.size() * 2);
     buffer.copy_from_host(bank.codes.data(), bank.codes.size(), 0);
     buffer.copy_from_host(bank.scales.data(), bank.scales.size() * 2, scale_offset);
     Weight out;
@@ -196,27 +197,27 @@ Weight quantized_bank_weight(std::vector<DeviceBuffer>& storage, const Device& d
     out.ndim          = 2;
     out.n = out.shape[0] = out.padded_shape[0] = static_cast<std::int32_t>(rows);
     out.k = out.shape[1] = out.padded_shape[1] = static_cast<std::int32_t>(columns);
-    out.qdata   = buffer.data();
-    out.scales  = static_cast<const std::uint8_t*>(buffer.data()) + scale_offset;
-    out.group_size = 32;
-    out.group      = 32;
-    out.scale_dtype = DType::FP16;
+    out.qdata                                  = buffer.data();
+    out.scales                = static_cast<const std::uint8_t*>(buffer.data()) + scale_offset;
+    out.group_size            = 32;
+    out.group                 = 32;
+    out.scale_dtype           = DType::FP16;
     const auto groups_per_row = columns / 32;
-    out.scale_ne[0] = static_cast<std::int32_t>(groups_per_row);
-    out.scale_ne[1] = static_cast<std::int32_t>(rows);
-    out.scale_nb[0] = 2;
-    out.scale_nb[1] = static_cast<std::int64_t>(groups_per_row) * 2;
+    out.scale_ne[0]           = static_cast<std::int32_t>(groups_per_row);
+    out.scale_ne[1]           = static_cast<std::int32_t>(rows);
+    out.scale_nb[0]           = 2;
+    out.scale_nb[1]           = static_cast<std::int64_t>(groups_per_row) * 2;
     out.scale_nb[2] = out.scale_nb[3] = out.scale_nb[1] * static_cast<std::int64_t>(rows);
     return out;
 }
 
 // The host words of one bound BF16 matrix, read back through a device staging buffer.
 std::vector<std::uint16_t> host_rows(const artifact::MaterializedArtifact& artifact,
-                                     const artifact::ParameterReference& handle,
-                                     std::size_t rows, std::size_t columns) {
-    const auto view = artifact::bind_view(handle, artifact);
+                                     const artifact::ParameterReference& handle, std::size_t rows,
+                                     std::size_t columns) {
+    const auto view    = artifact::bind_view(handle, artifact);
     const auto& parent = *view.parts.front().parent;
-    const auto bytes = rows * columns * 2;
+    const auto bytes   = rows * columns * 2;
     DeviceBuffer staging(parent.device, bytes);
     const Weight weight = native_weight(view);
     CUDA_CHECK(cudaMemcpy(staging.data(), weight.qdata, bytes, cudaMemcpyDeviceToHost));
@@ -254,54 +255,52 @@ float uniform_activation_divisor(const std::vector<float>& divisors, std::size_t
 // than silently served without tiering. Future 35B tiering goes through `src/models/common/moe`.
 MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifact,
                std::vector<DeviceBuffer>& storage) {
-    const Device device =
-        artifact::bind_view(plan.router, artifact).parts.front().parent->device;
-    constexpr std::size_t kHidden = 2048;
+    const Device device = artifact::bind_view(plan.router, artifact).parts.front().parent->device;
+    constexpr std::size_t kHidden       = 2048;
     constexpr std::size_t kIntermediate = 512;
-    constexpr std::size_t kExpertRows = 2 * kIntermediate; // gate_up rows per expert
-    constexpr std::size_t kExperts = 256;
-    constexpr std::int32_t kTopK = 8;
+    constexpr std::size_t kExpertRows   = 2 * kIntermediate; // gate_up rows per expert
+    constexpr std::size_t kExperts      = 256;
+    constexpr std::int32_t kTopK        = 8;
 
     // Router rows [0, 256) then the shared-expert score row: one [257, 2048] device matrix.
     auto& router_buffer = storage.emplace_back();
-    router_buffer = DeviceBuffer(device, 257 * kHidden * 2);
+    router_buffer       = DeviceBuffer(device, 257 * kHidden * 2);
     const Weight router = native_weight(artifact::bind_view(plan.router, artifact));
-    const Weight score = native_weight(artifact::bind_view(plan.shared_score, artifact));
-    CUDA_CHECK(cudaMemcpyAsync(router_buffer.data(), router.qdata,
-                               256 * kHidden * 2, cudaMemcpyDeviceToDevice));
+    const Weight score  = native_weight(artifact::bind_view(plan.shared_score, artifact));
+    CUDA_CHECK(cudaMemcpyAsync(router_buffer.data(), router.qdata, 256 * kHidden * 2,
+                               cudaMemcpyDeviceToDevice));
     CUDA_CHECK(cudaMemcpyAsync(static_cast<std::uint8_t*>(router_buffer.data()) + 256 * kHidden * 2,
                                score.qdata, kHidden * 2, cudaMemcpyDeviceToDevice));
     Weight router_shared_gate;
-    router_shared_gate.device = device;
-    router_shared_gate.payload = router_buffer.data();
+    router_shared_gate.device        = device;
+    router_shared_gate.payload       = router_buffer.data();
     router_shared_gate.payload_bytes = router_buffer.size();
-    router_shared_gate.qtype = QType::BF16;
-    router_shared_gate.layout = QuantLayout::Contiguous;
-    router_shared_gate.ndim = 2;
-    router_shared_gate.n = router_shared_gate.shape[0] =
-        router_shared_gate.padded_shape[0] = 257;
-    router_shared_gate.k = router_shared_gate.shape[1] =
-        router_shared_gate.padded_shape[1] = static_cast<std::int32_t>(kHidden);
+    router_shared_gate.qtype         = QType::BF16;
+    router_shared_gate.layout        = QuantLayout::Contiguous;
+    router_shared_gate.ndim          = 2;
+    router_shared_gate.n = router_shared_gate.shape[0] = router_shared_gate.padded_shape[0] = 257;
+    router_shared_gate.k = router_shared_gate.shape[1] = router_shared_gate.padded_shape[1] =
+        static_cast<std::int32_t>(kHidden);
     router_shared_gate.qdata = router_buffer.data();
 
     const auto gate = host_rows(artifact, plan.shared_gate, kIntermediate, kHidden);
-    const auto up = host_rows(artifact, plan.shared_up, kIntermediate, kHidden);
+    const auto up   = host_rows(artifact, plan.shared_up, kIntermediate, kHidden);
     std::vector<std::uint16_t> gate_up(gate);
     gate_up.insert(gate_up.end(), up.begin(), up.end());
     const auto quantized_gate_up = quantize_q8_rows(gate_up, 2 * kIntermediate, kHidden);
     const Weight shared_gate_up =
         quantized_bank_weight(storage, device, quantized_gate_up, 2 * kIntermediate, kHidden);
 
-    const auto down = host_rows(artifact, plan.shared_down, kHidden, kIntermediate);
+    const auto down           = host_rows(artifact, plan.shared_down, kHidden, kIntermediate);
     const auto quantized_down = quantize_q8_rows(down, kHidden, kIntermediate);
     const Weight shared_down =
         quantized_bank_weight(storage, device, quantized_down, kHidden, kIntermediate);
 
     // Shared expert as the Op's prepared operands: the two Q8 row-split banks, gate rows first.
     // A16 activation, which is what this route's shared-expert kernel consumes.
-    const ops::SwiGLUWeights shared{
-        .gate_up = ops::SingleProjectionWeight{.weight = shared_gate_up},
-        .down    = ops::SingleProjectionWeight{.weight = shared_down}};
+    const ops::SwiGLUWeights shared{.gate_up =
+                                        ops::SingleProjectionWeight{.weight = shared_gate_up},
+                                    .down = ops::SingleProjectionWeight{.weight = shared_down}};
 
     // One affine expert bank over a whole materialized object: expert `e` occupies rows
     // [e * rows_per_expert, (e + 1) * rows_per_expert) of the flattened parent. The layout is
@@ -319,10 +318,9 @@ MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifa
                                    ": the routed expert bank requires complete storage");
         }
         const auto& parent = *view.parts.front().parent;
-        return bind_weight_bank(parent,
-                                describe_weight_bank(parent.geometry, {0, kExperts,
-                                                                       rows_per_expert,
-                                                                       rows_per_expert}));
+        return bind_weight_bank(
+            parent,
+            describe_weight_bank(parent.geometry, {0, kExperts, rows_per_expert, rows_per_expert}));
     };
     const auto gate_up_bank = bank(plan.routed_gate_up, kExpertRows, "gate_up");
     const auto down_bank    = bank(plan.routed_down, kHidden, "down");
@@ -345,16 +343,15 @@ MoeWeights moe(const MoePlan& plan, const artifact::MaterializedArtifact& artifa
     const ops::LinearPolicy routed_policy = plan.route == MoeRoute::BlockScaled
                                                 ? ops::LinearPolicy::AllowA4
                                                 : ops::LinearPolicy::A16Only;
-    const ops::RoutedSwiGLUProfile routed = ops::routed_swiglu_profile(
-        gate_up_bank, down_bank, kTopK, routed_policy, routed_policy);
+    const ops::RoutedSwiGLUProfile routed =
+        ops::routed_swiglu_profile(gate_up_bank, down_bank, kTopK, routed_policy, routed_policy);
     return MoeWeights{
-        .weights =
-            ops::MoeWeights{
-                .control = router_shared_gate,
-                .routed  = ops::CudaSwiGLUExperts{
-                    .bank = device_expert_bank(gate_up_bank, down_bank),
-                    .activation_divisors = activation_divisors},
-                .shared  = shared},
+        .weights = ops::MoeWeights{.control = router_shared_gate,
+                                   .routed =
+                                       ops::CudaSwiGLUExperts{
+                                           .bank = device_expert_bank(gate_up_bank, down_bank),
+                                           .activation_divisors = activation_divisors},
+                                   .shared = shared},
         .profile = ops::MoeProfile{.routed = routed, .shared = ops::swiglu_profile(shared)},
     };
 }

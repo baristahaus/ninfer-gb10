@@ -117,8 +117,8 @@ void validate_gate(const PleProjectionView& projected, const Tensor& residual,
     const auto keys = columns(key, tokens, rows, "key", execution.device(), width);
     const auto values =
         columns(projected.value, tokens, rows, "value", execution.device(), features);
-    const auto record = columns(records.values, records.values.ne[1], rows, "records",
-                                execution.device(), width);
+    const auto record =
+        columns(records.values, records.values.ne[1], rows, "records", execution.device(), width);
     const auto out = common::operand::range(gated.data, gated.bytes(), "PLE");
     for (const Tensor* input : {&residual, &parameters.norm_key, &parameters.norm_query,
                                 &parameters.norm_conv, &batch.valid_columns, &records.offsets})
@@ -152,11 +152,11 @@ void validate_conv(const Tensor& residual, const Tensor& gated, const Tensor& ke
     metadata(current.offsets, rows, "record offsets", execution.device());
     const auto history = columns(before.history, kHistory, before.history.ne[2], "history",
                                  execution.device(), width);
-    const auto records = columns(current.values, current.values.ne[1], rows, "records",
-                                 execution.device(), width);
+    const auto records =
+        columns(current.values, current.values.ne[1], rows, "records", execution.device(), width);
     if (normalized) {
-        contiguous(*normalized, DType::BF16, {features, kStreams, tokens, rows}, 16,
-                   "normalized", execution.device());
+        contiguous(*normalized, DType::BF16, {features, kStreams, tokens, rows}, 16, "normalized",
+                   execution.device());
         contiguous(*norm_weight, DType::BF16, {features, kStreams}, 2, "norm weight",
                    execution.device());
         require(std::isfinite(epsilon) && epsilon > 0, "norm epsilon");

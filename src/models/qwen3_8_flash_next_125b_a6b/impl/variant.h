@@ -96,8 +96,8 @@ struct Variant {
 
     static void flash_next_qsa(const Tensor&, const Tensor&, const Tensor&, const Tensor&,
                                const Tensor&, const FullAttentionProjectionWeights&,
-                               PagedKVBatchLayerView, ops::CausalAttentionExecutionEnvelope, Tensor&,
-                               MemoryArena&, cudaStream_t, ops::Bf16GemmContext* = nullptr,
+                               PagedKVBatchLayerView, ops::CausalAttentionExecutionEnvelope,
+                               Tensor&, MemoryArena&, cudaStream_t, ops::Bf16GemmContext* = nullptr,
                                ops::FlashNextQsaIndexControl = {});
     static void flash_next_gdn(const Tensor&, const GdnProjectionWeights&, const Tensor&, Tensor&,
                                const Tensor&, Tensor&, Tensor&, MemoryArena&, CudaExecutionView,

@@ -4,7 +4,7 @@
 
 namespace ninfer::ops::detail::linear_split {
 namespace {
-using Output = LinearBf16SegmentedOutput<4096,4096>;
+using Output = LinearBf16SegmentedOutput<4096, 4096>;
 using Routes = Q8A16OutputLaunch<Output>;
 
 template <int Columns>
@@ -43,5 +43,5 @@ void launch_split(const Tensor& x, Weights weights, std::span<const Tensor> out,
 }
 } // namespace
 
-const SplitShape kQ8SplitN8192K2048{8192, 2048, kSplitRows<4096,4096>, launch_split};
+const SplitShape kQ8SplitN8192K2048{8192, 2048, kSplitRows<4096, 4096>, launch_split};
 } // namespace ninfer::ops::detail::linear_split

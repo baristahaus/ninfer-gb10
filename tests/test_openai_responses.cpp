@@ -294,26 +294,26 @@ int test_typed_items_and_cache_markers() {
     // checkpoint skips the trailing user turn and lands on the stable refusal turn before
     // them, so it appears between the two explicit markers.
     const auto& markers = translated.context_cache.markers;
-    failures += check(markers.size() == 3 &&
-                          markers[0].kind == ninfer::PromptCacheMarkerKind::SharedStablePrefix &&
-                          markers[0].location == ninfer::PromptCacheMarkerLocation::MessagePartBoundary &&
-                          markers[0].after_message_count == 2 &&
-                          markers[0].after_message_part_count == 1,
-                      "Responses breakpoints become shared Engine part boundaries");
-    failures += check(markers[1].kind == ninfer::PromptCacheMarkerKind::SharedStablePrefix &&
-                          markers[1].location == ninfer::PromptCacheMarkerLocation::MessagePartBoundary &&
-                          markers[1].after_message_count == 3 &&
-                          markers[1].after_message_part_count == 1 &&
-                          ninfer::has_shared_candidate_evidence(markers[1].evidence,
-                                                                ninfer::SharedCandidateEvidence::DefaultAutomatic),
-                      "the automatic checkpoint lands on the stable refusal turn");
-    failures += check(markers[2].kind == ninfer::PromptCacheMarkerKind::SharedStablePrefix &&
-                          markers[2].location == ninfer::PromptCacheMarkerLocation::MessagePartBoundary &&
-                          markers[2].after_message_count == 4 &&
-                          markers[2].after_message_part_count == 1 &&
-                          ninfer::has_shared_candidate_evidence(markers[2].evidence,
-                                                                ninfer::SharedCandidateEvidence::ExplicitBoundary),
-                      "the trailing explicit breakpoint keeps its boundary");
+    failures +=
+        check(markers.size() == 3 &&
+                  markers[0].kind == ninfer::PromptCacheMarkerKind::SharedStablePrefix &&
+                  markers[0].location == ninfer::PromptCacheMarkerLocation::MessagePartBoundary &&
+                  markers[0].after_message_count == 2 && markers[0].after_message_part_count == 1,
+              "Responses breakpoints become shared Engine part boundaries");
+    failures +=
+        check(markers[1].kind == ninfer::PromptCacheMarkerKind::SharedStablePrefix &&
+                  markers[1].location == ninfer::PromptCacheMarkerLocation::MessagePartBoundary &&
+                  markers[1].after_message_count == 3 && markers[1].after_message_part_count == 1 &&
+                  ninfer::has_shared_candidate_evidence(
+                      markers[1].evidence, ninfer::SharedCandidateEvidence::DefaultAutomatic),
+              "the automatic checkpoint lands on the stable refusal turn");
+    failures +=
+        check(markers[2].kind == ninfer::PromptCacheMarkerKind::SharedStablePrefix &&
+                  markers[2].location == ninfer::PromptCacheMarkerLocation::MessagePartBoundary &&
+                  markers[2].after_message_count == 4 && markers[2].after_message_part_count == 1 &&
+                  ninfer::has_shared_candidate_evidence(
+                      markers[2].evidence, ninfer::SharedCandidateEvidence::ExplicitBoundary),
+              "the trailing explicit breakpoint keeps its boundary");
     return failures;
 }
 

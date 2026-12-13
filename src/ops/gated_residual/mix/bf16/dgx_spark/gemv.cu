@@ -14,11 +14,10 @@ using Schedule = Bf16ScheduleInstance<
 template <class Geometry, Kind Form>
 void down(Operands o, Scratch scratch, cudaStream_t stream) {
     const Bf16A16Operands p{static_cast<const __nv_bfloat16*>(o.normalized),
-                            static_cast<const __nv_bfloat16*>(o.down),
-                            Geometry::down_rows(Form), Geometry::kResidualWidth, o.columns};
+                            static_cast<const __nv_bfloat16*>(o.down), Geometry::down_rows(Form),
+                            Geometry::kResidualWidth, o.columns};
     launch_bf16_a16_gemv<Schedule<Geometry>>(
-        p,
-        DownOutput<Geometry, Form>{static_cast<__nv_bfloat16*>(scratch.activation), o.injection},
+        p, DownOutput<Geometry, Form>{static_cast<__nv_bfloat16*>(scratch.activation), o.injection},
         LinearIdentityEpilogue{}, stream);
 }
 } // namespace

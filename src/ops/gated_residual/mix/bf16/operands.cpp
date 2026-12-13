@@ -27,9 +27,9 @@ void describe_matrix(const Weight& w, int rows, int columns) {
     require(w.qtype == QType::BF16 && w.layout == QuantLayout::Contiguous && w.ndim == 2 &&
                 w.n == rows && w.k == columns && w.shape[0] == rows && w.shape[1] == columns &&
                 w.shape[2] == 1 && w.shape[3] == 1 && w.padded_shape[0] == rows &&
-                w.padded_shape[1] == columns && w.padded_shape[2] == 1 &&
-                w.padded_shape[3] == 1 && !w.qhigh && !w.scales && w.high_plane_bytes == 0 &&
-                w.group_size == 0 && w.group == 0,
+                w.padded_shape[1] == columns && w.padded_shape[2] == 1 && w.padded_shape[3] == 1 &&
+                !w.qhigh && !w.scales && w.high_plane_bytes == 0 && w.group_size == 0 &&
+                w.group == 0,
             "invalid compact BF16 weight metadata");
     require(w.payload_bytes >= weight_bytes(w), "BF16 weight backing is too small");
 }

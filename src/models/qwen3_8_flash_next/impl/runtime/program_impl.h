@@ -1141,8 +1141,8 @@ ProgramImplCore::ProgramImplCore(const LoadedModelData& model_in, const Sequence
         grammar_host.emplace(words * sizeof(std::uint32_t) * max_concurrency);
         grammar_host_words = static_cast<std::uint32_t*>(grammar_host->data());
         // Every vocabulary token is admitted until the engine stages a request mask.
-        CUDA_CHECK(cudaMemsetAsync(grammar_masks.data, 0xFF, grammar_masks.bytes(),
-                                   device.stream()));
+        CUDA_CHECK(
+            cudaMemsetAsync(grammar_masks.data, 0xFF, grammar_masks.bytes(), device.stream()));
     }
     grammar_lane_constrained.fill(false);
     active_continuations.fill(continuation_capacity);
@@ -11935,8 +11935,7 @@ void ProgramImplCore::install_sampling(SequenceState& sequence, RequestControl& 
                                device.stream()));
 }
 
-void ProgramImplCore::stage_grammar_mask(std::uint32_t lane,
-                                         std::span<const std::uint32_t> words) {
+void ProgramImplCore::stage_grammar_mask(std::uint32_t lane, std::span<const std::uint32_t> words) {
     if (lane >= max_concurrency || grammar_host_words == nullptr) {
         throw std::invalid_argument("grammar mask staging lane is invalid");
     }
@@ -11944,11 +11943,10 @@ void ProgramImplCore::stage_grammar_mask(std::uint32_t lane,
     if (words.size() != stride) {
         throw std::invalid_argument("grammar mask has the wrong word count");
     }
-    std::memcpy(grammar_host_words + std::size_t{lane} * stride, words.data(),
-                words.size_bytes());
+    std::memcpy(grammar_host_words + std::size_t{lane} * stride, words.data(), words.size_bytes());
     CUDA_CHECK(cudaMemcpyAsync(grammar_masks.slice(1, static_cast<std::int32_t>(lane), 1).data,
-                               grammar_host_words + std::size_t{lane} * stride,
-                               words.size_bytes(), cudaMemcpyHostToDevice, device.stream()));
+                               grammar_host_words + std::size_t{lane} * stride, words.size_bytes(),
+                               cudaMemcpyHostToDevice, device.stream()));
     grammar_lane_constrained[lane] = true;
 }
 
@@ -12559,15 +12557,14 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
                       sequence.ledger.end(), suffix.begin());
             std::vector<qwen3_8_flash_next::PleIds> ids(suffix_size);
             qwen3_8_flash_next::compute_ple_ids(suffix, ids, model.ple_hash);
-            auto* ple_bytes = static_cast<std::byte*>(flash_ple_host->data()) +
-                              row * qwen3_8_flash_next::ple_stage_bytes_per_token(
-                                        TextConfig::ple_width);
+            auto* ple_bytes =
+                static_cast<std::byte*>(flash_ple_host->data()) +
+                row * qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width);
             qwen3_8_flash_next::gather_ple(
                 *model.ple_table,
                 std::span<const qwen3_8_flash_next::PleIds>(ids).subspan(suffix_size - 1U, 1U),
-                std::span<std::byte>(
-                    ple_bytes,
-                    qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width)),
+                std::span<std::byte>(ple_bytes, qwen3_8_flash_next::ple_stage_bytes_per_token(
+                                                    TextConfig::ple_width)),
                 qwen3_8_flash_next::PleTableGeometry{
                     static_cast<std::uint64_t>(TextConfig::ple_rows), TextConfig::ple_width});
 #endif
@@ -12575,11 +12572,10 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
         }
 
 #ifdef NINFER_QWEN38_FLASH_NEXT
-        CUDA_CHECK(cudaMemcpyAsync(flash_decode_ple->data, flash_ple_host->data(),
-                                   lanes.size() *
-                                       qwen3_8_flash_next::ple_stage_bytes_per_token(
-                                           TextConfig::ple_width),
-                                   cudaMemcpyHostToDevice, device.stream()));
+        CUDA_CHECK(cudaMemcpyAsync(
+            flash_decode_ple->data, flash_ple_host->data(),
+            lanes.size() * qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width),
+            cudaMemcpyHostToDevice, device.stream()));
 #endif
 
         schedule::OrdinaryBatchContext schedule_state{

@@ -10,7 +10,7 @@ namespace ninfer::ops {
 namespace {
 namespace operand         = common::operand;
 constexpr const char* kOp = "ngram_embedding_lookup";
-constexpr int kHeads = 16;
+constexpr int kHeads      = 16;
 
 struct Shard {
     const std::uint8_t* pages;
@@ -57,8 +57,8 @@ Arguments arguments(const Tensor& ids, const Tensor& valid, const NgramTokenTail
     require(out.ne[0] > 0 && out.ne[0] % kHeads == 0, "invalid embedding width");
     const int width = out.ne[0] / kHeads;
     require(width % 16 == 0 && width <= 4096, "invalid PLE row width");
-    const int code_bytes   = width / 2;
-    const int row_bytes    = code_bytes + width / 16;
+    const int code_bytes    = width / 2;
+    const int row_bytes     = code_bytes + width / 16;
     const int rows_per_page = 4096 / row_bytes;
     operand::tensor(out, DType::BF16, {out.ne[0], tokens, batch}, 16, kOp, "embedding", device);
     const auto destination = operand::range(out, kOp);
@@ -66,19 +66,19 @@ Arguments arguments(const Tensor& ids, const Tensor& valid, const NgramTokenTail
         require(!operand::overlaps(operand::blocks(*input, kOp), destination), "output alias");
 
     Arguments a{};
-    a.ids         = static_cast<const int*>(ids.data);
-    a.valid       = static_cast<const int*>(valid.data);
-    a.tail        = static_cast<const int*>(before.token_ids.data);
-    a.slots       = static_cast<const int*>(before.slots.data);
-    a.out         = static_cast<std::uint32_t*>(out.data);
-    a.id_stride   = ids.nb[1] / 4;
-    a.tail_stride = before.token_ids.nb[1] / 4;
-    a.tokens      = tokens;
-    a.batch       = batch;
-    a.eos         = eos;
-    a.width       = width;
-    a.code_bytes  = code_bytes;
-    a.row_bytes   = row_bytes;
+    a.ids           = static_cast<const int*>(ids.data);
+    a.valid         = static_cast<const int*>(valid.data);
+    a.tail          = static_cast<const int*>(before.token_ids.data);
+    a.slots         = static_cast<const int*>(before.slots.data);
+    a.out           = static_cast<std::uint32_t*>(out.data);
+    a.id_stride     = ids.nb[1] / 4;
+    a.tail_stride   = before.token_ids.nb[1] / 4;
+    a.tokens        = tokens;
+    a.batch         = batch;
+    a.eos           = eos;
+    a.width         = width;
+    a.code_bytes    = code_bytes;
+    a.row_bytes     = row_bytes;
     a.rows_per_page = rows_per_page;
     std::copy(hash.multipliers.begin(), hash.multipliers.end(), a.multipliers);
     std::uint64_t previous_end = 0;

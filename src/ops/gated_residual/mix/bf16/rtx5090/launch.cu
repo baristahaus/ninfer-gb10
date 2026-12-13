@@ -101,8 +101,9 @@ void folded_up(Operands o, Scratch scratch, cudaStream_t stream) {
 
 template <class G, int Features>
 void tma_folded_up(Operands o, Scratch scratch, cudaStream_t stream) {
-    using S = Bf16ScheduleInstance<
-        Bf16A16TmaMmaSchedule<G::kStreams * Features, 64, 64, 32, 16, 2, 1>, G::kRank>;
+    using S =
+        Bf16ScheduleInstance<Bf16A16TmaMmaSchedule<G::kStreams * Features, 64, 64, 32, 16, 2, 1>,
+                             G::kRank>;
     const Bf16A16Operands p{static_cast<const __nv_bfloat16*>(scratch.activation),
                             static_cast<const __nv_bfloat16*>(o.up), G::kResidualWidth, G::kRank,
                             o.columns};

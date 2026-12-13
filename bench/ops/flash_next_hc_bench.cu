@@ -28,7 +28,7 @@ using namespace ninfer;
 
 namespace {
 
-constexpr int kStreams = 4;
+constexpr int kStreams           = 4;
 constexpr double kDefaultDramGBs = 246.0; // tools/bench/hardware/gb10.json, measured streaming read
 
 struct Options {

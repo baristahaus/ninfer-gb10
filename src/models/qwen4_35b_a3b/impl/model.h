@@ -93,7 +93,7 @@ struct MtpWeights {
 using EmptyDFlashWeights = qwen3_8_flash_next::DFlashWeights<0>;
 // The 35B has no DFlash2 companion; the zero-layer instantiation keeps the shared runtime
 // source instantiable while the optional view stays unset.
-using DFlash2Weights     = qwen3_8_flash_next::DFlash2Weights<0>;
+using DFlash2Weights = qwen3_8_flash_next::DFlash2Weights<0>;
 
 struct OptimizedProposalWeights {
     Weight head;

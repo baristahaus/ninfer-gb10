@@ -141,6 +141,7 @@ Plan select_routes(Shape shape, Kind kind, std::int32_t columns) {
 }
 
 Plan select_h2560(Kind kind, std::int32_t columns) { return select_routes(kH2560, kind, columns); }
+
 Plan select_h2048(Kind kind, std::int32_t columns) { return select_routes(kH2048, kind, columns); }
 
 constexpr Implementation kImplementations[]{
@@ -163,10 +164,9 @@ std::size_t capacity(Weights weights, std::int32_t first, std::int32_t last) {
     // Each route's allocation grows monotonically; the complete interval need not.
     for (const auto& route : routes(shape, weights.kind)) {
         if (route.last < first || route.first > last) continue;
-        peak = std::max(
-            peak,
-            layout(shape, weights.kind, std::min(last, route.last), split_factor(route.plan.down))
-                .bytes);
+        peak = std::max(peak, layout(shape, weights.kind, std::min(last, route.last),
+                                     split_factor(route.plan.down))
+                                  .bytes);
     }
     return peak;
 }

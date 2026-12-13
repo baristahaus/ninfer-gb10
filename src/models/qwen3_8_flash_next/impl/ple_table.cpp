@@ -26,6 +26,7 @@ std::uint64_t ple_fp8_table_bytes(PleTableGeometry geometry) {
 std::uint64_t ple_nvfp4_scale_plane_offset(PleTableGeometry geometry) {
     return align_up(geometry.rows * static_cast<std::uint64_t>(geometry.head_width / 2), 256);
 }
+
 std::uint64_t ple_nvfp4_table_bytes(PleTableGeometry geometry) {
     return ple_nvfp4_scale_plane_offset(geometry) +
            geometry.rows * static_cast<std::uint64_t>(geometry.head_width / 16) + 4;
@@ -38,8 +39,8 @@ void require_geometry(PleTableGeometry geometry) {
 }
 
 std::uint32_t positive_remainder(std::uint64_t bits, std::int64_t modulus) noexcept {
-    const auto signed_value   = std::bit_cast<std::int64_t>(bits);
-    std::int64_t result       = signed_value % modulus;
+    const auto signed_value = std::bit_cast<std::int64_t>(bits);
+    std::int64_t result     = signed_value % modulus;
     if (result < 0) { result += modulus; }
     return static_cast<std::uint32_t>(result);
 }
@@ -131,7 +132,7 @@ PleHashControls parse_ple_hash_controls(std::span<const std::byte> controls,
         std::uint64_t bits = 0;
         for (int byte = 0; byte < 8; ++byte) {
             bits |= static_cast<std::uint64_t>(controls[index * 8 + static_cast<std::size_t>(byte)])
-                  << (8 * byte);
+                    << (8 * byte);
         }
         return std::bit_cast<std::int64_t>(bits);
     };
@@ -202,7 +203,7 @@ void gather_ple_fp8(const artifact::MappedRange& table, std::span<const PleIds> 
         throw std::invalid_argument("PLE table has the wrong byte length");
     }
     const std::int32_t head_width = geometry.head_width;
-    const std::uint64_t required = static_cast<std::uint64_t>(ids.size()) * kPleHeads * head_width;
+    const std::uint64_t required  = static_cast<std::uint64_t>(ids.size()) * kPleHeads * head_width;
     if (output.size() != required) {
         throw std::invalid_argument("PLE gathered output has the wrong byte length");
     }
@@ -258,7 +259,7 @@ void decode_ple_nvfp4_row_bf16(std::span<const std::byte> codes, std::span<const
             const unsigned packed = static_cast<unsigned>(codes[group * 8 + half]);
             // The E2M1 x E4M3-scale product has at most six significand bits, so the BF16
             // rounding below is exact.
-            out[group * 16 + 2 * half] = bf16_bits_rn(decode_e2m1_host(packed & 0xF) * scale);
+            out[group * 16 + 2 * half]     = bf16_bits_rn(decode_e2m1_host(packed & 0xF) * scale);
             out[group * 16 + 2 * half + 1] = bf16_bits_rn(decode_e2m1_host(packed >> 4) * scale);
         }
     }
@@ -271,11 +272,11 @@ void gather_ple_nvfp4(const artifact::MappedRange& table, std::span<const PleIds
     if (table.size() != ple_nvfp4_table_bytes(geometry)) {
         throw std::invalid_argument("PLE NVFP4 table has the wrong byte length");
     }
-    const std::uint64_t code_bytes_per_row = geometry.head_width / 2;
+    const std::uint64_t code_bytes_per_row  = geometry.head_width / 2;
     const std::uint64_t scale_bytes_per_row = geometry.head_width / 16;
     const std::uint64_t scale_plane_offset  = ple_nvfp4_scale_plane_offset(geometry);
-    const std::uint64_t required = static_cast<std::uint64_t>(ids.size()) * kPleHeads *
-                                   geometry.head_width;
+    const std::uint64_t required =
+        static_cast<std::uint64_t>(ids.size()) * kPleHeads * geometry.head_width;
     if (output.size() != required) {
         throw std::invalid_argument("PLE gathered output has the wrong byte length");
     }
@@ -311,8 +312,7 @@ void gather_ple_nvfp4(const artifact::MappedRange& table, std::span<const PleIds
         table.copy(scale_plane_offset + row * scale_bytes_per_row, scales);
         decode_ple_nvfp4_row_bf16(codes, scales, decoded);
         const auto* words = reinterpret_cast<const std::uint16_t*>(decoded.data());
-        auto* staged      = output.data() +
-                     static_cast<std::uint64_t>(index) * geometry.head_width;
+        auto* staged      = output.data() + static_cast<std::uint64_t>(index) * geometry.head_width;
         for (std::int32_t element = 0; element < geometry.head_width; ++element) {
             const float value =
                 std::bit_cast<float>(static_cast<std::uint32_t>(words[element]) << 16) * scale_2;
@@ -332,7 +332,7 @@ struct PleNf4Table::Impl {
     };
 
     std::vector<Shard> shards; // Binding order: shard i+1 begins where shard i ends.
-    std::int32_t head_width    = 0;
+    std::int32_t head_width = 0;
 };
 
 namespace {
@@ -379,11 +379,9 @@ PleNf4Table::PleNf4Table(const artifact::Reader& reader, const artifact::Binding
         shard.row_begin     = rows_;
         shard.rows_per_page = 4096 / nf4_row_bytes(row_width);
         shard.row_bytes     = nf4_row_bytes(row_width);
-        if (!shard.rows_per_page) {
-            throw artifact::ArtifactError("PLE NF4 row exceeds one page");
-        }
-        shard.pages = reader.map_range(reader.directory().tensor(part.object).offset,
-                                       geometry.bytes);
+        if (!shard.rows_per_page) { throw artifact::ArtifactError("PLE NF4 row exceeds one page"); }
+        shard.pages =
+            reader.map_range(reader.directory().tensor(part.object).offset, geometry.bytes);
         try {
             shard.lut = make_nf4_bf16_lut(divisor);
         } catch (const std::invalid_argument& error) {
@@ -392,12 +390,11 @@ PleNf4Table::PleNf4Table(const artifact::Reader& reader, const artifact::Binding
         rows_ += shard.rows;
         impl_->shards.push_back(std::move(shard));
     }
-    head_width_ = row_width;
+    head_width_       = row_width;
     impl_->head_width = row_width;
 }
 
-PleNf4Table::PleNf4Table(std::span<const ShardSpec> shards)
-    : impl_(std::make_unique<Impl>()) {
+PleNf4Table::PleNf4Table(std::span<const ShardSpec> shards) : impl_(std::make_unique<Impl>()) {
     if (shards.empty()) { throw std::invalid_argument("PLE NF4 table has no shards"); }
     std::int32_t row_width = 0;
     for (const auto& spec : shards) {
@@ -413,11 +410,8 @@ PleNf4Table::PleNf4Table(std::span<const ShardSpec> shards)
         shard.row_begin     = rows_;
         shard.rows_per_page = 4096 / nf4_row_bytes(row_width);
         shard.row_bytes     = nf4_row_bytes(row_width);
-        if (!shard.rows_per_page) {
-            throw std::invalid_argument("PLE NF4 row exceeds one page");
-        }
-        const auto required =
-            (spec.rows + shard.rows_per_page - 1) / shard.rows_per_page * 4096;
+        if (!shard.rows_per_page) { throw std::invalid_argument("PLE NF4 row exceeds one page"); }
+        const auto required = (spec.rows + shard.rows_per_page - 1) / shard.rows_per_page * 4096;
         if (spec.pages.size() < required) {
             throw std::invalid_argument("PLE NF4 shard pages are shorter than its rows");
         }
@@ -429,7 +423,7 @@ PleNf4Table::PleNf4Table(std::span<const ShardSpec> shards)
     impl_->head_width = row_width;
 }
 
-PleNf4Table::PleNf4Table(PleNf4Table&&) noexcept = default;
+PleNf4Table::PleNf4Table(PleNf4Table&&) noexcept            = default;
 PleNf4Table& PleNf4Table::operator=(PleNf4Table&&) noexcept = default;
 PleNf4Table::~PleNf4Table()                                 = default;
 
@@ -453,10 +447,10 @@ void PleNf4Table::gather(std::span<const PleIds> ids, std::span<std::byte> outpu
     const auto& shards                  = impl_->shards;
     // Shard selection by global row range (shards are contiguous in binding order).
     const auto locate = [&shards](std::uint64_t row) -> const Impl::Shard& {
-        const auto it = std::lower_bound(
-            shards.begin(), shards.end(), row, [](const Impl::Shard& shard, std::uint64_t value) {
-                return shard.row_begin + shard.rows <= value;
-            });
+        const auto it = std::lower_bound(shards.begin(), shards.end(), row,
+                                         [](const Impl::Shard& shard, std::uint64_t value) {
+                                             return shard.row_begin + shard.rows <= value;
+                                         });
         if (it == shards.end() || row >= it->row_begin + it->rows) {
             throw std::out_of_range("PLE row ID is outside the table");
         }
@@ -474,13 +468,13 @@ void PleNf4Table::gather(std::span<const PleIds> ids, std::span<std::byte> outpu
              ++prefetched) {
             const std::uint64_t row = row_id(prefetched);
             const auto& shard       = locate(row);
-            shard.pages.prefetch(paged_row_offset(shard.rows_per_page, shard.row_bytes,
-                                                  row - shard.row_begin),
-                                 shard.row_bytes);
+            shard.pages.prefetch(
+                paged_row_offset(shard.rows_per_page, shard.row_bytes, row - shard.row_begin),
+                shard.row_bytes);
         }
-        const std::uint64_t row         = row_id(index);
-        const auto& shard               = locate(row);
-        const std::uint64_t local       = row - shard.row_begin;
+        const std::uint64_t row   = row_id(index);
+        const auto& shard         = locate(row);
+        const std::uint64_t local = row - shard.row_begin;
         shard.pages.copy(paged_row_offset(shard.rows_per_page, shard.row_bytes, local),
                          row_bytes_storage);
         decode_nf4_row(row_bytes_storage, shard.lut, decoded);

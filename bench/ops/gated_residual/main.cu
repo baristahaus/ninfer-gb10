@@ -45,7 +45,7 @@ std::size_t logical_bytes(hc::Op op, int columns, hc::Geometry g) {
 
 int main(int argc, char** argv) {
     try {
-        const auto options = hc::parse(argc, argv);
+        const auto options          = hc::parse(argc, argv);
         const hc::Geometry geometry = options.geometry;
         measurement::hardware();
         auto& device = ninfer::bench::device_context();

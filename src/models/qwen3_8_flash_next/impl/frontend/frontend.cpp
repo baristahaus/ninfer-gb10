@@ -45,11 +45,11 @@ namespace qf            = ninfer::models::qwen::frontend;
 using FrontendProcessor = qf::Processor<fi::FlashNextProcessorFamily>;
 using MediaCache        = qf::MediaCache<fi::FlashNextMediaCacheFamily>;
 
-constexpr std::size_t kPatchFeatures        = 1536;
-constexpr std::string_view kThinkClose      = "</think>";
+constexpr std::size_t kPatchFeatures   = 1536;
+constexpr std::string_view kThinkClose = "</think>";
 // The Qwen4-35B bare-tag format emits the close and the tool-call open with no
 // whitespace between them; a close followed by the tool-call open is still a close.
-constexpr std::string_view kToolCallOpen = "<tool_call>";
+constexpr std::string_view kToolCallOpen    = "<tool_call>";
 constexpr std::string_view kUtf8Replacement = "\xef\xbf\xbd";
 constexpr std::string_view kThinkingControl =
     "\n\n Considering the limited time by the user, I have to give the solution based on the "
@@ -522,7 +522,7 @@ struct ReasoningCloseScan {
 // quoted marker from closing the channel across a token round.
 ReasoningCloseScan scan_reasoning_close(std::string_view text, bool implicit_end) {
     constexpr auto is_quote = [](char byte) noexcept { return byte == '\'' || byte == '"'; };
-    std::size_t search = 0;
+    std::size_t search      = 0;
     for (;;) {
         const std::size_t marker = text.find(kThinkClose, search);
         if (marker == std::string_view::npos) { break; }
@@ -1023,8 +1023,8 @@ public:
     std::shared_ptr<MediaCache> media_cache;
     StopPolicy defaults;
     std::shared_ptr<const std::vector<TokenId>> thinking_control_tokens;
-    bool vision_enabled       = true;
-    std::uint32_t max_context = 0;
+    bool vision_enabled             = true;
+    std::uint32_t max_context       = 0;
     std::size_t grammar_cache_bytes = 0;
     mutable std::once_flag grammar_once;
     mutable std::unique_ptr<text::GrammarCompiler> grammar_compiler;
@@ -1059,20 +1059,20 @@ public:
          bool starts_in_reasoning, ThinkingControlOptions thinking,
          std::shared_ptr<const std::vector<TokenId>> thinking_control_tokens_,
          std::shared_ptr<const fi::ToolCallOutputContract> tool_call_output_,
-         std::unique_ptr<text::GrammarSession> grammar_ = {},
-         bool combined_ = false)
+         std::unique_ptr<text::GrammarSession> grammar_ = {}, bool combined_ = false)
         : tokenizer(std::move(tokenizer_)), policy(std::move(policy_)),
           thinking_control_tokens(std::move(thinking_control_tokens_)),
           preserve_special(output.raw || output.preserve_special_tokens),
           split_reasoning(starts_in_reasoning && !output.raw),
           tool_call_output(output.raw ? nullptr : std::move(tool_call_output_),
                            output.tool_name_max_length),
-          grammar(std::move(grammar_)),
-          combined(combined_) {
+          grammar(std::move(grammar_)), combined(combined_) {
         if (thinking.budget && *thinking.budget == 0) {
             throw std::invalid_argument("thinking budget must be positive");
         }
-        for (std::string_view tag : {std::string_view{"<think>"}, std::string_view{"</think>"}, std::string_view{"<tool_call>"}, std::string_view{"</tool_call>"}}) {
+        for (std::string_view tag :
+             {std::string_view{"<think>"}, std::string_view{"</think>"},
+              std::string_view{"<tool_call>"}, std::string_view{"</tool_call>"}}) {
             for (const TokenId id : tokenizer->encode(tag)) {
                 if (tokenizer->is_special_token(id)) { presenting_special.push_back(id); }
             }
@@ -1097,7 +1097,7 @@ public:
     // tokenizer): the reasoning split and the tool-call output contract need their presented
     // text, so they present in the output stream even under skip-special presentation.
     std::vector<TokenId> presenting_special;
-    bool split_reasoning  = false;
+    bool split_reasoning = false;
 
     [[nodiscard]] std::string_view presentation(TokenId token,
                                                 const qf::DecodedTokenView& decoded) const {
@@ -1106,6 +1106,7 @@ public:
                    ? decoded.bytes
                    : std::string_view{};
     }
+
     DecoderState state;
     DecoderState preview_state;
     SemanticThinkingState semantic;
@@ -1423,8 +1424,7 @@ runtime::OutputDecision OutputSession::preview_control(std::span<const TokenId> 
         }
         if (impl_->preview_state.in_reasoning) { ++impl_->preview_state.reasoning_tokens; }
         feed_semantic_thinking(impl_->preview_semantic, decoded.bytes);
-        const std::string_view presentation_bytes =
-            impl_->presentation(token, decoded);
+        const std::string_view presentation_bytes = impl_->presentation(token, decoded);
         feed_token_bytes(impl_->preview_state, presentation_bytes, impl_->policy,
                          impl_->preview_output, static_cast<std::uint32_t>(index + 1), nullptr);
     }
@@ -1854,7 +1854,7 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
             throw RequestError(text::constraint_error_kind(constraint->kind),
                                "active tools can be combined with JSON output constraints");
         if (!grammar_contract->constrained) {
-            auto structured         = std::make_shared<qf::ToolCallOutputContract>(*grammar_contract);
+            auto structured = std::make_shared<qf::ToolCallOutputContract>(*grammar_contract);
             structured->constrained = true;
             grammar_contract        = std::move(structured);
         }
@@ -1889,8 +1889,8 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
             // JSON-only session there would force the final answer without them.
             const bool auto_tag_dispatch =
                 tool_constraint && !grammar_contract->required && !constraint;
-            const auto close = data.starts_in_reasoning && !auto_tag_dispatch ? kThinkClose
-                                                                              : std::string_view{};
+            const auto close =
+                data.starts_in_reasoning && !auto_tag_dispatch ? kThinkClose : std::string_view{};
             if (tool_constraint) {
                 for (const auto& tool : grammar_contract->tools) {
                     if (tool.name.size() > output.tool_name_max_length ||
@@ -1902,8 +1902,8 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
                                            "tool name is outside the output contract: " +
                                                tool.name);
                 }
-                matcher = qf::compile_tool_grammar(impl_->grammars(), *grammar_contract, close,
-                                                   {}, constraint);
+                matcher = qf::compile_tool_grammar(impl_->grammars(), *grammar_contract, close, {},
+                                                   constraint);
             } else {
                 matcher = impl_->grammars().compile(*constraint, close, {});
             }

@@ -29,8 +29,7 @@ using OrderedJson = nlohmann::ordered_json;
 std::string read_file(const std::string& path) {
     std::ifstream stream(path);
     if (!stream) { throw std::runtime_error(std::string("cannot open ") + path); }
-    return std::string(std::istreambuf_iterator<char>(stream),
-                       std::istreambuf_iterator<char>());
+    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
 fi::ChatMessage to_message(const OrderedJson& entry) {
@@ -47,8 +46,8 @@ fi::ChatMessage to_message(const OrderedJson& entry) {
     } else {
         throw std::runtime_error("unsupported fixture role " + role);
     }
-    message.parts.push_back({.kind = fi::ChatPartKind::Text,
-                             .text = entry.at("content").get<std::string>()});
+    message.parts.push_back(
+        {.kind = fi::ChatPartKind::Text, .text = entry.at("content").get<std::string>()});
     if (entry.contains("reasoning_content")) {
         message.reasoning_content = entry.at("reasoning_content").get<std::string>();
     }
@@ -56,8 +55,8 @@ fi::ChatMessage to_message(const OrderedJson& entry) {
         for (const OrderedJson& call : entry.at("tool_calls")) {
             const OrderedJson& function = call.at("function");
             message.tool_calls.push_back(fi::ToolCall{
-                .id            = call.value("id", ""),
-                .name          = function.at("name").get<std::string>(),
+                .id             = call.value("id", ""),
+                .name           = function.at("name").get<std::string>(),
                 .arguments_json = function.at("arguments").dump(),
             });
         }
@@ -70,15 +69,17 @@ fi::ChatMessage to_message(const OrderedJson& entry) {
 int main() {
     const std::string template_source =
         read_file(NINFER_SOURCE_DIR "/tools/chat_templates/qwen4_35b.jinja");
-    const OrderedJson fixture = OrderedJson::parse(read_file(
-        NINFER_SOURCE_DIR "/tests/models/qwen3_8_flash_next/fixtures/qwen4_oracle.json"));
+    const OrderedJson fixture = OrderedJson::parse(
+        read_file(NINFER_SOURCE_DIR "/tests/models/qwen3_8_flash_next/fixtures/qwen4_oracle.json"));
     const fi::CompiledChatTemplate compiled = fi::CompiledChatTemplate::resolve(template_source);
 
     int failures = 0;
     for (auto it = fixture.begin(); it != fixture.end(); ++it) {
         const OrderedJson& spec = it.value();
         std::vector<fi::ChatMessage> messages;
-        for (const OrderedJson& entry : spec.at("messages")) { messages.push_back(to_message(entry)); }
+        for (const OrderedJson& entry : spec.at("messages")) {
+            messages.push_back(to_message(entry));
+        }
         fi::ChatRenderOptions options;
         options.enable_thinking = spec.at("enable_thinking").get<bool>();
         for (const OrderedJson& tool : spec.at("tools")) {

@@ -202,12 +202,12 @@ int test_prompt_cache_boundaries() {
         // per-request payload) and lands on the stable prefix; a non-user trailing turn is
         // itself stable, so the checkpoint stays at the final source part.
         const bool trailing_user_is_skipped = std::string_view(role) == "user";
-        failures += check(
-            markers.size() == 1 && markers[0].location == Location::MessagePartBoundary &&
-                markers[0].after_message_count == (trailing_user_is_skipped ? 1 : 2) &&
-                markers[0].after_message_part_count == 1 &&
-                markers[0].evidence == Evidence::DefaultAutomatic,
-            std::string(role) + " automatic cache lands on the stable prefix");
+        failures +=
+            check(markers.size() == 1 && markers[0].location == Location::MessagePartBoundary &&
+                      markers[0].after_message_count == (trailing_user_is_skipped ? 1 : 2) &&
+                      markers[0].after_message_part_count == 1 &&
+                      markers[0].evidence == Evidence::DefaultAutomatic,
+                  std::string(role) + " automatic cache lands on the stable prefix");
     }
 
     Json multipart                      = base_request();

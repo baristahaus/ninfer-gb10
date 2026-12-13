@@ -69,7 +69,7 @@ struct PrepareService::Impl {
     Impl(const Table& table, std::int32_t eos, PrepareOptions options,
          std::span<const MemorySpan> outputs)
         : table(table), eos(eos), options(checked_options(std::move(options), outputs, eos,
-                                   table.parameters().embedding_bytes())),
+                                                          table.parameters().embedding_bytes())),
           windows(outputs.size()),
           reader(table, outputs.size(), this->options.max_positions * kHeads,
                  this->options.io_depth, this->options.cache_bytes) {

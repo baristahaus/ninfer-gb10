@@ -353,8 +353,9 @@ RenderedToolsSystemBlock render_tools_system_block(const std::vector<std::string
         }
         rendered.append_template(
             "</tools>\n\nIf you choose to call a function, use exactly this format:\n");
-        rendered.append_template("<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n"
-                                 "{parameter-value}\n</parameter>\n</function>\n</tool_call>");
+        rendered.append_template(
+            "<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n"
+            "{parameter-value}\n</parameter>\n</function>\n</tool_call>");
         rendered.append_template("<|im_end|>\n");
         out.fragment = std::move(rendered).release();
         return out;
@@ -588,7 +589,7 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
         message_boundaries[1] = rendered.size();
     }
 
-    const long last_query_index  = last_real_user_query(messages);
+    const long last_query_index = last_real_user_query(messages);
     const bool preserve_thinking =
         options.preserve_thinking.value_or(effort_template || qwen4_template);
     std::optional<RewriteCheckpointByteSpec> rewrite_checkpoint;
@@ -644,8 +645,8 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
                     ++text_parts;
                 }
                 if (text_parts != 0) {
-                    for (std::size_t marker_index = 0;
-                         marker_index < options.cache_markers.size(); ++marker_index) {
+                    for (std::size_t marker_index = 0; marker_index < options.cache_markers.size();
+                         ++marker_index) {
                         const PromptCacheMarker& marker = options.cache_markers[marker_index];
                         if (marker.location !=
                                 PromptCacheMarkerLocation::LeadingInstructionBoundary ||
@@ -751,9 +752,7 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
             // closes it with a bare `</think>`; an off effort with no reasoning renders just the
             // open+close pair with nothing between.
             rendered.append_template("<think>");
-            if (!(qwen4_off && reasoning.text.empty())) {
-                rendered.append(reasoning);
-            }
+            if (!(qwen4_off && reasoning.text.empty())) { rendered.append(reasoning); }
             rendered.append_template("</think>");
             add_rewrite_execution_boundary();
         } else if (keep_thinking) {
@@ -806,7 +805,7 @@ RenderedChat CompiledChatTemplate::render(const std::vector<ChatMessage>& messag
             rendered.append_template("<think>");
             add_rewrite_execution_boundary();
             if (qwen4_off) {
-            rendered.append_template("</think>");
+                rendered.append_template("</think>");
                 add_rewrite_execution_boundary();
             }
         } else if (options.enable_thinking) {

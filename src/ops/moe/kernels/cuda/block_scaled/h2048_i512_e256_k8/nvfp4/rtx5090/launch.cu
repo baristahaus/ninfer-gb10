@@ -102,13 +102,12 @@ void launch_vector(const Tensor& x, const CudaSwiGLUExperts& experts, const Expe
     const auto* mask         = static_cast<const int*>(subset.mask.data);
     const auto* coefficients = static_cast<const float*>(routes.coefficients.data);
     if (shared && fused) {
-        const SharedQ8 sh{
-            {static_cast<const std::int8_t*>(shared->weights.gate_up.weight.qdata),
-             static_cast<const __half*>(shared->weights.gate_up.weight.scales)},
-            {static_cast<const std::int8_t*>(shared->weights.down.weight.qdata),
-             static_cast<const __half*>(shared->weights.down.weight.scales)},
-            static_cast<float*>(s.shared_activation),
-            static_cast<const float*>(shared->coefficients.data)};
+        const SharedQ8 sh{{static_cast<const std::int8_t*>(shared->weights.gate_up.weight.qdata),
+                           static_cast<const __half*>(shared->weights.gate_up.weight.scales)},
+                          {static_cast<const std::int8_t*>(shared->weights.down.weight.qdata),
+                           static_cast<const __half*>(shared->weights.down.weight.scales)},
+                          static_cast<float*>(s.shared_activation),
+                          static_cast<const float*>(shared->coefficients.data)};
         CUDA_CHECK(pdl::launch_dependent(
             {dim3(kIntermediate / 4, x.ne[1] * kTopK), dim3(128), 0, stream},
             nvfp4_vector_gate<SharedQ8>, static_cast<const __nv_bfloat16*>(x.data),

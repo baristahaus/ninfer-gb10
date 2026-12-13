@@ -245,7 +245,7 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
     std::vector<RankWeightsFor<Model>> rank_weights;
     rank_weights.reserve(plans.size());
     for (int rank = 0; rank < width; ++rank) {
-        DeviceContext& rank_device = execution->device(rank);
+        DeviceContext& rank_device          = execution->device(rank);
         typename Model::LoadPlan& rank_plan = plans[static_cast<std::size_t>(rank)];
         std::vector<artifact::PlacementRequest> requests;
         requests.reserve(rank_plan.device_objects().size());
@@ -272,10 +272,10 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
             // all draw from one MemAvailable pool, so the full resident set must fit. On a
             // discrete GPU the pinned tier and Host backing live in host memory, so only the
             // device footprint is budgeted.
-            const auto fits = rank_device.properties().integrated
-                                  ? storage.device_capacity_bytes + tier_pinned + host_backing
-                                        <= obtainable
-                                  : storage.device_capacity_bytes <= obtainable;
+            const auto fits =
+                rank_device.properties().integrated
+                    ? storage.device_capacity_bytes + tier_pinned + host_backing <= obtainable
+                    : storage.device_capacity_bytes <= obtainable;
             std::fprintf(stderr,
                          "budget-dry-run: rank=%d device=%zu MiB tier_pinned=%zu MiB "
                          "host=%zu MiB obtainable=%zu MiB verdict=%s\n",
@@ -362,8 +362,8 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
          .prefill_signature = prefill_signature},
         options.context_cost.preset_path);
     LoadSummary summary;
-    summary.architecture = "Qwen3_8FlashNextForCausalLM";
-    summary.model_name   = reader.directory().metadata.value("name", default_model_name);
+    summary.architecture      = "Qwen3_8FlashNextForCausalLM";
+    summary.model_name        = reader.directory().metadata.value("name", default_model_name);
     summary.prefill_signature = prefill_signature;
     summary.weight_formats.assign(formats.begin(), formats.end());
     summary.load_seconds           = std::chrono::duration<double>(Clock::now() - start).count();
@@ -386,8 +386,8 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
     if constexpr (std::is_same_v<Model, models::qwen3_8_flash_next_125b_a6b::Package>) {
         constructed.peer_weights.reserve(rank_weights.size() > 1 ? rank_weights.size() - 1 : 0);
         for (std::size_t index = 1; index < rank_weights.size(); ++index) {
-            constructed.peer_weights.push_back({std::move(rank_weights[index].plan),
-                                                std::move(rank_weights[index].backing)});
+            constructed.peer_weights.push_back(
+                {std::move(rank_weights[index].plan), std::move(rank_weights[index].backing)});
         }
     }
     return constructed;
@@ -400,9 +400,8 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
 // 125B:   hidden 2560, 48 layers, vocab 248320, 512 experts.
 // 35B:    hidden 2048, 40 layers, vocab 248320, 256 experts.
 [[nodiscard]] ConstructedFlashNextModel
-construct_flash_next(EngineOptions& options, artifact::Reader& reader,
-                     Clock::time_point start) {
-    const auto& config = reader.directory().component("text").config;
+construct_flash_next(EngineOptions& options, artifact::Reader& reader, Clock::time_point start) {
+    const auto& config     = reader.directory().component("text").config;
     const auto tuple_error = [&config]() {
         return artifact::ArtifactError(
             "unsupported Flash-Next configuration: model_type " +

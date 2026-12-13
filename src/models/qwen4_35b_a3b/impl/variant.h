@@ -33,10 +33,10 @@ struct Variant {
     using VisionWeights                  = qwen3_8_flash_next::VisionWeights;
     using GraphExecutionProfile          = detail::GraphExecutionProfile;
 
-    static constexpr bool flash_next                           = true;
+    static constexpr bool flash_next = true;
     // The 35B owns its post-mixer route (`ops::moe`, scope §5 S2), so the family runtime calls
     // `Variant::post_mixer_moe` instead of dispatching on the Flash-Next weight variant.
-    static constexpr bool owns_post_mixer_route                 = true;
+    static constexpr bool owns_post_mixer_route                = true;
     static constexpr float attention_scale                     = kAttentionScale;
     static constexpr float gdn_scale                           = kGdnScale;
     static constexpr std::uint32_t prefill_chunk_alignment     = kPrefillChunkAlignment;
@@ -45,9 +45,9 @@ struct Variant {
     static constexpr std::uint32_t maximum_context             = kNativeContext;
     // The 35B artifact has no masked-draft companion; the runtime's constexpr guards keep
     // the DFlash/DFlash2 schedules out of this instantiation.
-    static constexpr bool supports_dflash                      = false;
-    static constexpr std::int32_t draft_head_rows              = 248320;
-    static constexpr std::int32_t draft_head_valid_rows        = 248320;
+    static constexpr bool supports_dflash               = false;
+    static constexpr std::int32_t draft_head_rows       = 248320;
+    static constexpr std::int32_t draft_head_valid_rows = 248320;
 
     static void attention_projection(const Tensor&, const FullAttentionProjectionWeights&, Tensor&,
                                      Tensor&, Tensor&, Tensor&, qwen3_8_flash_next::TextPhase,
@@ -105,8 +105,8 @@ struct Variant {
 
     static void flash_next_qsa(const Tensor&, const Tensor&, const Tensor&, const Tensor&,
                                const Tensor&, const FullAttentionProjectionWeights&,
-                               PagedKVBatchLayerView, ops::CausalAttentionExecutionEnvelope, Tensor&,
-                               MemoryArena&, cudaStream_t, ops::Bf16GemmContext* = nullptr,
+                               PagedKVBatchLayerView, ops::CausalAttentionExecutionEnvelope,
+                               Tensor&, MemoryArena&, cudaStream_t, ops::Bf16GemmContext* = nullptr,
                                ops::FlashNextQsaIndexControl = {});
     static void flash_next_gdn(const Tensor&, const GdnProjectionWeights&, const Tensor&, Tensor&,
                                const Tensor&, Tensor&, Tensor&, MemoryArena&, CudaExecutionView,

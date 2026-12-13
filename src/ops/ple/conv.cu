@@ -36,7 +36,7 @@ inline unsigned conv_grid(std::int64_t count) {
 }
 
 void launch_tiled_conv(const ConvArguments& a, cudaStream_t stream) {
-    const auto tiles        = (std::int64_t(a.tokens) + 7) / 8;
+    const auto tiles         = (std::int64_t(a.tokens) + 7) / 8;
     const auto channel_tiles = (a.channels + 255) / 256;
     conv_add_tiled_kernel<128, 2, 8>
         <<<conv_grid(tiles * a.batch * channel_tiles), 128, 0, stream>>>(a);

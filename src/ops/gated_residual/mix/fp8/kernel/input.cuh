@@ -170,7 +170,7 @@ __global__ __launch_bounds__(Threads) void encode_up(const __nv_bfloat16* input,
     for (int item = 0; item < Slots; ++item) {
         const int pair = tid + item * Threads;
         values[item]   = pair < Pairs ? __bfloat1622float2(reinterpret_cast<const __nv_bfloat162*>(
-                                          input)[std::int64_t(token) * Pairs + pair])
+                                            input)[std::int64_t(token) * Pairs + pair])
                                       : make_float2(0, 0);
         maximum        = fmaxf(maximum, fmaxf(fabsf(values[item].x), fabsf(values[item].y)));
     }

@@ -1606,9 +1606,9 @@ void project_query_gate(const Tensor& input, const Weight& query_gate, Tensor& q
                    WeightFormats::Bf16Fp8OrMxfp8);
     if (tokens == 1 && (fp8_row_weight(query_gate) || query_gate.qtype == QType::BF16)) {
         if (fp8_row_weight(query_gate)) {
-            detail::flash_next::launch_fp8_query_gate_decode<
-                G::kPackedRows, G::kHidden, G::kQuerySize>(input, query_gate, query, gate,
-                                                           stream);
+            detail::flash_next::launch_fp8_query_gate_decode<G::kPackedRows, G::kHidden,
+                                                             G::kQuerySize>(input, query_gate,
+                                                                            query, gate, stream);
         } else {
             detail::flash_next::launch_bf16_query_gate_decode(input, query_gate, query, gate,
                                                               stream);

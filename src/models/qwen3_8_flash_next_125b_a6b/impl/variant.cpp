@@ -295,13 +295,15 @@ std::size_t Variant::post_mixer_workspace_capacity_bytes(WeightsProfile profile,
 
 void Variant::flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                              const Tensor& rope_positions, const Tensor& valid_columns,
-                             const Tensor& table_rows, const FullAttentionProjectionWeights& weights,
-                             PagedKVBatchLayerView cache, ops::CausalAttentionExecutionEnvelope envelope,
-                             Tensor& destination, MemoryArena& workspace, cudaStream_t stream,
-                             ops::Bf16GemmContext* bf16_gemm, ops::FlashNextQsaIndexControl index_control) {
+                             const Tensor& table_rows,
+                             const FullAttentionProjectionWeights& weights,
+                             PagedKVBatchLayerView cache,
+                             ops::CausalAttentionExecutionEnvelope envelope, Tensor& destination,
+                             MemoryArena& workspace, cudaStream_t stream,
+                             ops::Bf16GemmContext* bf16_gemm,
+                             ops::FlashNextQsaIndexControl index_control) {
     ops::flash_next_qsa(input, cache_positions, rope_positions, valid_columns, table_rows, weights,
-                        cache, envelope, destination, workspace, stream, bf16_gemm,
-                        index_control);
+                        cache, envelope, destination, workspace, stream, bf16_gemm, index_control);
 }
 
 void Variant::flash_next_gdn(const Tensor& input, const GdnProjectionWeights& weights,
@@ -343,21 +345,25 @@ void Variant::flash_next_ple(const Tensor& hyper, const Tensor& gathered,
                         workspace, stream, bf16_gemm);
 }
 
-void Variant::flash_next_ple_batch_update(
-    const Tensor& hyper, const Tensor& gathered, const ops::FlashNextPleWeights& weights,
-    Tensor& states, const Tensor& valid_columns, const Tensor& source_slots,
-    const Tensor& destination_slots, std::int32_t width, std::int32_t batch, Tensor& destination,
-    MemoryArena& workspace, cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+void Variant::flash_next_ple_batch_update(const Tensor& hyper, const Tensor& gathered,
+                                          const ops::FlashNextPleWeights& weights, Tensor& states,
+                                          const Tensor& valid_columns, const Tensor& source_slots,
+                                          const Tensor& destination_slots, std::int32_t width,
+                                          std::int32_t batch, Tensor& destination,
+                                          MemoryArena& workspace, cudaStream_t stream,
+                                          ops::Bf16GemmContext* bf16_gemm) {
     ops::flash_next_ple_batch_update(hyper, gathered, weights, states, valid_columns, source_slots,
                                      destination_slots, width, batch, destination, workspace,
                                      stream, bf16_gemm);
 }
 
-void Variant::flash_next_ple_replay_record(
-    const Tensor& hyper, const Tensor& gathered, const ops::FlashNextPleWeights& weights,
-    const Tensor& states, const Tensor& valid_columns, const Tensor& source_slots,
-    std::int32_t width, std::int32_t batch, Tensor& records, Tensor& destination,
-    MemoryArena& workspace, cudaStream_t stream, ops::Bf16GemmContext* bf16_gemm) {
+void Variant::flash_next_ple_replay_record(const Tensor& hyper, const Tensor& gathered,
+                                           const ops::FlashNextPleWeights& weights,
+                                           const Tensor& states, const Tensor& valid_columns,
+                                           const Tensor& source_slots, std::int32_t width,
+                                           std::int32_t batch, Tensor& records, Tensor& destination,
+                                           MemoryArena& workspace, cudaStream_t stream,
+                                           ops::Bf16GemmContext* bf16_gemm) {
     ops::flash_next_ple_replay_record(hyper, gathered, weights, states, valid_columns, source_slots,
                                       width, batch, records, destination, workspace, stream,
                                       bf16_gemm);

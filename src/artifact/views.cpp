@@ -26,21 +26,16 @@ WeightView bind_view(const ParameterReference& reference, const MaterializedArti
     }
     if (!reference.tiered && covered != weight_element_count(out.shape)) {
         std::string shape_text;
-        for (const auto extent : out.shape) {
-            shape_text += " " + std::to_string(extent);
-        }
+        for (const auto extent : out.shape) { shape_text += " " + std::to_string(extent); }
         void* frames[12];
         const int frame_count = backtrace(frames, 12);
         char** symbols        = backtrace_symbols(frames, frame_count);
         std::string trace;
-        for (int i = 2; i < frame_count && i < 8; ++i) {
-            trace += std::string(" | ") + symbols[i];
-        }
+        for (int i = 2; i < frame_count && i < 8; ++i) { trace += std::string(" | ") + symbols[i]; }
         free(symbols);
         throw ArtifactError(reference.name + ": materialized coverage differs from logical shape" +
-                            " (covered " + std::to_string(covered) + " of" + shape_text +
-                            ", " + std::to_string(reference.binding.parts.size()) +
-                            " parts)" + trace);
+                            " (covered " + std::to_string(covered) + " of" + shape_text + ", " +
+                            std::to_string(reference.binding.parts.size()) + " parts)" + trace);
     }
     return out;
 }

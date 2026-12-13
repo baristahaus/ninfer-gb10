@@ -1,5 +1,6 @@
 // CUDA-graph address-stability and tier_prefetch interaction test for the Flash-Next
-// constrained-decoding path (round-2 acceptance items; design in plan/evidence/q7-grammar-graph.md).
+// constrained-decoding path (round-2 acceptance items; design in
+// plan/evidence/q7-grammar-graph.md).
 //
 // The grammar mask row is a graph-stable device buffer: `install_sampling` binds one persistent
 // row per lane into the ingress SamplingConfig (address captured with the graph), and
@@ -33,14 +34,13 @@
 
 namespace {
 
-constexpr const char* kWeightsEnv = "NINFER_QWEN38_FLASH_NEXT_WEIGHTS";
+constexpr const char* kWeightsEnv  = "NINFER_QWEN38_FLASH_NEXT_WEIGHTS";
 constexpr const char* kTierModeEnv = "NINFER_TEST_TIER_POLICY";
-constexpr const char* kBudgetEnv = "NINFER_TEST_VRAM_BUDGET_MIB";
+constexpr const char* kBudgetEnv   = "NINFER_TEST_VRAM_BUDGET_MIB";
 
 // Must run before any engine construction: the tier policy latches its env at first use.
 void apply_mode_env() {
-    if (const char* budget = std::getenv(kBudgetEnv);
-        budget != nullptr && *budget != '\0') {
+    if (const char* budget = std::getenv(kBudgetEnv); budget != nullptr && *budget != '\0') {
         ::setenv("NINFER_VRAM_BUDGET_MIB", budget, 1);
     }
     if (const char* tier = std::getenv(kTierModeEnv); tier != nullptr && *tier != '\0') {
@@ -70,21 +70,20 @@ ninfer::PromptInput brief_answer_prompt() {
 
 ninfer::RequestOptions constrained(const char* schema) {
     ninfer::RequestOptions options;
-    options.constraint                 = ninfer::OutputConstraint::json_schema(schema);
-    options.execution.sampling.temperature = 0.0F;
+    options.constraint                        = ninfer::OutputConstraint::json_schema(schema);
+    options.execution.sampling.temperature    = 0.0F;
     options.execution.requested_output_tokens = 200;
     return options;
 }
 
 ninfer::RequestOptions unconstrained() {
     ninfer::RequestOptions options;
-    options.execution.sampling.temperature         = 0.0F;
+    options.execution.sampling.temperature    = 0.0F;
     options.execution.requested_output_tokens = 200;
     return options;
 }
 
-[[nodiscard]] nlohmann::json parse_object(const std::string& content,
-                                          const std::string& label) {
+[[nodiscard]] nlohmann::json parse_object(const std::string& content, const std::string& label) {
     require(!content.empty(), label + ": empty content");
     const auto first = content.find_first_not_of(" \t\r\n");
     require(first != std::string::npos && content[first] == '{',
@@ -116,8 +115,7 @@ void run_sequence(ninfer::Engine& engine, int round) {
     require(a.finish_reason != ninfer::FinishReason::Cancelled,
             label("A") + ": request was cancelled");
     const nlohmann::json object_a = parse_object(a.content, label("A"));
-    require(object_a.size() == 1 && object_a.contains("answer") &&
-                object_a["answer"].is_string(),
+    require(object_a.size() == 1 && object_a.contains("answer") && object_a["answer"].is_string(),
             label("A") + ": output does not match grammar A: " + a.content.substr(0, 120));
 
     ninfer::GenerationResult b =
@@ -127,8 +125,8 @@ void run_sequence(ninfer::Engine& engine, int round) {
     const nlohmann::json object_b = parse_object(b.content, label("B"));
     require(object_b.size() == 2 && object_b.contains("code") && object_b["code"].is_string() &&
                 object_b.contains("level") && object_b["level"].is_number_integer(),
-            label("B") + ": output does not match grammar B (stale mask?): " +
-                b.content.substr(0, 120));
+            label("B") +
+                ": output does not match grammar B (stale mask?): " + b.content.substr(0, 120));
 
     ninfer::GenerationResult u =
         engine.generate(engine.prepare(brief_answer_prompt()), unconstrained());
@@ -158,14 +156,14 @@ int main() {
     }();
     try {
         ninfer::EngineOptions options;
-        options.artifact_path  = *artifact;
-        options.max_context    = 8192;
-        options.kv_capacity    = ninfer::KvCapacityPolicy::explicit_capacity(8192);
-        options.max_concurrency         = 2;
-        options.max_pending_requests    = 2;
-        options.use_cuda_graph          = true; // the property under test: masks under replay
-        options.enable_vision           = false;
-        options.grammar_cache_bytes = 256ULL * 1024 * 1024;
+        options.artifact_path        = *artifact;
+        options.max_context          = 8192;
+        options.kv_capacity          = ninfer::KvCapacityPolicy::explicit_capacity(8192);
+        options.max_concurrency      = 2;
+        options.max_pending_requests = 2;
+        options.use_cuda_graph       = true; // the property under test: masks under replay
+        options.enable_vision        = false;
+        options.grammar_cache_bytes  = 256ULL * 1024 * 1024;
         // Grammars A and B, then unconstrained: capture happens on the first decode round and
         // the second round replays the captured graph with two further grammar changes.
         ninfer::Engine engine(std::move(options));

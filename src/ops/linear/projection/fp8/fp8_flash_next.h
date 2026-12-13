@@ -61,7 +61,6 @@ extern template void launch_fp8_query_gate_decode<12288, 2560, 6144>(const Tenso
                                                                      cudaStream_t);
 // The Qwen4-35B-A3B QSA (Flash2048_16x2): packed 8192 rows over hidden 2048, 4096 outputs.
 extern template void launch_fp8_query_gate_decode<8192, 2048, 4096>(const Tensor&, const Weight&,
-                                                                    Tensor&, Tensor&,
-                                                                    cudaStream_t);
+                                                                    Tensor&, Tensor&, cudaStream_t);
 
 } // namespace ninfer::ops::detail::flash_next

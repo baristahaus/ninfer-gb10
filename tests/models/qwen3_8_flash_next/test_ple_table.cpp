@@ -51,8 +51,8 @@ int main() {
         for (const auto value : q38::kPleHashControls125B.multipliers) { put(resource, value); }
         for (const auto value : q38::kPleHashControls125B.vocab_sizes) { put(resource, value); }
         for (const auto value : q38::kPleHashControls125B.offsets) { put(resource, value); }
-        const auto parsed = q38::parse_ple_hash_controls(
-            std::span<const std::byte>(resource), 320001536ULL);
+        const auto parsed =
+            q38::parse_ple_hash_controls(std::span<const std::byte>(resource), 320001536ULL);
         if (std::memcmp(&parsed, &q38::kPleHashControls125B, sizeof(parsed)) != 0) {
             throw std::runtime_error("PLE hash controls resource parses differently");
         }

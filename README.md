@@ -13,9 +13,41 @@ README content, including the upstream quick start and the RTX 5090 measurement 
 preserved in [HISTORY.md](HISTORY.md). The record of where the code came from is in
 [PROVENANCE.md](PROVENANCE.md).
 
+## Qwen4-35B-A3B: the newest model, now served
+
+The engine now runs the Qwen4-35B-A3B mixture-of-experts model (35B total, 3B active per
+token) on both validated machines. Two ready-to-serve artifacts ship with this repository:
+
+| | Quality first | Speed first |
+|---|---|---|
+| Tool-use benchmark score (104 scenarios, hard mode) | **93.4** | **92.9** |
+| Decode speed on the RTX 5090 | 187 tokens/s | **273 tokens/s** |
+| Artifact | `qwen4_35b_a3b_q38fn_q4g64.ninfer` | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` |
+
+For comparison, the model author's own serving stack scores 91.3 on the same benchmark at
+354 tokens/s. Our speed artifact matches its answer quality and reaches about 77% of its
+decode speed; the remaining gap is kernel-level (attention and norm schedules), not format.
+
+Both artifacts are validated on the RTX 5090 and on the GB10. On the GB10, the same speed
+artifact scores 93 at 63 tokens/s — the unified memory pool (129 GB/s) is the ceiling there,
+so the RTX 5090 is the performance reference.
+
+Serve the speed artifact on the RTX 5090:
+
+```bash
+build/rtx5090-release/apps/ninfer-serve \
+  --model qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer \
+  --max-context 32768 --kv-dtype fp8 --host-cache-capacity 16GiB --port 8000
+```
+
+How the numbers were produced, what was rejected along the way, and the full per-kernel
+breakdown: [docs/designs/qwen4-on-q38fn.md](docs/designs/qwen4-on-q38fn.md) and
+[docs/performance.md](docs/performance.md).
+
+
 ## What runs today
 
-The engine serves the Qwen3.8 Flash-Next 125B-A6B model on the GB10 as a local HTTP server:
+The engine serves the Qwen3.8 Flash-Next 125B-A6B model and the Qwen4-35B-A3B model on the GB10 as a local HTTP server:
 
 - text generation with thinking and non-thinking prompts.
 - image and video input (Vision).

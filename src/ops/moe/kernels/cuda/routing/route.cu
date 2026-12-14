@@ -2,6 +2,7 @@
 #include "core/pdl.cuh"
 #include "ops/common/numeric/convert.cuh"
 #include "ops/moe/kernels/cuda/routing/router_mma.cuh"
+#include "ops/moe/kernels/cuda/routing/select.cuh"
 #include "ops/moe/kernels/cuda/routing/topk.cuh"
 
 #include <stdexcept>
@@ -100,33 +101,6 @@ __global__ void router_token_tile(const __nv_bfloat16* x, const __nv_bfloat16* w
             scores[(std::int64_t(token) * Shape::control_rows + row) * Partitions + partition] =
                 sum;
         }
-    }
-}
-
-template <class Shape, bool Partial, bool FixedIndices = false>
-__global__ void select_routes(const float* scores, int* ids, float* alpha, float* beta,
-                              bool programmatic) {
-    __shared__ float reduced[Shape::control_rows], selected[Shape::top_k];
-    const int token = blockIdx.x, tid = threadIdx.x;
-    if (!tid && programmatic) { pdl::trigger_dependents(); }
-    // Every path that reads the router's scores acquires first; the trigger above is what lets
-    // the following gate/up launch dispatch behind this kernel.
-    if (programmatic) { pdl::wait_for_dependencies(); }
-    if constexpr (Partial) {
-        for (int row = tid; row < Shape::control_rows; row += blockDim.x) {
-            float sum = 0;
-#pragma unroll
-            for (int p = 0; p < 4; ++p) {
-                sum += scores[(std::int64_t(token) * Shape::control_rows + row) * 4 + p];
-            }
-            reduced[row] = sum;
-        }
-        __syncthreads();
-    }
-    if (tid < 32) {
-        select_experts<Shape, FixedIndices>(
-            Partial ? reduced : scores + std::int64_t(token) * Shape::score_rows,
-            ids + token * Shape::top_k, alpha + token * Shape::top_k, beta + token, selected);
     }
 }
 
@@ -241,10 +215,14 @@ void launch_route_shape(const Tensor& x, const Weight& control, const ExpertRout
                 CUDA_CHECK(cudaGetLastError());
             }
         };
-        if (plan.network_topk) {
-            launch_select(select_routes<S, false, true>);
+        if (plan.network_topk || tokens == 1) {
+            // The decode select takes the fixed-indices local sort (a full bitonic order, so the
+            // selection is the one the insertion path produces) and one gpu-scope fence per CTA
+            // carried by the barrier: the reference decode kernel's form, measured 3.69 -> 1.66
+            // us/call with the same ids and coefficients.
+            launch_select(select_routes<S, false, true, SelectAcquire::PerCta>);
         } else {
-            launch_select(select_routes<S, false>);
+            launch_select(select_routes<S, false, false, SelectAcquire::PerThread>);
         }
     }
 }

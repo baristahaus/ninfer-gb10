@@ -343,8 +343,11 @@ which is the machine state, not the tree.
 
 ## 6. Battery, formatting, docs
 
-* `ctest --test-dir /tmp/c2d-build -j 1`: **100 % of 250 passed, `CTEST_RC=0`**
-  (`plan/evidence/c2d-ctest.log`); the skips are the standing absent-artifact-fixture set.
+* `ctest --test-dir /tmp/c2d-build -j 1` on the delivered tree (all seven commits, including the
+  kv test fix and the D1 revert): **100 % of 250 passed, `CTEST_RC=0`**
+  (`plan/evidence/c2d-ctest.log`, 07:05–07:26Z). A serial run on the pre-fix tree was also
+  250/250; the two parallel runs before that were 248/250 and 249/250, which is how the flake in
+  §6.1 surfaced. The skips are the standing absent-artifact-fixture set.
 * clang-format 23.1.1: every changed file `--dry-run --Werror` clean; the two format passes are
   whitespace-only (`69c5ff6c2`, `340f0c845`).
 * The two environment variables are documented in `docs/operations.md` (the

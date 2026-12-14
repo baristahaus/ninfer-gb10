@@ -47,6 +47,26 @@ std::uint32_t normalized_private_capacity(const ContextCacheOptions& options) {
 
 using Clock = std::chrono::steady_clock;
 
+// Stage D / D1 measurement switch for the ordinary decode PLE row gather:
+//   0 = the shipped synchronous host gather on the token boundary (default)
+//   2 = no gather at all (the staging buffer keeps its previous contents); a timing bound for the
+//       boundary decomposition only, never a shippable mode
+int d1_mode() noexcept {
+    static const int mode = [] {
+        const char* text = std::getenv("NINFER_D1_MODE");
+        return text == nullptr ? 0 : std::atoi(text);
+    }();
+    return mode;
+}
+
+// NINFER_D1_TRACE=1 prints one line per ordinary decode token with the no-profiler boundary
+// accounting: the GPU-idle gap between the previous round's graph end and this round's first
+// stream work, the host submit time before the launch, the launch call, and the round's wait.
+bool d1_trace() noexcept {
+    static const bool on = std::getenv("NINFER_D1_TRACE") != nullptr;
+    return on;
+}
+
 std::uint64_t elapsed_ns(Clock::time_point started) noexcept {
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count();
@@ -12513,6 +12533,22 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
 
     const auto start = Clock::now();
     try {
+        // D1 trace: the GPU-idle boundary is the distance between the previous round's graph end
+        // (a stream-ordered event recorded right after that launch) and this round's first stream
+        // work. Both are device timestamps, so the number is the wall the host round trip costs.
+        // The end events alternate, so the previous round's timestamp is still readable here.
+        static cudaEvent_t trace_round_end[2]   = {nullptr, nullptr};
+        static cudaEvent_t trace_round_start    = nullptr;
+        static std::uint64_t trace_round_number = 0;
+        const bool trace                        = d1_trace();
+        if (trace && trace_round_start == nullptr) {
+            CUDA_CHECK(cudaEventCreateWithFlags(&trace_round_end[0], cudaEventDefault));
+            CUDA_CHECK(cudaEventCreateWithFlags(&trace_round_end[1], cudaEventDefault));
+            CUDA_CHECK(cudaEventCreateWithFlags(&trace_round_start, cudaEventDefault));
+        }
+        const std::size_t trace_slot    = static_cast<std::size_t>(trace_round_number & 1U);
+        const auto trace_submit_started = Clock::now();
+        if (trace) { CUDA_CHECK(cudaEventRecord(trace_round_start, device.stream())); }
         std::optional<nvtx::ScopedRange> submit_range;
         submit_range.emplace(nvtx::Name::DecodeOrdinarySubmit, nvtx::Category::Decode,
                              static_cast<std::uint64_t>(lanes.size()));
@@ -12551,22 +12587,24 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             if (!flash_ple_host || !flash_decode_ple) {
                 throw std::logic_error("Flash-Next ordinary PLE staging is unavailable");
             }
-            const std::size_t suffix_size = std::min<std::size_t>(3, sequence.ledger.size());
-            std::vector<std::int32_t> suffix(suffix_size);
-            std::copy(sequence.ledger.end() - static_cast<std::ptrdiff_t>(suffix_size),
-                      sequence.ledger.end(), suffix.begin());
-            std::vector<qwen3_8_flash_next::PleIds> ids(suffix_size);
-            qwen3_8_flash_next::compute_ple_ids(suffix, ids, model.ple_hash);
-            auto* ple_bytes =
-                static_cast<std::byte*>(flash_ple_host->data()) +
-                row * qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width);
-            qwen3_8_flash_next::gather_ple(
-                *model.ple_table,
-                std::span<const qwen3_8_flash_next::PleIds>(ids).subspan(suffix_size - 1U, 1U),
-                std::span<std::byte>(ple_bytes, qwen3_8_flash_next::ple_stage_bytes_per_token(
-                                                    TextConfig::ple_width)),
-                qwen3_8_flash_next::PleTableGeometry{
-                    static_cast<std::uint64_t>(TextConfig::ple_rows), TextConfig::ple_width});
+            if (d1_mode() != 2) {
+                const std::size_t suffix_size = std::min<std::size_t>(3, sequence.ledger.size());
+                std::vector<std::int32_t> suffix(suffix_size);
+                std::copy(sequence.ledger.end() - static_cast<std::ptrdiff_t>(suffix_size),
+                          sequence.ledger.end(), suffix.begin());
+                std::vector<qwen3_8_flash_next::PleIds> ids(suffix_size);
+                qwen3_8_flash_next::compute_ple_ids(suffix, ids, model.ple_hash);
+                auto* ple_bytes =
+                    static_cast<std::byte*>(flash_ple_host->data()) +
+                    row * qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width);
+                qwen3_8_flash_next::gather_ple(
+                    *model.ple_table,
+                    std::span<const qwen3_8_flash_next::PleIds>(ids).subspan(suffix_size - 1U, 1U),
+                    std::span<std::byte>(ple_bytes, qwen3_8_flash_next::ple_stage_bytes_per_token(
+                                                        TextConfig::ple_width)),
+                    qwen3_8_flash_next::PleTableGeometry{
+                        static_cast<std::uint64_t>(TextConfig::ple_rows), TextConfig::ple_width});
+            }
 #endif
             materialize_sequence_kv(sequence, frontier + 1, 0);
         }
@@ -12592,8 +12630,11 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             flash_decode_ple ? &*flash_decode_ple : nullptr};
 
         mark_workspace_usage(workspace_plan.ordinary_round);
+        const auto trace_launch_started = Clock::now();
         schedule::ordinary_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),
                                         envelope, executable);
+        const auto trace_launched = Clock::now();
+        if (trace) { CUDA_CHECK(cudaEventRecord(trace_round_end[trace_slot], device.stream())); }
         submit_range.reset();
         timing.begin_wait();
         {
@@ -12602,6 +12643,29 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             device.synchronize();
         }
         timing.end_wait();
+        if (trace) {
+            const auto trace_sync_done = Clock::now();
+            float gap_ms               = 0.0F;
+            if (trace_round_number > 0) {
+                CUDA_CHECK(cudaEventElapsedTime(&gap_ms, trace_round_end[1U - trace_slot],
+                                                trace_round_start));
+            }
+            const double submit_us = std::chrono::duration<double, std::micro>(
+                                         trace_launch_started - trace_submit_started)
+                                         .count();
+            const double launch_us =
+                std::chrono::duration<double, std::micro>(trace_launched - trace_launch_started)
+                    .count();
+            const double post_us =
+                std::chrono::duration<double, std::micro>(trace_sync_done - trace_launched).count();
+            std::fprintf(stderr,
+                         "D1TRACE gap_us=%.1f submit_us=%.1f launch_us=%.1f wait_us=%.1f "
+                         "rows=%zu\n",
+                         trace_round_number > 0 ? static_cast<double>(gap_ms) * 1000.0 : -1.0,
+                         submit_us, launch_us, post_us, lanes.size());
+            std::fflush(stderr);
+            ++trace_round_number;
+        }
 
         const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
         for (std::size_t row = 0; row < lanes.size(); ++row) {

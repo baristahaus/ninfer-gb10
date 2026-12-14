@@ -215,6 +215,10 @@ void launch_fp8_hc_stream_block(const Tensor& state, const Tensor* block, const 
             state_ptr, block_ptr, previous_ptr, gain_ptr, normalized_ptr, staged, down_codes,
             injection_ptr, partials);
         CUDA_CHECK(cudaGetLastError());
+        // Stage D: the up's acquire is the bare cudaGridDependencySynchronize (the kernel's
+        // default); the dedicated stress of this edge (plan/evidence/cycle2d_hc_up_race.cu)
+        // measured 0 mismatches without the Stage B fence over 1800 runs x 2 producer shapes and
+        // the hoisted-acquire control, for -0.31 us per call.
         CUDA_CHECK(pdl::launch_dependent(
             {dim3(256), dim3(256), 0, stream}, hc_up_stream_mma_kernel<Hc, Combine>, partials,
             down_scales, up_codes, up_scales, normalized_ptr, block_input_ptr, next_ptr, staged,

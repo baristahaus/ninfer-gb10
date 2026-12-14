@@ -1,0 +1,24 @@
+form=shipped-fence fence=1 up-edge acquire stress: 1800 runs, 0 mismatches
+form=shipped-nofence fence=0 up-edge acquire stress: 1800 runs, 0 mismatches
+# Cycle-2 Stage D, the up edge's dedicated acquire stress (plan/evidence/cycle2d_hc_up_race.cu).
+# Built against the branch header (HC_STREAM_HEADER = wt-cycle2d/src/ops/linear/projection/fp8/
+# fp8_hc_stream.cuh), the template's Fence parameter selecting the form:
+#   /opt/cuda/bin/nvcc -O3 -std=c++20 -gencode arch=compute_120a,code=sm_120a \
+#     -I<tree>/include -I<tree>/src -DHC_STREAM_HEADER='"<tree>/.../fp8_hc_stream.cuh"' \
+#     -o /tmp/c2d_uprace_final plan/evidence/cycle2d_hc_up_race.cu
+# Sweep: spins {0,250,500,1000,1500,2000,2500,3000,3500,4000,5000,6000,8000,12000,24000} cycles
+# (centred on the up's own weight-staging preamble), two producer shapes (1 block and the real
+# 256-block fan-out), 60 reps per (shape, spin) = 1800 runs per form. Compared bitwise against a
+# fully synchronised producer plus a plain (non-PDL) launch, on block_input, next_injection and
+# state.
+#
+# The same harness built with the acquire hoisted AHEAD of the weight staging (the worst timing
+# the edge admits: the consumer reads the producer's partials immediately after the wait) was
+# measured earlier in the session, 1800 runs per form:
+#   control, fenced (acquire hoisted)  1800 runs, 0 mismatches
+#   control, bare   (acquire hoisted)  1800 runs, 0 mismatches
+#
+# The pattern is known to detect a missing acquire: the stage-4 probe's parent-tree control
+# mismatched 17/72 runs on the select edge (plan/evidence/stage4-validation-dsv41f.md §4).
+# SASS (cuobjdump -sass of the probe binary): hc_up_stream_mma_kernel<...,false> carries 0
+# MEMBAR.SC.GPU, <...,true> exactly 1.

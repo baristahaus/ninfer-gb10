@@ -1,7 +1,6 @@
 #include "models/qwen3_8_flash_next/impl/runtime/instance.h"
 #include "models/qwen3_8_flash_next/impl/runtime/schedule.h"
 
-#include "ninfer/ops/flash_next_ple_stage.h"
 #include "ninfer/ops/sampling.h"
 #include "ninfer/ops/scatter.h"
 
@@ -55,18 +54,6 @@ auto ordinary_batch_body(OrdinaryBatchContext& state, std::int32_t batch_size,
         if (state.ple_embeddings != nullptr) {
             ple_embeddings        = state.ple_embeddings->slice(2, 0, batch_size);
             active_ple_embeddings = &ple_embeddings;
-            if (state.ple_stage_mailbox != nullptr) {
-                // The graph computes this column's PLE row IDs from its own token operand and the
-                // two-token history the ingress carries, so the host gathers the rows while the
-                // layers before the first PLE consumer run. The consumer waits for the staged rows
-                // (text_context_impl.h), so the staged values are the ones the pre-stage path
-                // would have uploaded.
-                Tensor column  = tokens.view({1, batch_size});
-                Tensor history = state.frame.ple_history.slice(1, 0, batch_size);
-                ops::flash_next_ple_publish_ids(column, history, state.ple_stage_mailbox,
-                                                *state.ple_hash, state.execution.device.stream());
-                card.set_ple_stage(state.ple_stage_mailbox, state.ple_stage_staging);
-            }
         }
         card.ordinary_decode_batch(tokens, cache_positions, rope_positions, kv_rows, state_sources,
                                    state_destinations, envelope, hidden, logits,

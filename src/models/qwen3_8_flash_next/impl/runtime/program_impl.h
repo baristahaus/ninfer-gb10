@@ -47,24 +47,21 @@ std::uint32_t normalized_private_capacity(const ContextCacheOptions& options) {
 
 using Clock = std::chrono::steady_clock;
 
-// Stage D / D1 switch for the ordinary decode PLE row gather:
-//   1 = the in-graph gather stage (the shipped form): the round publishes its row IDs, a Program
-//       thread gathers them under the layers before the first PLE consumer, so the gather and its
-//       staging upload leave the token boundary
-//   0 = the Stage C form (the synchronous host gather on the boundary); the measured alternative
-//   2 = no gather at all (the staging buffer keeps its previous contents); a timing bound only,
-//       never a shippable mode
+// Stage D / D1 measurement switch for the ordinary decode PLE row gather:
+//   0 = the shipped synchronous host gather on the token boundary (default)
+//   2 = no gather at all (the staging buffer keeps its previous contents); a timing bound for the
+//       boundary decomposition only, never a shippable mode
 int d1_mode() noexcept {
     static const int mode = [] {
         const char* text = std::getenv("NINFER_D1_MODE");
-        return text == nullptr ? 1 : std::atoi(text);
+        return text == nullptr ? 0 : std::atoi(text);
     }();
     return mode;
 }
 
 // NINFER_D1_TRACE=1 prints one line per ordinary decode token with the no-profiler boundary
-// accounting: the GPU-idle gap between the previous round's graph end and this round's launch,
-// the host submit time before the launch, the launch call, and the post-graph commit.
+// accounting: the GPU-idle gap between the previous round's graph end and this round's first
+// stream work, the host submit time before the launch, the launch call, and the round's wait.
 bool d1_trace() noexcept {
     static const bool on = std::getenv("NINFER_D1_TRACE") != nullptr;
     return on;
@@ -1139,12 +1136,10 @@ ProgramImplCore::ProgramImplCore(const LoadedModelData& model_in, const Sequence
         flash_decode_ple.emplace(plan.persistent.flash_decode_ple->bind(backing));
     }
 #ifdef NINFER_QWEN38_FLASH_NEXT
-    // The in-graph PLE gather stage serves any round whose PLE rows the host would otherwise stage
-    // on the token boundary: the MTP verify columns always, and the ordinary decode path when the
-    // D1 switch selects it, so the two forms can be measured in one session.
-    const bool ordinary_ple_stage = d1_mode() == 1;
-    if (model.ple_table != nullptr && plan.persistent.flash_decode_ple &&
-        (speculative_backend == SpeculativeBackend::Mtp || ordinary_ple_stage)) {
+    if (speculative_backend == SpeculativeBackend::Mtp) {
+        if (model.ple_table == nullptr) {
+            throw std::logic_error("Flash-Next MTP rounds require the PLE table");
+        }
         ple_gather_stage.emplace(
             *model.ple_table,
             qwen3_8_flash_next::PleTableGeometry{static_cast<std::uint64_t>(TextConfig::ple_rows),
@@ -12592,19 +12587,7 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             if (!flash_ple_host || !flash_decode_ple) {
                 throw std::logic_error("Flash-Next ordinary PLE staging is unavailable");
             }
-            // The left context the in-graph publish needs: the two tokens before this row's
-            // current one, newest first, -1 where the sequence has none.
-            const auto history_at = [&](std::size_t back) -> std::int32_t {
-                const std::size_t size = sequence.ledger.size();
-                return size > back ? static_cast<std::int32_t>(sequence.ledger[size - 1 - back])
-                                   : -1;
-            };
-            ordinary_host_ingress->ple_history[0 * kMaximumConcurrency + row] = history_at(1);
-            ordinary_host_ingress->ple_history[1 * kMaximumConcurrency + row] = history_at(2);
-            if (ple_gather_stage && d1_mode() == 1) {
-                // The round publishes its own row IDs and waits for the host stage, so no host
-                // gather and no staging upload sit on this boundary.
-            } else if (d1_mode() != 2) {
+            if (d1_mode() != 2) {
                 const std::size_t suffix_size = std::min<std::size_t>(3, sequence.ledger.size());
                 std::vector<std::int32_t> suffix(suffix_size);
                 std::copy(sequence.ledger.end() - static_cast<std::ptrdiff_t>(suffix_size),
@@ -12627,12 +12610,10 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
         }
 
 #ifdef NINFER_QWEN38_FLASH_NEXT
-        if (!(ple_gather_stage && d1_mode() == 1)) {
-            CUDA_CHECK(cudaMemcpyAsync(
-                flash_decode_ple->data, flash_ple_host->data(),
-                lanes.size() * qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width),
-                cudaMemcpyHostToDevice, device.stream()));
-        }
+        CUDA_CHECK(cudaMemcpyAsync(
+            flash_decode_ple->data, flash_ple_host->data(),
+            lanes.size() * qwen3_8_flash_next::ple_stage_bytes_per_token(TextConfig::ple_width),
+            cudaMemcpyHostToDevice, device.stream()));
 #endif
 
         schedule::OrdinaryBatchContext schedule_state{
@@ -12647,19 +12628,15 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             *ordinary_host_egress,
             state_images->continuation_hidden_store(),
             flash_decode_ple ? &*flash_decode_ple : nullptr};
-        if (ple_gather_stage && d1_mode() == 1) {
-            schedule_state.ple_stage_mailbox = ple_gather_stage->mailbox();
-            schedule_state.ple_stage_staging = ple_gather_stage->staging();
-            schedule_state.ple_hash          = &model.ple_hash;
-        }
-        if (ple_gather_stage && d1_mode() == 1) { ple_gather_stage->begin_round(); }
 
         mark_workspace_usage(workspace_plan.ordinary_round);
         const auto trace_launch_started = Clock::now();
         schedule::ordinary_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),
                                         envelope, executable);
         const auto trace_launched = Clock::now();
-        if (trace) { CUDA_CHECK(cudaEventRecord(trace_round_end[trace_slot], device.stream())); }
+        if (trace) {
+            CUDA_CHECK(cudaEventRecord(trace_round_end[trace_slot], device.stream()));
+        }
         submit_range.reset();
         timing.begin_wait();
         {
@@ -12668,10 +12645,6 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             device.synchronize();
         }
         timing.end_wait();
-        if (ple_gather_stage && d1_mode() == 1) {
-            ple_gather_stage->end_round();
-            ple_gather_stage->check();
-        }
         if (trace) {
             const auto trace_sync_done = Clock::now();
             float gap_ms               = 0.0F;

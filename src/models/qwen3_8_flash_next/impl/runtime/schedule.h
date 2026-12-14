@@ -72,13 +72,6 @@ struct OrdinaryBatchContext {
     qwen3_8_flash_next::OrdinaryDecodeEgress& host_egress;
     Tensor& continuation_hidden_store;
     const Tensor* ple_embeddings = nullptr;
-    // The host PLE gather stage (Flash-Next): when bound, the round publishes its column's row IDs
-    // at its head and waits for the staged rows before its first PLE consumer, so the host gather
-    // runs under the layers that precede that consumer instead of on the token boundary. When
-    // null, the host stages the row itself before the launch (the pre-stage path).
-    ops::FlashNextPleStageMailbox* ple_stage_mailbox    = nullptr;
-    const void* ple_stage_staging                       = nullptr;
-    const qwen3_8_flash_next::PleHashControls* ple_hash = nullptr;
 };
 
 struct MtpBatchContext {

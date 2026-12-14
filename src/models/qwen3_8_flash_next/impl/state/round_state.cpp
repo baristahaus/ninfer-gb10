@@ -124,9 +124,6 @@ OrdinaryDecodeState::OrdinaryDecodeState(MemorySpan backing,
     top_logprobs = Tensor(static_cast<unsigned char*>(egress.data) +
                               offsetof(OrdinaryDecodeEgress, top_logprobs),
                           egress.device, DType::FP32, {ops::kMaxReportedLogprobRanks, count});
-    ple_history  = Tensor(static_cast<unsigned char*>(ingress.data) +
-                              offsetof(OrdinaryDecodeIngress, ple_history),
-                          ingress.device, DType::I32, {2, count});
     logits       = layout.logits.bind(backing);
     hidden       = layout.hidden.bind(backing);
 }

@@ -280,11 +280,11 @@ them, but must update the corresponding active authorities and affected implemen
   and its post-mixer route. The post-mixer is the general `ops::moe` Op on the
   `h2048_i512_e256_k8` NVFP4 family; the former tiered `sparse_moe` route is gone and the 35B has
   no EXL3 route. Its decode-side fused Ops — the h2048 NVFP4 chain with the shared expert fused
-  into the routed gate/down, the two-launch FP8 HyperConnection block, and the fused GDN
-  `conv_control` input block — remain implemented under `src/ops` and are guarded by artifact
-  format and geometry. The package aliases and instantiates the Flash-Next family runtime types;
-  it does not own a copied Program, Text/Vision/speculative schedule, workspace composition, state
-  transaction, or graph-capture algorithm.
+  into the routed gate/down, the two-launch FP8 HyperConnection block, the fused GDN
+  `conv_control` input block, and the fused QSA decode prepare — remain implemented under
+  `src/ops` and are guarded by artifact format and geometry. The package aliases and instantiates
+  the Flash-Next family runtime types; it does not own a copied Program, Text/Vision/speculative
+  schedule, workspace composition, state transaction, or graph-capture algorithm.
 - `src/runtime` owns common contracts, generated-token transaction/publication policy, and the
   public Engine PIMPL. It does not own model mathematics or target state.
 - `src/media/decode` consumes already-owned bytes. URL/path/data acquisition belongs to

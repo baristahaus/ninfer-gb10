@@ -20,17 +20,20 @@ token) on both validated machines. Two ready-to-serve artifacts ship with this r
 
 | | Quality first | Speed first |
 |---|---|---|
-| Tool-use benchmark score (104 scenarios, hard mode) | **93.4** | **92.9** |
-| Decode speed on the RTX 5090 | 187 tokens/s | **273 tokens/s** |
+| Tool-use benchmark score (104 scenarios, hard mode) | **93.4** | **92.0** |
+| Decode speed on the RTX 5090 | 187 tokens/s | **315 tokens/s** |
 | Artifact | `qwen4_35b_a3b_q38fn_q4g64.ninfer` | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` |
 
-For comparison, the model author's own serving stack scores 91.3 on the same benchmark at
-354 tokens/s. Our speed artifact matches its answer quality and reaches about 77% of its
-decode speed; the remaining gap is kernel-level (attention and norm schedules), not format.
+The speed lane rose from 272.6 to 314.9 tokens/s (+15.5%) in the cycle-2 campaign, and its
+score measured 91.99 ± 0.95 against the 91.3 bar. For comparison, the model author's own
+serving stack scores 91.3 on the same benchmark at 354 tokens/s. Our speed artifact matches
+its answer quality and reaches 89% of its decode speed; the remaining gap is kernel-level
+(attention and norm schedules), not format.
 
-Both artifacts are validated on the RTX 5090 and on the GB10. On the GB10, the same speed
-artifact scores 93 at 63 tokens/s — the unified memory pool (129 GB/s) is the ceiling there,
-so the RTX 5090 is the performance reference.
+Both artifacts are validated on the RTX 5090 and on the GB10. On the GB10 the speed artifact
+scores 92.3 ± 2.5, and its unprofiled decode is 65–66.5 tokens/s. The GB10 reads its unified
+memory pool at 237 GB/s sustained, which puts this artifact's ceiling near 80 tokens/s, so the
+engine runs at 82–88% of what the box can do. The RTX 5090 is the performance reference.
 
 Serve the speed artifact on the RTX 5090:
 

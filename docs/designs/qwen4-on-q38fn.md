@@ -132,10 +132,12 @@ mechanism is the part that is easy to get wrong:
   stream capture, so CUDA records the attribute on the graph node at creation time and replay
   keeps it.
 - Every producer CTA calls `pdl::trigger_dependents()` (`cudaTriggerProgrammaticLaunchCompletion`)
-  at entry, one call per CTA, and every consumer calls `pdl::wait_for_dependencies()`
-  (`cudaGridDependencySynchronize` plus a fence) before its first producer-data read. The fused
-  kernels use one fence per CTA carried by `__syncthreads()`, the same acquire for a fraction of
-  the fence cost.
+  at entry, one call per CTA, and every consumer acquires before its first producer-data read:
+  `pdl::wait_for_dependencies()` (`cudaGridDependencySynchronize` plus a fence), or the bare
+  `cudaGridDependencySynchronize()` on the one edge a dedicated stress proved the fence
+  unnecessary (the HC down -> up edge: 7200 runs across both acquire forms, two producer shapes
+  and the hoisted-acquire control, 0 mismatches). The fused kernels use one fence per CTA carried
+  by `__syncthreads()`, the same acquire for a fraction of the fence cost.
 - The `cudaGraphKernelNodeSetAttribute` route for this attribute is **invalid by design**: CUDA
   13.4 returns `cudaErrorInvalidValue` because the attribute is valid for launches only, and a
   re-apply after capture applies to zero nodes. It is not a fallback; a graph node that was not
@@ -145,7 +147,7 @@ The edges, and where each side sits:
 
 | Edge | Producer trigger | Consumer acquire | Starts/token |
 |---|---|---|---|
-| HC down -> up | `hc_combine_stream_down`, entry | `hc_up_stream_mma`, after the up-weight staging | 80.59 |
+| HC down -> up | `hc_combine_stream_down`, entry | `hc_up_stream_mma`, after the up-weight staging (bare acquire) | 80.59 |
 | HC up -> GDN input | `hc_up_stream_mma`, entry | `gdn_conv_control`, entry | 29.85 |
 | router -> select | `router_vector`, entry | `select_routes`, before the first score read | 39.80 |
 | select -> gate | `select_routes`, entry | `nvfp4_vector_gate`, after the shared Q8 row | 39.80 |

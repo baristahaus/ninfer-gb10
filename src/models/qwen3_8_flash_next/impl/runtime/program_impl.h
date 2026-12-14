@@ -12551,7 +12551,7 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
             CUDA_CHECK(cudaEventCreateWithFlags(&trace_round_end[1], cudaEventDefault));
             CUDA_CHECK(cudaEventCreateWithFlags(&trace_round_start, cudaEventDefault));
         }
-        const std::size_t trace_slot = static_cast<std::size_t>(trace_round_number & 1U);
+        const std::size_t trace_slot    = static_cast<std::size_t>(trace_round_number & 1U);
         const auto trace_submit_started = Clock::now();
         if (trace) { CUDA_CHECK(cudaEventRecord(trace_round_start, device.stream())); }
         std::optional<nvtx::ScopedRange> submit_range;
@@ -12659,9 +12659,7 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
         schedule::ordinary_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),
                                         envelope, executable);
         const auto trace_launched = Clock::now();
-        if (trace) {
-            CUDA_CHECK(cudaEventRecord(trace_round_end[trace_slot], device.stream()));
-        }
+        if (trace) { CUDA_CHECK(cudaEventRecord(trace_round_end[trace_slot], device.stream())); }
         submit_range.reset();
         timing.begin_wait();
         {

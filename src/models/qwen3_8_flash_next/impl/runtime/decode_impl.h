@@ -61,7 +61,7 @@ auto ordinary_batch_body(OrdinaryBatchContext& state, std::int32_t batch_size,
                 // layers before the first PLE consumer run. The consumer waits for the staged rows
                 // (text_context_impl.h), so the staged values are the ones the pre-stage path
                 // would have uploaded.
-                Tensor column = tokens.view({1, batch_size});
+                Tensor column  = tokens.view({1, batch_size});
                 Tensor history = state.frame.ple_history.slice(1, 0, batch_size);
                 ops::flash_next_ple_publish_ids(column, history, state.ple_stage_mailbox,
                                                 *state.ple_hash, state.execution.device.stream());

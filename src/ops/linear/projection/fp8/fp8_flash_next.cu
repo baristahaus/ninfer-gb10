@@ -277,27 +277,45 @@ template void launch_fp8_query_gate_decode<8192, 2048, 4096, false>(const Tensor
 template void launch_fp8_query_gate_decode<8192, 2048, 4096, true>(const Tensor&, const Weight&,
                                                                    Tensor&, Tensor&, cudaStream_t);
 
-// The Qwen4-35B-A3B QSA decode projection set. The five projections are mutually independent —
-// all read the layer's normalized input, each writes its own output — so they are chained as
-// programmatic dependents instead of serializing: the first is a normal launch (it still waits
-// for the layer's previous kernel), each later one starts when its predecessor's grid reaches
-// its trigger, and no launch reads another's output. Each projection runs its own shape's
-// existing route, so every output is bitwise the serial launch's.
+// The Qwen4-35B-A3B QSA decode projection set. The four narrow projections (key, value,
+// index-query, index-key) are mutually independent and run the same sliced-K MMA schedule, so
+// they are fused into ONE launch over their concatenated parent rows: the segmented row policy
+// supplies each segment's own weight planes, and every row is computed exactly as its separate
+// launch computed it (bitwise). One grid removes the dependent-launch dispatch chain between the
+// four slots. The packed query/gate is then a programmatic dependent of that launch (it starts on
+// the fused grid's entry trigger); every output is bitwise the serial launch's.
 void launch_fp8_qsa_decode_projections(const Tensor& x, const Weight& key_weight,
                                        const Weight& value_weight, const Weight& index_query_weight,
                                        const Weight& index_key_weight,
                                        const Weight& query_gate_weight, Tensor& key, Tensor& value,
                                        Tensor& index_query, Tensor& index_key, Tensor& query,
                                        Tensor& gate, cudaStream_t stream) {
-    using KvGeometry    = Fp8Geometry<512, 2048>;
-    using IndexGeometry = Fp8Geometry<128, 2048>;
-    using NarrowGemv    = Fp8A16GemvSchedule<8, 2, 16, 4, Fp8CodeCache::Default, 1, 2>;
-    fp8_dense::launch_dense_a16<KvGeometry, NarrowGemv>(x, key_weight, key, stream);
-    fp8_dense::launch_dense_a16<KvGeometry, NarrowGemv, true>(x, value_weight, value, stream);
-    fp8_dense::launch_dense_a16<KvGeometry, NarrowGemv, true>(x, index_query_weight, index_query,
-                                                              stream);
-    fp8_dense::launch_dense_a16<IndexGeometry, NarrowGemv, true>(x, index_key_weight, index_key,
-                                                                 stream);
+    constexpr int kKeyRows   = 512;
+    constexpr int kIndexRows = 128;
+    using Segmented          = LinearBf16SegmentedOutput<kKeyRows, kKeyRows, kKeyRows, kIndexRows>;
+    using NarrowRows         = Fp8SegmentedRows<kKeyRows, kKeyRows, kKeyRows, kIndexRows>;
+    const NarrowRows rows{{static_cast<const std::uint8_t*>(key_weight.qdata),
+                           static_cast<const std::uint8_t*>(value_weight.qdata),
+                           static_cast<const std::uint8_t*>(index_query_weight.qdata),
+                           static_cast<const std::uint8_t*>(index_key_weight.qdata)},
+                          {static_cast<const __nv_bfloat16*>(key_weight.scales),
+                           static_cast<const __nv_bfloat16*>(value_weight.scales),
+                           static_cast<const __nv_bfloat16*>(index_query_weight.scales),
+                           static_cast<const __nv_bfloat16*>(index_key_weight.scales)},
+                          2048};
+    const Fp8A16Operands operands{static_cast<const __nv_bfloat16*>(x.data),
+                                  rows.codes[0],
+                                  rows.scales[0],
+                                  3 * kKeyRows + kIndexRows,
+                                  2048,
+                                  x.ne[1]};
+    launch_fp8_a16_sliced_k_mma<Fp8ScheduleInstance<Fp8SlicedInstance<8, 8, 2>, 2048>, Segmented,
+                                LinearIdentityEpilogue, NarrowRows>(
+        operands,
+        Segmented{static_cast<__nv_bfloat16*>(key.data), static_cast<__nv_bfloat16*>(value.data),
+                  static_cast<__nv_bfloat16*>(index_query.data),
+                  static_cast<__nv_bfloat16*>(index_key.data)},
+        LinearIdentityEpilogue{}, stream, rows);
     launch_fp8_query_gate_decode<8192, 2048, 4096, true>(x, query_gate_weight, query, gate, stream);
 }
 

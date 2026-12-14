@@ -256,6 +256,53 @@ struct Fp8IdentityRows {
     __device__ __forceinline__ int weight_row(int begin, int row, int) const { return begin + row; }
 };
 
+// A row policy over several separately-allocated parents: the parent rows are the concatenation
+// of the segments in order, and each row's FP8 code plane and BF16 scale plane come from its own
+// segment's pointer. The sliced-K kernel computes every row exactly as it does under
+// Fp8IdentityRows; only the address of the row's weight plane changes. Fusing independent
+// projections into one launch is therefore bitwise the separate launches, while one grid removes
+// the dependent-launch dispatch chain between them.
+template <int... SegmentRows>
+struct Fp8SegmentedRows {
+    static_assert(sizeof...(SegmentRows) > 0 && ((SegmentRows > 0) && ...));
+    static constexpr bool kPaired          = false;
+    static constexpr bool kContiguousPairs = true;
+
+    const std::uint8_t* codes[sizeof...(SegmentRows)];
+    const __nv_bfloat16* scales[sizeof...(SegmentRows)];
+    int stride;
+
+    __device__ __forceinline__ int weight_row(int begin, int row, int) const { return begin + row; }
+
+    // The CTA tile is kBlockRows=16 rows and every segment is a multiple of 16, so a whole tile
+    // lies in one segment: the segment is selected once per CTA and the rows are a linear
+    // offset. This keeps the staging loop's address path identical to the single-parent form.
+    template <int Index = 0, int Begin = 0>
+    __device__ __forceinline__ const std::uint8_t* code_cta_base(int row0) const {
+        constexpr int sizes[]{SegmentRows...};
+        constexpr int rows = sizes[Index];
+        if constexpr (Index + 1 == sizeof...(SegmentRows)) {
+            return codes[Index] + static_cast<std::int64_t>(row0 - Begin) * stride;
+        } else {
+            if (row0 < Begin + rows)
+                return codes[Index] + static_cast<std::int64_t>(row0 - Begin) * stride;
+            return code_cta_base<Index + 1, Begin + rows>(row0);
+        }
+    }
+
+    template <int Index = 0, int Begin = 0>
+    __device__ __forceinline__ const __nv_bfloat16* scale_cta_base(int row0) const {
+        constexpr int sizes[]{SegmentRows...};
+        constexpr int rows = sizes[Index];
+        if constexpr (Index + 1 == sizeof...(SegmentRows)) {
+            return scales[Index] + (row0 - Begin);
+        } else {
+            if (row0 < Begin + rows) return scales[Index] + (row0 - Begin);
+            return scale_cta_base<Index + 1, Begin + rows>(row0);
+        }
+    }
+};
+
 // A row policy whose sixteen CTA rows are four column positions of four equal row streams:
 // local row r is stream r / 4 at position begin / 4 + r % 4, with streams kStreamRows apart in
 // the weight. The sliced-K kernel then holds every stream of a position in one warp, and its

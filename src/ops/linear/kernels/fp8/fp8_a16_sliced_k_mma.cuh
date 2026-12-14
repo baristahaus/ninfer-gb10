@@ -105,20 +105,27 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_sl
         }
     };
 
+    const std::uint8_t* cta_codes = weight_codes;
+    if constexpr (requires { row_policy.code_cta_base(row0); }) {
+        cta_codes = row_policy.code_cta_base(row0);
+    }
     const auto stage_codes = [&](int stage, int group_k0) {
         constexpr auto kWeightCache = Schedule::kWeightCache;
         const int group_chunks      = min(kBlockK, kHidden - group_k0) / 16;
 #pragma unroll
         for (int row_item = 0; row_item < Schedule::kRowsPerLoaderWarp; ++row_item) {
             const int row = warp * Schedule::kRowsPerLoaderWarp + row_item;
+            const std::uint8_t* row_codes;
+            if constexpr (requires { row_policy.code_cta_base(row0); }) {
+                row_codes = cta_codes + static_cast<std::int64_t>(row) * kHidden;
+            } else {
+                const int weight_row = row_policy.weight_row(row0, row, operands.rows);
+                row_codes = weight_codes + static_cast<std::int64_t>(weight_row) * kHidden;
+            }
             for (int chunk = lane; chunk < group_chunks; chunk += 32) {
                 const int swizzled_chunk = chunk ^ (row & 7);
-                common::cp_async<16, kWeightCache>(
-                    &code_shared[stage][row][swizzled_chunk * 16],
-                    weight_codes +
-                        static_cast<std::int64_t>(row_policy.weight_row(row0, row, operands.rows)) *
-                            kHidden +
-                        group_k0 + chunk * 16);
+                common::cp_async<16, kWeightCache>(&code_shared[stage][row][swizzled_chunk * 16],
+                                                   row_codes + group_k0 + chunk * 16);
             }
         }
     };
@@ -226,8 +233,14 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_sl
             linear_output_tile<kBlockRows / (RowPolicy::kPaired ? 2 : 1)>(output, row0);
         unsigned lane_scale = 0;
         if (lid < 2) {
-            lane_scale = static_cast<unsigned>(reinterpret_cast<const std::uint16_t*>(
-                row_scales)[row_policy.weight_row(row0, gid + lid * 8, operands.rows)]);
+            const int scale_row = row_policy.weight_row(row0, gid + lid * 8, operands.rows);
+            if constexpr (requires { row_policy.scale_cta_base(row0); }) {
+                lane_scale = static_cast<unsigned>(reinterpret_cast<const std::uint16_t*>(
+                    row_policy.scale_cta_base(row0))[scale_row - row0]);
+            } else {
+                lane_scale = static_cast<unsigned>(
+                    reinterpret_cast<const std::uint16_t*>(row_scales)[scale_row]);
+            }
         }
         const unsigned top_scale_bits    = __shfl_sync(kMask, lane_scale, lane & ~3);
         const unsigned bottom_scale_bits = __shfl_sync(kMask, lane_scale, (lane & ~3) + 1);

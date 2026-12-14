@@ -12634,9 +12634,7 @@ ProgramImplCore::decode_ordinary_batch(std::span<const std::uint32_t> lanes,
         schedule::ordinary_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),
                                         envelope, executable);
         const auto trace_launched = Clock::now();
-        if (trace) {
-            CUDA_CHECK(cudaEventRecord(trace_round_end[trace_slot], device.stream()));
-        }
+        if (trace) { CUDA_CHECK(cudaEventRecord(trace_round_end[trace_slot], device.stream())); }
         submit_range.reset();
         timing.begin_wait();
         {

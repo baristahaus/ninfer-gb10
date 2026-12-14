@@ -100,7 +100,10 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     }
     __shared__ __align__(16) HcBf z[H];
     __shared__ float warp_sums[Warps];
-    __shared__ float warp_injection[Warps][Streams];
+    // One injection destination per group (groups 0..Streams-1), so no CTA carries more than one
+    // dot. The per-destination arithmetic (thread slice, warp tree, cross-warp tree) is the
+    // shipped one; only the CTA that runs it changes.
+    __shared__ float warp_injection[Warps];
     __shared__ float inverse;
 
     const int base = s * H; // decode: token 0
@@ -149,20 +152,18 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
         }
     }
     const uint4 gain_pack = common::load_vec<uint4>(gain + base + d0);
-    // The four injection rows are read by one CTA per stream, not by all 43 row groups: the dot
-    // is published once (group 0) and the other groups' copies would be identical work over 16 KB
-    // each. This is the reference kernel's row ownership (its injection rows belong to the one
-    // group whose row range covers them) with the reduction kept in this tree's order.
-    [[maybe_unused]] HcBf injection_rows[Inject ? Streams : 1][PerThread];
+    // One injection destination per group: group d (d < Streams) computes destination d's dot
+    // for this stream, so the four dots are spread over four CTAs instead of four dots in one.
+    // The dot is published once per (stream, destination); the reduction stays in this tree's
+    // order.
+    const bool injection_group      = Inject && group < Streams;
+    const int injection_destination = group;
+    [[maybe_unused]] HcBf injection_rows[Inject ? PerThread : 1];
     if constexpr (Inject) {
-        if (group == 0) {
+        if (injection_group) {
 #pragma unroll
-            for (int destination = 0; destination < Streams; ++destination) {
-#pragma unroll
-                for (int i = 0; i < PerThread; ++i) {
-                    injection_rows[destination][i] =
-                        injection_weight[destination * K + base + d0 + i];
-                }
+            for (int i = 0; i < PerThread; ++i) {
+                injection_rows[i] = injection_weight[injection_destination * K + base + d0 + i];
             }
         }
     }
@@ -181,7 +182,7 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     }
     __syncthreads();
 
-    float injection_sum[Streams] = {};
+    float injection_sum = 0.0F;
     uint4 normalized_pack{};
     {
         const auto* g_pair = reinterpret_cast<const __nv_bfloat162*>(&gain_pack);
@@ -192,50 +193,29 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
             n_pair[p]      = __floats2bfloat162_rn(values[2 * p] * inverse * (1.0F + g.x),
                                                    values[2 * p + 1] * inverse * (1.0F + g.y));
             if constexpr (Inject) {
-                if (group == 0) {
+                if (injection_group) {
                     const float2 value = __bfloat1622float2(n_pair[p]);
-#pragma unroll
-                    for (int destination = 0; destination < Streams; ++destination) {
-                        injection_sum[destination] =
-                            fmaf(__bfloat162float(injection_rows[destination][2 * p]), value.x,
-                                 injection_sum[destination]);
-                        injection_sum[destination] =
-                            fmaf(__bfloat162float(injection_rows[destination][2 * p + 1]), value.y,
-                                 injection_sum[destination]);
-                    }
+                    injection_sum =
+                        fmaf(__bfloat162float(injection_rows[2 * p]), value.x, injection_sum);
+                    injection_sum =
+                        fmaf(__bfloat162float(injection_rows[2 * p + 1]), value.y, injection_sum);
                 }
             }
         }
     }
     common::store_vec(z + d0, normalized_pack);
     if (group == 0) common::store_vec(normalized + base + d0, normalized_pack);
+    // The intra-warp injection reduction publishes its per-warp sums into the same shared
+    // tile, and the block barrier that already precedes the down dot publishes them to warp 0.
+    // The cross-warp reduction then runs after warp 0's dot, so the injection costs no barrier
+    // of its own and its reduction hides behind the other warps' weight stream. The reduction
+    // trees and the stored partials are unchanged.
     if constexpr (Inject) {
-        if (group == 0) {
-#pragma unroll
-            for (int destination = 0; destination < Streams; ++destination) {
-                for (int offset = 16; offset != 0; offset >>= 1) {
-                    injection_sum[destination] +=
-                        __shfl_down_sync(0xffffffffu, injection_sum[destination], offset);
-                }
+        if (injection_group) {
+            for (int offset = 16; offset != 0; offset >>= 1) {
+                injection_sum += __shfl_down_sync(0xffffffffu, injection_sum, offset);
             }
-            __syncthreads();
-            if (lane == 0) {
-#pragma unroll
-                for (int destination = 0; destination < Streams; ++destination) {
-                    warp_injection[warp][destination] = injection_sum[destination];
-                }
-            }
-            __syncthreads();
-            if (warp == 0) {
-#pragma unroll
-                for (int destination = 0; destination < Streams; ++destination) {
-                    float value = lane < Warps ? warp_injection[lane][destination] : 0.0F;
-                    for (int offset = 16; offset != 0; offset >>= 1) {
-                        value += __shfl_down_sync(0xffffffffu, value, offset);
-                    }
-                    if (lane == 0) partials[stream * Stride + R + destination] = value;
-                }
-            }
+            if (lane == 0) warp_injection[warp] = injection_sum;
         }
     }
     __syncthreads();
@@ -258,6 +238,15 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     }
     const float dot = common::warp_reduce_sum((acc[0].x + acc[0].y) + (acc[1].x + acc[1].y));
     if (lane == 0) partials[stream * Stride + row] = dot;
+    if constexpr (Inject) {
+        if (injection_group && warp == 0) {
+            float value = lane < Warps ? warp_injection[lane] : 0.0F;
+            for (int offset = 16; offset != 0; offset >>= 1) {
+                value += __shfl_down_sync(0xffffffffu, value, offset);
+            }
+            if (lane == 0) partials[stream * Stride + R + injection_destination] = value;
+        }
+    }
 }
 
 // up projection + gate mix + injection finish, one launch per block. The up weights are staged
@@ -354,6 +343,13 @@ __global__ __launch_bounds__(256) void hc_up_stream_mma_kernel(
     common::store_vec(&dots[part][d + 8][t0], make_float2(acc[2], acc[3]));
     __syncthreads();
 
+    // The gate mix reads the four streams' logits and normalized values of one position. The
+    // values are exchanged through a 32-slot shared tile instead of __shfl_down_sync: a
+    // divergent store below makes the compiler duplicate a shuffle sequence into both sides of
+    // the divergence (with a WARPSYNC per shuffle), and the tile is cheaper and leaves the
+    // per-lane fmaf order unchanged. The tile is per CTA and only warp t == 0 reads it.
+    __shared__ float mix_gate[32];
+    __shared__ float mix_norm[32];
     const int t = tid / 32, r = tid % 32;
     if (t < kColumns) {
         const int idx = (r / 8) * H + feature + r % 8;
@@ -363,17 +359,14 @@ __global__ __launch_bounds__(256) void hc_up_stream_mma_kernel(
         const float logit =
             __bfloat162float(__float2bfloat16_rn(a * __bfloat162float(up_scales[idx])));
         const float gate = 1.0F / (1.0F + expf(-logit));
-        float gate_values[Streams], norm_values[Streams];
+        mix_gate[r]      = gate;
+        mix_norm[r]      = __bfloat162float(normalized[t * H * Streams + idx]);
+        __syncwarp();
+        const int position = r % 8;
+        float y            = 0.0F;
 #pragma unroll
         for (int stream = 0; stream < Streams; ++stream) {
-            gate_values[stream] = __shfl_down_sync(0xffffffffu, gate, 8 * stream);
-            norm_values[stream] = __shfl_down_sync(
-                0xffffffffu, __bfloat162float(normalized[t * H * Streams + idx]), 8 * stream);
-        }
-        float y = 0.0F;
-#pragma unroll
-        for (int stream = 0; stream < Streams; ++stream) {
-            y = fmaf(gate_values[stream], norm_values[stream], y);
+            y = fmaf(mix_gate[8 * stream + position], mix_norm[8 * stream + position], y);
         }
         if constexpr (Combine) {
             if (staged != nullptr) state[t * H * Streams + idx] = staged[t * H * Streams + idx];

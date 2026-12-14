@@ -56,10 +56,11 @@ extern template void launch_fp8_hc_up_mix<hyperconnection::Hc2048>(const Tensor&
 template <int PackedRows, int Hidden, int QuerySize, bool Pdl = false>
 void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
                                   Tensor& gate, cudaStream_t stream);
-// The Qwen4-35B-A3B QSA decode projection set: key, value, index-query, index-key and the packed
-// query/gate, chained as programmatic dependents on the one stream so the five mutually
-// independent projections overlap. Each runs its own shape's existing route; the arithmetic is
-// unchanged.
+// The Qwen4-35B-A3B QSA decode projection set: the four narrow projections (key, value,
+// index-query, index-key) are fused into one sliced-K launch over their concatenated parent rows
+// (the segmented row policy keeps each row's arithmetic and weight plane), and the packed
+// query/gate follows as a programmatic dependent of that launch. The outputs are bitwise the
+// separate launches'.
 void launch_fp8_qsa_decode_projections(const Tensor& x, const Weight& key_weight,
                                        const Weight& value_weight, const Weight& index_query_weight,
                                        const Weight& index_key_weight,

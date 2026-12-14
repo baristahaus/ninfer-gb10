@@ -367,6 +367,41 @@ __device__ __forceinline__ void expand_group(Matrix weight, int row, int group, 
     }
 }
 
+// The reference's exact product path: cvt.rn.bf16x2.e2m1x2 + mul.rn.bf16x2. An
+// E2M1 times E4M3 product is exactly representable in BF16 (and in FP16), so the
+// float values handed to the FMA are bit-identical to expand_group's. The FMA
+// order (feature 0..15, group lane, lane+32, ...) and the warp tree are unchanged.
+__device__ __forceinline__ void dot_group_bf16(Matrix weight, int row, int group, const float* x,
+                                               float& sum) {
+    const auto* codes  = weight.codes + std::int64_t(row) * (kIntermediate / 2) + group * 8;
+    const uint2 packed = load_vec<uint2>(codes);
+    const std::uint8_t scale_code =
+        weight.scales[nvfp4_scale_byte_offset(row, group, kIntermediate)];
+#if __CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 2)
+    const unsigned short scale_pair = scale_code * 257;
+    unsigned scale;
+    asm("cvt.rn.bf16x2.e4m3x2 %0, %1;" : "=r"(scale) : "h"(scale_pair));
+    const unsigned words[2] = {packed.x, packed.y};
+#    pragma unroll
+    for (int p = 0; p < 8; ++p) {
+        const unsigned code = (words[p / 4] >> (p % 4 * 8)) & 255;
+        unsigned values, product;
+        asm("{ .reg .b8 c; cvt.u8.u32 c, %1; cvt.rn.bf16x2.e2m1x2 %0, c; }"
+            : "=r"(values)
+            : "r"(code));
+        asm("mul.rn.bf16x2 %0, %1, %2;" : "=r"(product) : "r"(values), "r"(scale));
+        const float2 w = bf16x2_bits_to_float2(product);
+        sum            = fmaf(x[2 * p], w.x, sum);
+        sum            = fmaf(x[2 * p + 1], w.y, sum);
+    }
+#else
+    float w[16];
+    expand_group(weight, row, group, kIntermediate, w);
+#    pragma unroll
+    for (int q = 0; q < 16; ++q) sum = fmaf(x[q], w[q], sum);
+#endif
+}
+
 struct NoShared {};
 
 // The shared gate rides on the route-0 blocks of the routed gate grid: one
@@ -479,17 +514,17 @@ __global__ void nvfp4_vector_down(const float* activation, ExpertMatrixDeviceVie
         if (includes(kind, mask, expert)) {
             const auto weight = resolve(bank, expert);
             for (int group = lane; group < kIntermediate / 16; group += 32) {
-                float x[16];
+                const float* src =
+                    activation + std::int64_t(assignment) * kIntermediate + group * 16;
+                const auto x0     = load_vec<float4>(src);
+                const auto x1     = load_vec<float4>(src + 4);
+                const auto x2     = load_vec<float4>(src + 8);
+                const auto x3     = load_vec<float4>(src + 12);
+                const float x[16] = {x0.x, x0.y, x0.z, x0.w, x1.x, x1.y, x1.z, x1.w,
+                                     x2.x, x2.y, x2.z, x2.w, x3.x, x3.y, x3.z, x3.w};
 #pragma unroll
-                for (int i = 0; i < 16; ++i)
-                    x[i] = activation[std::int64_t(assignment) * kIntermediate + group * 16 + i];
-#pragma unroll
-                for (int r = 0; r < Rows; ++r) {
-                    float w[16];
-                    expand_group(weight, blockIdx.x * Rows + r, group, kIntermediate, w);
-#pragma unroll
-                    for (int i = 0; i < 16; ++i) sum[r] = fmaf(x[i], w[i], sum[r]);
-                }
+                for (int r = 0; r < Rows; ++r)
+                    dot_group_bf16(weight, blockIdx.x * Rows + r, group, x, sum[r]);
             }
 #pragma unroll
             for (int r = 0; r < Rows; ++r)

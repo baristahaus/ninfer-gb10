@@ -50,6 +50,10 @@ struct OrdinaryDecodeIngress {
     std::array<std::int32_t, kMaximumConcurrency> state_source_slots{};
     std::array<std::int32_t, kMaximumConcurrency> state_destination_slots{};
     std::array<ops::SamplingConfig, kMaximumConcurrency> sampling{};
+    // The two tokens before each row's current token, newest first, or -1 when the sequence has
+    // none: the left context the in-graph PLE row-ID publish needs. Rows only read these when a
+    // PLE gather stage is bound, so a package without PLE ignores them.
+    std::array<std::int32_t, 2 * kMaximumConcurrency> ple_history{};
 };
 
 struct OrdinaryDecodeEgress {
@@ -230,6 +234,8 @@ struct OrdinaryDecodeState {
     Tensor top_logprobs;
     Tensor logits;
     Tensor hidden;
+    // I32 [2, batch]: the ingress ple_history field, as the publish Op's history operand.
+    Tensor ple_history;
 
     OrdinaryDecodeState() = default;
     OrdinaryDecodeState(MemorySpan backing, const OrdinaryDecodeStateLayout& layout,

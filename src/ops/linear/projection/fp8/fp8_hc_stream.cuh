@@ -268,7 +268,13 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
 // tile over its quarter of the rank, and the four parts' 16x8 accumulators are joined in shared
 // memory. The gate mix then sums the four streams in order (this tree's gate_mix_position
 // arithmetic) and the first CTA finishes the injection from the partials.
-template <class Hc, bool Combine>
+// Fence selects the acquire form: false is the reference's bare cudaGridDependencySynchronize,
+// true the Stage B form (one gpu-scope fence per CTA after the wait). Stage D's dedicated
+// adversarial stress of this edge (plan/evidence/cycle2d_hc_up_race.cu) measured 0 mismatches on
+// both forms over 1800 runs x 2 producer shapes, including the control with the acquire hoisted
+// ahead of the weight staging, so the shipped form is the bare one; the stress harness is the
+// only consumer of the fenced form.
+template <class Hc, bool Combine, bool Fence = false>
 __global__ __launch_bounds__(256) void hc_up_stream_mma_kernel(
     const float* partials, const HcBf* down_scales, const std::uint8_t* up_codes,
     const HcBf* up_scales, const HcBf* normalized, HcBf* block_input, HcBf* next_injection,
@@ -307,7 +313,9 @@ __global__ __launch_bounds__(256) void hc_up_stream_mma_kernel(
     // per-thread __threadfence() would cost 0.62 us per block (12 % of this lever); this keeps
     // the ordering at 1/256th of the fences.
     cudaGridDependencySynchronize();
-    if (tid == 0) __threadfence();
+    if constexpr (Fence) {
+        if (tid == 0) __threadfence();
+    }
     __syncthreads();
 
     constexpr int kColumns = 1;

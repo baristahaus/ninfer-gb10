@@ -1,4 +1,6 @@
 #pragma once
+#include "core/pdl.cuh"
+
 #include "ops/common/cuda/pipeline.cuh"
 
 #include "ops/common/cuda/memory.cuh"
@@ -28,6 +30,12 @@ __global__
 __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_a16_sliced_k_mma_kernel(
     Fp8A16Operands operands, Output output, Epilogue epilogue, RowPolicy row_policy,
     int token_offset) {
+    // The producer side of the programmatic-dependency edge: a dependent launch of this kernel
+    // may start once every CTA has reached this point, so an independent successor (another
+    // projection reading the same activation, or the next consumer) overlaps this kernel's
+    // weight stream instead of waiting for its completion. The trigger orders nothing: a
+    // dependent that reads this kernel's output still calls cudaGridDependencySynchronize.
+    if (threadIdx.x == 0) pdl::trigger_dependents();
     const auto* __restrict__ x            = operands.x;
     const auto* __restrict__ weight_codes = operands.codes;
     const auto* __restrict__ row_scales   = operands.scales;

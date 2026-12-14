@@ -53,9 +53,19 @@ extern template void launch_fp8_hc_up_mix<hyperconnection::Hc2048>(const Tensor&
 // The QSA packed query/gate projection split into query and gate heads at T=1. PackedRows is
 // the packed [query+gate] row count (2 * QuerySize), Hidden the model's hidden width. The
 // head split in the epilogue is width-generic (256-wide heads for both packaged models).
-template <int PackedRows, int Hidden, int QuerySize>
+template <int PackedRows, int Hidden, int QuerySize, bool Pdl = false>
 void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
                                   Tensor& gate, cudaStream_t stream);
+// The Qwen4-35B-A3B QSA decode projection set: key, value, index-query, index-key and the packed
+// query/gate, chained as programmatic dependents on the one stream so the five mutually
+// independent projections overlap. Each runs its own shape's existing route; the arithmetic is
+// unchanged.
+void launch_fp8_qsa_decode_projections(const Tensor& x, const Weight& key_weight,
+                                       const Weight& value_weight, const Weight& index_query_weight,
+                                       const Weight& index_key_weight,
+                                       const Weight& query_gate_weight, Tensor& key, Tensor& value,
+                                       Tensor& index_query, Tensor& index_key, Tensor& query,
+                                       Tensor& gate, cudaStream_t stream);
 extern template void launch_fp8_query_gate_decode<12288, 2560, 6144>(const Tensor&, const Weight&,
                                                                      Tensor&, Tensor&,
                                                                      cudaStream_t);

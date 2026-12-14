@@ -3,6 +3,7 @@
 #include "core/device.h"
 #include "ops/linear/kernels/fp8/fp8_flash_next_route.cuh"
 #include "ops/linear/kernels/fp8/fp8_format.h"
+#include "ops/linear/projection/fp8/fp8_dense_route.cuh"
 #include "ops/linear/projection/fp8/fp8_hc_stream.cuh"
 #include "ops/launcher/hyperconnection_math.cuh"
 
@@ -244,7 +245,7 @@ template void launch_fp8_hc_up_mix<hyperconnection::Hc2048>(const Tensor&, const
                                                             const Tensor&, const Tensor*, Tensor&,
                                                             Tensor*, cudaStream_t);
 
-template <int PackedRows, int Hidden, int QuerySize>
+template <int PackedRows, int Hidden, int QuerySize, bool Pdl>
 void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
                                   Tensor& gate, cudaStream_t stream) {
     using QueryGateGeometry = Fp8Geometry<PackedRows, Hidden>;
@@ -254,18 +255,47 @@ void launch_fp8_query_gate_decode(const Tensor& x, const Weight& weight, Tensor&
         gate.numel() != QuerySize) {
         throw std::invalid_argument("FP8 query/gate decode: invalid outputs");
     }
-    launch_fp8_a16_gemv<Fp8ScheduleInstance<QueryGateGemv, QueryGateGeometry::kInputRows>>(
+    launch_fp8_a16_gemv<Fp8ScheduleInstance<QueryGateGemv, QueryGateGeometry::kInputRows>,
+                        Fp8QueryGateOutput, LinearIdentityEpilogue, Fp8IdentityRows, Pdl>(
         fp8_a16_operands(x, weight),
         Fp8QueryGateOutput{static_cast<__nv_bfloat16*>(query.data),
                            static_cast<__nv_bfloat16*>(gate.data)},
         LinearIdentityEpilogue{}, stream);
 }
 
-// The instantiated QSA query/gate geometries: the 125B lane and the Qwen4-35B-A3B lane.
-template void launch_fp8_query_gate_decode<12288, 2560, 6144>(const Tensor&, const Weight&, Tensor&,
-                                                              Tensor&, cudaStream_t);
-template void launch_fp8_query_gate_decode<8192, 2048, 4096>(const Tensor&, const Weight&, Tensor&,
-                                                             Tensor&, cudaStream_t);
+// The instantiated QSA query/gate geometries: the 125B lane and the Qwen4-35B-A3B lane. The
+// 35B lane also carries the programmatic-dependent form the QSA decode projection set uses.
+template void launch_fp8_query_gate_decode<12288, 2560, 6144, false>(const Tensor&, const Weight&,
+                                                                     Tensor&, Tensor&,
+                                                                     cudaStream_t);
+template void launch_fp8_query_gate_decode<8192, 2048, 4096, false>(const Tensor&, const Weight&,
+                                                                    Tensor&, Tensor&, cudaStream_t);
+template void launch_fp8_query_gate_decode<8192, 2048, 4096, true>(const Tensor&, const Weight&,
+                                                                   Tensor&, Tensor&, cudaStream_t);
+
+// The Qwen4-35B-A3B QSA decode projection set. The five projections are mutually independent —
+// all read the layer's normalized input, each writes its own output — so they are chained as
+// programmatic dependents instead of serializing: the first is a normal launch (it still waits
+// for the layer's previous kernel), each later one starts when its predecessor's grid reaches
+// its trigger, and no launch reads another's output. Each projection runs its own shape's
+// existing route, so every output is bitwise the serial launch's.
+void launch_fp8_qsa_decode_projections(const Tensor& x, const Weight& key_weight,
+                                       const Weight& value_weight, const Weight& index_query_weight,
+                                       const Weight& index_key_weight,
+                                       const Weight& query_gate_weight, Tensor& key, Tensor& value,
+                                       Tensor& index_query, Tensor& index_key, Tensor& query,
+                                       Tensor& gate, cudaStream_t stream) {
+    using KvGeometry    = Fp8Geometry<512, 2048>;
+    using IndexGeometry = Fp8Geometry<128, 2048>;
+    using NarrowGemv    = Fp8A16GemvSchedule<8, 2, 16, 4, Fp8CodeCache::Default, 1, 2>;
+    fp8_dense::launch_dense_a16<KvGeometry, NarrowGemv>(x, key_weight, key, stream);
+    fp8_dense::launch_dense_a16<KvGeometry, NarrowGemv, true>(x, value_weight, value, stream);
+    fp8_dense::launch_dense_a16<KvGeometry, NarrowGemv, true>(x, index_query_weight, index_query,
+                                                              stream);
+    fp8_dense::launch_dense_a16<IndexGeometry, NarrowGemv, true>(x, index_key_weight, index_key,
+                                                                 stream);
+    launch_fp8_query_gate_decode<8192, 2048, 4096, true>(x, query_gate_weight, query, gate, stream);
+}
 
 
 } // namespace ninfer::ops::detail::flash_next

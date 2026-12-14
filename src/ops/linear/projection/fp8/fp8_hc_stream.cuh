@@ -112,25 +112,43 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
         return 2.0F / (1.0F + expf(-logit));
     }();
 
+    // Eight contiguous hidden elements per thread, the reference schedule's vector width: one
+    // 16-byte access per operand instead of eight 2-byte ones. The combine expression and the
+    // per-element normalization are this tree's; the per-thread partial sums now cover a
+    // contiguous slice, so the norm's reduction tree sums the same 2048 values in a different
+    // order (the port's ~1e-7 class, under the stage's statistical gate).
+    constexpr int kPairs   = PerThread / 2;
+    const int d0           = tid * PerThread;
+    const uint4 state_pack = common::load_vec<uint4>(state + base + d0);
+    uint4 combined_pack    = state_pack;
+    if constexpr (Combine) {
+        const uint4 branch_pack = common::load_vec<uint4>(block + d0);
+        const auto* s_pair      = reinterpret_cast<const __nv_bfloat162*>(&state_pack);
+        const auto* b_pair      = reinterpret_cast<const __nv_bfloat162*>(&branch_pack);
+        auto* c_pair            = reinterpret_cast<__nv_bfloat162*>(&combined_pack);
+#pragma unroll
+        for (int p = 0; p < kPairs; ++p) {
+            const float2 a = __bfloat1622float2(s_pair[p]);
+            const float2 b = __bfloat1622float2(b_pair[p]);
+            c_pair[p] = __floats2bfloat162_rn(a.x + branch_scale * b.x, a.y + branch_scale * b.y);
+        }
+    }
+    if (group == 0 && Combine) common::store_vec(staged + base + d0, combined_pack);
+
     float values[PerThread];
     float sum = 0.0F;
+    {
+        const auto* c_pair = reinterpret_cast<const __nv_bfloat162*>(&combined_pack);
 #pragma unroll
-    for (int i = 0; i < PerThread; ++i) {
-        const int d           = tid + i * Threads;
-        const HcBf state_word = state[base + d];
-        HcBf combined         = state_word;
-        if constexpr (Combine) {
-            const HcBf branch_word = block[d];
-            combined = __float2bfloat16_rn(__bfloat162float(state_word) +
-                                           branch_scale * __bfloat162float(branch_word));
+        for (int p = 0; p < kPairs; ++p) {
+            const float2 x    = __bfloat1622float2(c_pair[p]);
+            values[2 * p]     = x.x;
+            values[2 * p + 1] = x.y;
+            sum               = fmaf(x.x, x.x, sum);
+            sum               = fmaf(x.y, x.y, sum);
         }
-        if (group == 0 && Combine) staged[base + d] = combined;
-        values[i] = __bfloat162float(combined);
-        sum       = fmaf(values[i], values[i], sum);
     }
-    HcBf scales[PerThread];
-#pragma unroll
-    for (int i = 0; i < PerThread; ++i) scales[i] = gain[base + tid + i * Threads];
+    const uint4 gain_pack = common::load_vec<uint4>(gain + base + d0);
     // The four injection rows are read by one CTA per stream, not by all 43 row groups: the dot
     // is published once (group 0) and the other groups' copies would be identical work over 16 KB
     // each. This is the reference kernel's row ownership (its injection rows belong to the one
@@ -143,7 +161,7 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
 #pragma unroll
                 for (int i = 0; i < PerThread; ++i) {
                     injection_rows[destination][i] =
-                        injection_weight[destination * K + base + tid + i * Threads];
+                        injection_weight[destination * K + base + d0 + i];
                 }
             }
         }
@@ -164,25 +182,33 @@ __global__ __launch_bounds__(256) void hc_combine_stream_down_kernel(
     __syncthreads();
 
     float injection_sum[Streams] = {};
+    uint4 normalized_pack{};
+    {
+        const auto* g_pair = reinterpret_cast<const __nv_bfloat162*>(&gain_pack);
+        auto* n_pair       = reinterpret_cast<__nv_bfloat162*>(&normalized_pack);
 #pragma unroll
-    for (int i = 0; i < PerThread; ++i) {
-        const int d            = tid + i * Threads;
-        const float scale      = 1.0F + __bfloat162float(scales[i]);
-        const HcBf represented = __float2bfloat16_rn(values[i] * inverse * scale);
-        z[d]                   = represented;
-        if (group == 0) normalized[base + d] = represented;
-        if constexpr (Inject) {
-            if (group == 0) {
-                const float value = __bfloat162float(represented);
+        for (int p = 0; p < kPairs; ++p) {
+            const float2 g = __bfloat1622float2(g_pair[p]);
+            n_pair[p]      = __floats2bfloat162_rn(values[2 * p] * inverse * (1.0F + g.x),
+                                                   values[2 * p + 1] * inverse * (1.0F + g.y));
+            if constexpr (Inject) {
+                if (group == 0) {
+                    const float2 value = __bfloat1622float2(n_pair[p]);
 #pragma unroll
-                for (int destination = 0; destination < Streams; ++destination) {
-                    injection_sum[destination] =
-                        fmaf(__bfloat162float(injection_rows[destination][i]), value,
-                             injection_sum[destination]);
+                    for (int destination = 0; destination < Streams; ++destination) {
+                        injection_sum[destination] =
+                            fmaf(__bfloat162float(injection_rows[destination][2 * p]), value.x,
+                                 injection_sum[destination]);
+                        injection_sum[destination] =
+                            fmaf(__bfloat162float(injection_rows[destination][2 * p + 1]), value.y,
+                                 injection_sum[destination]);
+                    }
                 }
             }
         }
     }
+    common::store_vec(z + d0, normalized_pack);
+    if (group == 0) common::store_vec(normalized + base + d0, normalized_pack);
     if constexpr (Inject) {
         if (group == 0) {
 #pragma unroll

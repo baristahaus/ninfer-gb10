@@ -1726,7 +1726,6 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
     Tensor gate  = workspace.alloc(DType::BF16, {G::kQuerySize, tokens});
     Tensor key   = workspace.alloc(DType::BF16, {G::kKvSize, tokens});
     Tensor value = workspace.alloc(DType::BF16, {G::kKvSize, tokens});
-    project_query_gate<G>(input, weights.query_gate, query, gate, workspace, stream, bf16_gemm);
     // Key, value and (when this layer selects its own indices) index-query projections share
     // one launch on the BF16 small-T route; each output is bitwise its separate projection.
     const bool select_indices = index_control.reused_indices == nullptr;
@@ -1734,14 +1733,33 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
     if (select_indices) {
         index_query_projected = workspace.alloc(DType::BF16, {kIndexHeads * kIndexDim, tokens});
     }
-    if (!select_indices || !detail::flash_next::launch_bf16_narrow_triple_small_t(
-                               input, weights.key, weights.value, weights.index_query, key, value,
-                               index_query_projected, stream)) {
-        linear(input, weights.key, key, stream, bf16_gemm);
-        linear(input, weights.value, value, stream, bf16_gemm);
-        if (select_indices) {
-            linear(input, weights.index_query, index_query_projected, stream, bf16_gemm);
+    Tensor index_key = workspace.alloc(DType::BF16, {kIndexDim, tokens});
+    // The 35B FP8 decode set: the five projections are mutually independent, so they are chained
+    // as programmatic dependents and overlap on the one stream (stage B3). The guard keeps every
+    // other lane on the previous order and route: T > 1 prefill, the BF16 quality lane, the
+    // 125B geometry and the reused-index path.
+    const bool fp8_decode_set =
+        tokens == 1 && select_indices && G::kHidden == 2048 && G::kQuerySize == 4096 &&
+        G::kKvSize == 512 && kIndexHeads * kIndexDim == 512 && kIndexDim == 128 &&
+        fp8_row_weight(weights.query_gate) && fp8_row_weight(weights.key) &&
+        fp8_row_weight(weights.value) && fp8_row_weight(weights.index_query) &&
+        fp8_row_weight(weights.index_key);
+    if (fp8_decode_set) {
+        detail::flash_next::launch_fp8_qsa_decode_projections(
+            input, weights.key, weights.value, weights.index_query, weights.index_key,
+            weights.query_gate, key, value, index_query_projected, index_key, query, gate, stream);
+    } else {
+        project_query_gate<G>(input, weights.query_gate, query, gate, workspace, stream, bf16_gemm);
+        if (!select_indices || !detail::flash_next::launch_bf16_narrow_triple_small_t(
+                                   input, weights.key, weights.value, weights.index_query, key,
+                                   value, index_query_projected, stream)) {
+            linear(input, weights.key, key, stream, bf16_gemm);
+            linear(input, weights.value, value, stream, bf16_gemm);
+            if (select_indices) {
+                linear(input, weights.index_query, index_query_projected, stream, bf16_gemm);
+            }
         }
+        linear(input, weights.index_key, index_key, stream, bf16_gemm);
     }
     Tensor normalized_query       = workspace.alloc(DType::BF16, {G::kQuerySize, tokens});
     Tensor normalized_key         = workspace.alloc(DType::BF16, {G::kKvSize, tokens});
@@ -1809,8 +1827,6 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
             }
         }
     }
-    Tensor index_key = workspace.alloc(DType::BF16, {kIndexDim, tokens});
-    linear(input, weights.index_key, index_key, stream, bf16_gemm);
     Tensor index_query;
     if (select_indices) {
         index_query = workspace.alloc(DType::BF16, {kIndexHeads * kIndexDim, tokens});

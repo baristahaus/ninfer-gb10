@@ -12,7 +12,8 @@ D3 is reserved: the measured end state and the projection are in §7.**
 Branch `feat/cycle2-stage-d`, worktree `/home/barista/qwen4/ninfer-gb10/wt-cycle2d`, parent
 `ac5d54227` (master, the Stage C merge; master has not moved). Commits `35003e44d` (the doc fix),
 `5b7607cb3` (D1 + the fence), `69c5ff6c2` (format), `2974520a3` (the D1 revert),
-`340f0c845` (format) and `6711039b7` (the test fix). **No merge, no push.**
+`340f0c845` (format), `6711039b7` (the kv test fix), `05371c7df` and `6eadae7dd` (this report,
+the persisted stress and the status). **No merge, no push.**
 
 ## 0. Acceptance table
 

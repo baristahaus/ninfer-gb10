@@ -24,6 +24,7 @@ extern std::atomic<int> ninfer_moe_parity_window;
 #include "ops/kernel/paged_kv_address.cuh"
 #include "ops/kv_cache/fp8_e4m3_row_codec.cuh"
 #include "ops/kv_cache/hadamard_d256.cuh"
+#include "ops/softmax_attention/qsa/prepare_decode.cuh"
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -100,10 +101,12 @@ static_assert(Qsa125B::kPackedRows == 12288 && Qsa125B::kBf16Rows == 39552 &&
 static_assert(Qsa35B::kPackedRows == 8192 && Qsa35B::kBf16Rows == 27264 &&
               Qsa35B::kHeadsPerKv == 8 && Qsa35B::kQuerySize % Qsa35B::kSplitHeadGroups == 0);
 
-template <class G>
-struct FlashQsaKVGeometry {
-    static constexpr int KVHeads = G::kKvHeads;
-};
+using detail::qsa_prepare::append_cache_fp8_kernel;
+using detail::qsa_prepare::compress_index_groups_kernel;
+using detail::qsa_prepare::FlashQsaKVGeometry;
+using detail::qsa_prepare::hadamard_rows_kernel;
+using detail::qsa_prepare::prepare_decode_kernel;
+using detail::qsa_prepare::prepare_index_query_kernel;
 
 template <class G>
 __global__ void split_query_gate_kernel(const __nv_bfloat16* packed, __nv_bfloat16* query,
@@ -138,66 +141,9 @@ __global__ void select_shared_indices_kernel(const int* input, const int* select
         input[item + static_cast<std::int64_t>(kOutputWidth) * (column + width * lane)];
 }
 
-__device__ float block_sum(float value, float* partial) {
-    for (int offset = 16; offset != 0; offset >>= 1) {
-        value += __shfl_down_sync(0xffffffffU, value, offset);
-    }
-    const int lane = static_cast<int>(threadIdx.x) & 31;
-    const int warp = static_cast<int>(threadIdx.x) >> 5;
-    if (lane == 0) { partial[warp] = value; }
-    __syncthreads();
-    if (warp == 0) {
-        value = lane < static_cast<int>(blockDim.x) / 32 ? partial[lane] : 0.0F;
-        for (int offset = 16; offset != 0; offset >>= 1) {
-            value += __shfl_down_sync(0xffffffffU, value, offset);
-        }
-        if (lane == 0) { partial[0] = value; }
-    }
-    __syncthreads();
-    return partial[0];
-}
-
-__device__ __forceinline__ float warp_sum(float value) {
-    for (int offset = 16; offset != 0; offset >>= 1) {
-        value += __shfl_down_sync(0xffffffffU, value, offset);
-    }
-    return value;
-}
-
-__device__ int physical_page(const int* tables, int logical_pages, int table_row, int position) {
-    return tables[position / kPagedKVPageSize + logical_pages * table_row];
-}
-
-__global__ void prepare_index_query_kernel(const __nv_bfloat16* projected,
-                                           const __nv_bfloat16* norm_weight, const int* positions,
-                                           int tokens, __nv_bfloat16* output) {
-    const int head  = static_cast<int>(blockIdx.x);
-    const int token = static_cast<int>(blockIdx.y);
-    const int d     = static_cast<int>(threadIdx.x);
-    const std::int64_t base =
-        static_cast<std::int64_t>(token) * kIndexHeads * kIndexDim + head * kIndexDim;
-    const float x = __bfloat162float(projected[base + d]);
-    __shared__ float partial[4];
-    const float square = block_sum(x * x, partial);
-    const float normalized =
-        x * rsqrtf(square / kIndexDim + 1.0e-6F) * (1.0F + __bfloat162float(norm_weight[d]));
-    __shared__ float values[kIndexDim];
-    values[d] = normalized;
-    __syncthreads();
-    float result = normalized;
-    if (d < 64) {
-        const int pair     = d & 31;
-        const int other    = d < 32 ? d + 32 : d - 32;
-        const int axis     = pair % 3;
-        const float angle  = static_cast<float>(positions[token + tokens * axis]) *
-                             powf(kTheta, -2.0F * pair / 64.0F);
-        const float first  = d < 32 ? values[d] : values[other];
-        const float second = d < 32 ? values[other] : values[d];
-        result             = d < 32 ? first * cosf(angle) - second * sinf(angle)
-                                    : second * cosf(angle) + first * sinf(angle);
-    }
-    output[base + d] = __float2bfloat16_rn(result);
-}
+using detail::qsa_prepare::block_sum;
+using detail::qsa_prepare::physical_page;
+using detail::qsa_prepare::warp_sum;
 
 template <class G>
 __global__ void append_cache_kernel(const __nv_bfloat16* key, const __nv_bfloat16* value,
@@ -240,106 +186,6 @@ __global__ void append_cache_kernel(const __nv_bfloat16* key, const __nv_bfloat1
         position_pages[threadIdx.x + 3LL * (page_offset + kPagedKVPageSize * page)] =
             rope_positions[token + static_cast<std::int64_t>(width * batch) * threadIdx.x];
     }
-}
-
-template <class G>
-__global__ void
-append_cache_fp8_kernel(const __nv_bfloat16* key, const __nv_bfloat16* value,
-                        const __nv_bfloat16* raw_index_key, const int* cache_positions,
-                        const int* rope_positions, const int* valid_columns, const int* table_rows,
-                        int width, int batch, int logical_pages, const int* tables,
-                        std::uint8_t* key_pages, std::uint8_t* value_pages, __half* key_scales,
-                        __half* value_scales, __nv_bfloat16* raw_pages, int* position_pages) {
-    const int token      = static_cast<int>(blockIdx.x);
-    const int lane_index = token / width;
-    const int column     = token - lane_index * width;
-    if (lane_index >= batch || column >= valid_columns[lane_index]) { return; }
-    const int position    = cache_positions[token];
-    const int page        = physical_page(tables, logical_pages, table_rows[lane_index], position);
-    const int page_offset = position % kPagedKVPageSize;
-    const int warp        = static_cast<int>(threadIdx.x) >> 5;
-    const int lane        = static_cast<int>(threadIdx.x) & 31;
-    if (warp < G::kKvHeads) {
-        kv_cache_append_full_fp8_row<FlashQsaKVGeometry<G>>(key, value, key_pages, value_pages,
-                                                            key_scales, value_scales, token, warp,
-                                                            page, page_offset, lane);
-    }
-    for (int d = static_cast<int>(threadIdx.x); d < kIndexDim; d += static_cast<int>(blockDim.x)) {
-        raw_pages[d +
-                  static_cast<std::int64_t>(kIndexDim) * (page_offset + kPagedKVPageSize * page)] =
-            raw_index_key[d + static_cast<std::int64_t>(kIndexDim) * token];
-    }
-    if (threadIdx.x < 3) {
-        position_pages[threadIdx.x + 3LL * (page_offset + kPagedKVPageSize * page)] =
-            rope_positions[token + static_cast<std::int64_t>(width * batch) * threadIdx.x];
-    }
-}
-
-__global__ void hadamard_rows_kernel(__nv_bfloat16* rows, int row_count) {
-    const int row  = static_cast<int>(blockIdx.x);
-    const int lane = static_cast<int>(threadIdx.x);
-    if (row >= row_count || lane >= 32) { return; }
-    float values[8];
-#pragma unroll
-    for (int item = 0; item < 8; ++item) {
-        values[item] =
-            __bfloat162float(rows[static_cast<std::int64_t>(row) * kHeadDim + lane + 32 * item]);
-    }
-    normalized_hadamard_d256_inplace(values, lane);
-#pragma unroll
-    for (int item = 0; item < 8; ++item) {
-        rows[static_cast<std::int64_t>(row) * kHeadDim + lane + 32 * item] =
-            __float2bfloat16_rn(values[item]);
-    }
-}
-
-__global__ void compress_index_groups_kernel(__nv_bfloat16* raw_pages, const int* position_pages,
-                                             const __nv_bfloat16* key_norm,
-                                             const int* cache_positions, const int* valid_columns,
-                                             const int* table_rows, int width, int batch,
-                                             int logical_pages, const int* tables) {
-    const int token      = static_cast<int>(blockIdx.x);
-    const int batch_lane = token / width;
-    const int column     = token - batch_lane * width;
-    if (batch_lane >= batch || column >= valid_columns[batch_lane]) { return; }
-    const int end_position = cache_positions[token];
-    if ((end_position & (kRatio - 1)) != kRatio - 1) { return; }
-    const int d              = static_cast<int>(threadIdx.x);
-    const int first_position = end_position - (kRatio - 1);
-    const int table_row      = table_rows[batch_lane];
-    float pooled             = 0.0F;
-#pragma unroll
-    for (int member = 0; member < kRatio; ++member) {
-        const int position = first_position + member;
-        const int page     = physical_page(tables, logical_pages, table_row, position);
-        pooled += __bfloat162float(
-            raw_pages[d + static_cast<std::int64_t>(kIndexDim) *
-                              (position % kPagedKVPageSize + kPagedKVPageSize * page)]);
-    }
-    pooled = __bfloat162float(__float2bfloat16_rn(pooled * 0.25F));
-    __shared__ float partial[4];
-    const float square = block_sum(pooled * pooled, partial);
-    pooled *= rsqrtf(square / kIndexDim + 1.0e-6F) * (1.0F + __bfloat162float(key_norm[d]));
-    __shared__ float values[kIndexDim];
-    values[d] = pooled;
-    __syncthreads();
-    if (d < 64) {
-        const int pair          = d & 31;
-        const int other         = d < 32 ? d + 32 : d - 32;
-        const int page          = physical_page(tables, logical_pages, table_row, first_position);
-        const int axis          = pair % 3;
-        const int rope_position = position_pages[axis + 3LL * (first_position % kPagedKVPageSize +
-                                                               kPagedKVPageSize * page)];
-        const float angle  = static_cast<float>(rope_position) * powf(kTheta, -2.0F * pair / 64.0F);
-        const float first  = d < 32 ? values[d] : values[other];
-        const float second = d < 32 ? values[other] : values[d];
-        pooled             = d < 32 ? first * cosf(angle) - second * sinf(angle)
-                                    : second * cosf(angle) + first * sinf(angle);
-    }
-    const int page = physical_page(tables, logical_pages, table_row, end_position);
-    raw_pages[d + static_cast<std::int64_t>(kIndexDim) *
-                      (end_position % kPagedKVPageSize + kPagedKVPageSize * page)] =
-        __float2bfloat16_rn(pooled);
 }
 
 __global__ void score_groups_batched_kernel(const __nv_bfloat16* query,
@@ -1768,9 +1614,47 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
     Tensor normalized_query_heads = normalized_query.view({kHeadDim, G::kQueryHeads, tokens});
     Tensor normalized_key_heads   = normalized_key.view({kHeadDim, G::kKvHeads, tokens});
     Tensor rope_view              = rope_positions.view({tokens, 3});
-    rmsnorm(query_heads, weights.query_norm, 1.0e-6F, true, normalized_query_heads, stream);
-    rmsnorm(key_heads, weights.key_norm, 1.0e-6F, true, normalized_key_heads, stream);
-    rope(rope_view, 64, kTheta, normalized_query_heads, normalized_key_heads, stream);
+    // Stage C: one fused decode prepare (the reference's prepare_kernel shape) replaces the
+    // norm/rope/Hadamard/index-query/append/compress launches for the 35B FP8 decode path. The
+    // fused kernel calls the same device functions, so its outputs are bitwise the launches'.
+    const bool fused_prepare = fp8_cache && select_indices && tokens == 1 && G::kHidden == 2048 &&
+                               G::kQueryHeads == 16 && G::kKvHeads == 2;
+    const int logical_pages  = cache.block_tables.ne[0];
+    Tensor index_query;
+    if (fused_prepare) {
+        index_query = workspace.alloc(DType::BF16, {kIndexHeads * kIndexDim, tokens});
+    }
+    if (!fused_prepare) {
+        rmsnorm(query_heads, weights.query_norm, 1.0e-6F, true, normalized_query_heads, stream);
+        rmsnorm(key_heads, weights.key_norm, 1.0e-6F, true, normalized_key_heads, stream);
+        rope(rope_view, 64, kTheta, normalized_query_heads, normalized_key_heads, stream);
+    } else {
+        constexpr int q_blocks = (G::kQueryHeads + 3) / 4;
+        const int groups       = q_blocks + 1 + kIndexHeads;
+        prepare_decode_kernel<G><<<dim3(groups, tokens), 128, 0, stream>>>(
+            static_cast<const __nv_bfloat16*>(query.data),
+            static_cast<const __nv_bfloat16*>(key.data),
+            static_cast<const __nv_bfloat16*>(value.data),
+            static_cast<const __nv_bfloat16*>(index_query_projected.data),
+            static_cast<const __nv_bfloat16*>(index_key.data),
+            static_cast<const __nv_bfloat16*>(weights.query_norm.data),
+            static_cast<const __nv_bfloat16*>(weights.key_norm.data),
+            static_cast<const __nv_bfloat16*>(weights.index_query_norm.data),
+            static_cast<const __nv_bfloat16*>(weights.index_key_norm.data),
+            static_cast<const int*>(rope_view.data), static_cast<const int*>(cache_positions.data),
+            static_cast<const int*>(valid_columns.data), static_cast<const int*>(table_rows.data),
+            width, batch, logical_pages, static_cast<const int*>(cache.block_tables.data),
+            static_cast<std::uint8_t*>(cache.k_pages.data),
+            static_cast<std::uint8_t*>(cache.v_pages.data),
+            static_cast<__half*>(cache.k_scale_pages.data),
+            static_cast<__half*>(cache.v_scale_pages.data),
+            static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
+            static_cast<int*>(cache.auxiliary_pages[1].data),
+            static_cast<__nv_bfloat16*>(normalized_query.data),
+            static_cast<__nv_bfloat16*>(normalized_key.data),
+            static_cast<__nv_bfloat16*>(index_query.data), tokens);
+        CUDA_CHECK(cudaGetLastError());
+    }
     if (const char* dd = std::getenv("NINFER_MTP_DUMP")) {
         static std::atomic<int> qsa_dump_n{0};
         if (ninfer_moe_parity_window.load(std::memory_order_relaxed) != 0 &&
@@ -1806,71 +1690,75 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
             qdump("w_key_norm", weights.key_norm.data, weights.key_norm.bytes());
         }
     }
-    if (fp8_cache) {
-        hadamard_rows_kernel<<<tokens * G::kQueryHeads, 32, 0, stream>>>(
-            static_cast<__nv_bfloat16*>(normalized_query.data), tokens * G::kQueryHeads);
-        if (const char* hd = std::getenv("NINFER_MTP_DUMP")) {
-            static std::atomic<int> had_dump{0};
-            if (ninfer_moe_parity_window.load(std::memory_order_relaxed) != 0 &&
-                had_dump.fetch_add(1) == 0) {
-                std::string path = std::string(hd) + "/q_hq.bin";
-                if (FILE* f = fopen(path.c_str(), "wb"); f != nullptr) {
-                    void* host = std::malloc(normalized_query.bytes());
-                    CUDA_CHECK(cudaMemcpyAsync(host, normalized_query.data,
-                                               normalized_query.bytes(), cudaMemcpyDeviceToHost,
-                                               stream));
-                    CUDA_CHECK(cudaStreamSynchronize(stream));
-                    fwrite(host, 1, normalized_query.bytes(), f);
-                    std::fclose(f);
-                    std::free(host);
+    if (!fused_prepare) {
+        if (fp8_cache) {
+            hadamard_rows_kernel<<<tokens * G::kQueryHeads, 32, 0, stream>>>(
+                static_cast<__nv_bfloat16*>(normalized_query.data), tokens * G::kQueryHeads);
+            if (const char* hd = std::getenv("NINFER_MTP_DUMP")) {
+                static std::atomic<int> had_dump{0};
+                if (ninfer_moe_parity_window.load(std::memory_order_relaxed) != 0 &&
+                    had_dump.fetch_add(1) == 0) {
+                    std::string path = std::string(hd) + "/q_hq.bin";
+                    if (FILE* f = fopen(path.c_str(), "wb"); f != nullptr) {
+                        void* host = std::malloc(normalized_query.bytes());
+                        CUDA_CHECK(cudaMemcpyAsync(host, normalized_query.data,
+                                                   normalized_query.bytes(), cudaMemcpyDeviceToHost,
+                                                   stream));
+                        CUDA_CHECK(cudaStreamSynchronize(stream));
+                        fwrite(host, 1, normalized_query.bytes(), f);
+                        std::fclose(f);
+                        std::free(host);
+                    }
                 }
             }
         }
-    }
-    Tensor index_query;
-    if (select_indices) {
-        index_query = workspace.alloc(DType::BF16, {kIndexHeads * kIndexDim, tokens});
-        prepare_index_query_kernel<<<dim3(kIndexHeads, tokens), kIndexDim, 0, stream>>>(
-            static_cast<const __nv_bfloat16*>(index_query_projected.data),
-            static_cast<const __nv_bfloat16*>(weights.index_query_norm.data),
-            static_cast<const int*>(rope_view.data), tokens,
-            static_cast<__nv_bfloat16*>(index_query.data));
-    }
-    const int logical_pages = cache.block_tables.ne[0];
-    if (fp8_cache) {
-        append_cache_fp8_kernel<G><<<tokens, 64, 0, stream>>>(
-            static_cast<const __nv_bfloat16*>(normalized_key.data),
-            static_cast<const __nv_bfloat16*>(value.data),
-            static_cast<const __nv_bfloat16*>(index_key.data),
-            static_cast<const int*>(cache_positions.data), static_cast<const int*>(rope_view.data),
-            static_cast<const int*>(valid_columns.data), static_cast<const int*>(table_rows.data),
-            width, batch, logical_pages, static_cast<const int*>(cache.block_tables.data),
-            static_cast<std::uint8_t*>(cache.k_pages.data),
-            static_cast<std::uint8_t*>(cache.v_pages.data),
-            static_cast<__half*>(cache.k_scale_pages.data),
-            static_cast<__half*>(cache.v_scale_pages.data),
+        if (select_indices) {
+            index_query = workspace.alloc(DType::BF16, {kIndexHeads * kIndexDim, tokens});
+            prepare_index_query_kernel<<<dim3(kIndexHeads, tokens), kIndexDim, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(index_query_projected.data),
+                static_cast<const __nv_bfloat16*>(weights.index_query_norm.data),
+                static_cast<const int*>(rope_view.data), tokens,
+                static_cast<__nv_bfloat16*>(index_query.data));
+        }
+        if (fp8_cache) {
+            append_cache_fp8_kernel<G><<<tokens, 64, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(normalized_key.data),
+                static_cast<const __nv_bfloat16*>(value.data),
+                static_cast<const __nv_bfloat16*>(index_key.data),
+                static_cast<const int*>(cache_positions.data),
+                static_cast<const int*>(rope_view.data),
+                static_cast<const int*>(valid_columns.data),
+                static_cast<const int*>(table_rows.data), width, batch, logical_pages,
+                static_cast<const int*>(cache.block_tables.data),
+                static_cast<std::uint8_t*>(cache.k_pages.data),
+                static_cast<std::uint8_t*>(cache.v_pages.data),
+                static_cast<__half*>(cache.k_scale_pages.data),
+                static_cast<__half*>(cache.v_scale_pages.data),
+                static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
+                static_cast<int*>(cache.auxiliary_pages[1].data));
+        } else {
+            append_cache_kernel<G><<<tokens, 256, 0, stream>>>(
+                static_cast<const __nv_bfloat16*>(normalized_key.data),
+                static_cast<const __nv_bfloat16*>(value.data),
+                static_cast<const __nv_bfloat16*>(index_key.data),
+                static_cast<const int*>(cache_positions.data),
+                static_cast<const int*>(rope_view.data),
+                static_cast<const int*>(valid_columns.data),
+                static_cast<const int*>(table_rows.data), width, batch, logical_pages,
+                static_cast<const int*>(cache.block_tables.data),
+                static_cast<__nv_bfloat16*>(cache.k_pages.data),
+                static_cast<__nv_bfloat16*>(cache.v_pages.data),
+                static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
+                static_cast<int*>(cache.auxiliary_pages[1].data));
+        }
+        compress_index_groups_kernel<<<tokens, kIndexDim, 0, stream>>>(
             static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
-            static_cast<int*>(cache.auxiliary_pages[1].data));
-    } else {
-        append_cache_kernel<G><<<tokens, 256, 0, stream>>>(
-            static_cast<const __nv_bfloat16*>(normalized_key.data),
-            static_cast<const __nv_bfloat16*>(value.data),
-            static_cast<const __nv_bfloat16*>(index_key.data),
-            static_cast<const int*>(cache_positions.data), static_cast<const int*>(rope_view.data),
+            static_cast<const int*>(cache.auxiliary_pages[1].data),
+            static_cast<const __nv_bfloat16*>(weights.index_key_norm.data),
+            static_cast<const int*>(cache_positions.data),
             static_cast<const int*>(valid_columns.data), static_cast<const int*>(table_rows.data),
-            width, batch, logical_pages, static_cast<const int*>(cache.block_tables.data),
-            static_cast<__nv_bfloat16*>(cache.k_pages.data),
-            static_cast<__nv_bfloat16*>(cache.v_pages.data),
-            static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
-            static_cast<int*>(cache.auxiliary_pages[1].data));
+            width, batch, logical_pages, static_cast<const int*>(cache.block_tables.data));
     }
-    compress_index_groups_kernel<<<tokens, kIndexDim, 0, stream>>>(
-        static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
-        static_cast<const int*>(cache.auxiliary_pages[1].data),
-        static_cast<const __nv_bfloat16*>(weights.index_key_norm.data),
-        static_cast<const int*>(cache_positions.data), static_cast<const int*>(valid_columns.data),
-        static_cast<const int*>(table_rows.data), width, batch, logical_pages,
-        static_cast<const int*>(cache.block_tables.data));
     if (envelope.max_visible_keys == 0 ||
         envelope.max_visible_keys > static_cast<std::uint32_t>(logical_pages * kPagedKVPageSize)) {
         throw std::invalid_argument("flash_next_qsa: invalid visibility envelope");

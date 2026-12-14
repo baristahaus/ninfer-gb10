@@ -174,10 +174,14 @@ int exercise_capture_site_dispatch(ninfer::DeviceContext& device) {
                      : fail("funnelled publish_repeated did not repeat the page across the row"));
 
     // The site `program_impl.h:11455` shape: zero the row's pages through the address store.
+    // The pattern write goes on the same stream as the zero: the blocking cudaMemset runs on the
+    // legacy default stream, which does not order against a non-blocking stream, so under load it
+    // could land after the zero and leave the page dirty (the ~50 % failure this test showed
+    // whenever another process shared the GPU).
     const std::size_t page_bytes = static_cast<std::size_t>(pool.plane(0).nb[3]);
-    if (cudaMemset(static_cast<std::byte*>(pool.plane(0).data) +
-                       static_cast<std::ptrdiff_t>(expected) * page_bytes,
-                   0x5a, page_bytes) != cudaSuccess) {
+    if (cudaMemsetAsync(static_cast<std::byte*>(pool.plane(0).data) +
+                            static_cast<std::ptrdiff_t>(expected) * page_bytes,
+                        0x5a, page_bytes, device.stream()) != cudaSuccess) {
         return fail("page pattern upload failed");
     }
     const std::array<ninfer::DeviceKVPageHandle, 1> zero_target{physical};

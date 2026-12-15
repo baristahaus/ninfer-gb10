@@ -2,6 +2,7 @@
 #include "models/qwen3_8_flash_next/impl/runtime/text_context.h"
 #include "models/qwen3_8_flash_next/impl/runtime/diagnostics.h"
 #include "models/qwen3_8_flash_next/impl/runtime/workspace_recipe.h"
+#include "models/qwen3_8_flash_next/impl/runtime/tap_probe.h"
 
 #include "core/nvtx.h"
 #include "core/performance.h"
@@ -1480,15 +1481,18 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
         // instead of layer-1 changed neither the acceptance nor the draft-vs-target overlap
         // (0.163 vs 0.166 top-2k) — the tap index is not the defect; the original semantics
         // are kept.
-        if constexpr (Tap::enabled) {
-            if (layer > 0) {
-                // The reference tap is the completed, zero-based layer output averaged over the
-                // four hyper-connection streams (dflash2 capture patch), not the mixed input.
-                auto mean_scope    = work_.scope();
-                Tensor mean_hidden = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
-                Variant::hyperconnection_mean(hyper, mean_hidden, stream);
-                tap.capture_layer(layer - 1, mean_hidden, stream);
-            }
+        if (layer > 0) {
+            // The reference tap is the completed, zero-based layer output averaged over the
+            // four hyper-connection streams (dflash2 capture patch), not the mixed input.
+            auto mean_scope    = work_.scope();
+            Tensor mean_hidden = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
+            Variant::hyperconnection_mean(hyper, mean_hidden, stream);
+            if constexpr (Tap::enabled) { tap.capture_layer(layer - 1, mean_hidden, stream); }
+            // TEMPORARY cycle-4 Stage-0 probe (unmerged): both tap tensors at the same point.
+            tap_probe::init(TextConfig::hidden, TextConfig::layers);
+            if (layer == 1) { tap_probe::begin_round(positions, stream); }
+            tap_probe::capture(layer - 1, mean_hidden, block_input, stream);
+            if (layer == TextConfig::layers - 1) { tap_probe::end_round(); }
         }
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(source)>,
                                      typename LoadedModelData::FullLayer>) {

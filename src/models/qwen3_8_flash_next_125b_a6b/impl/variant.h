@@ -40,9 +40,12 @@ struct Variant {
     static constexpr std::uint32_t maximum_mtp_draft_tokens    = kMaximumMtpDraftTokens;
     static constexpr std::uint32_t maximum_dflash_draft_tokens = kMaximumDFlash2DraftTokens;
     static constexpr std::uint32_t maximum_context             = kNativeContext;
-    static constexpr bool supports_dflash                      = true;
-    static constexpr std::int32_t draft_head_rows              = 147456;
-    static constexpr std::int32_t draft_head_valid_rows        = 147456;
+    // The 125B artifact's companion is the published DFlash2 draft; the v1 DFlash binder
+    // is not the shape this package ships, so the split keeps only the DFlash2 schedule open.
+    static constexpr bool supports_dflash               = false;
+    static constexpr bool supports_dflash2              = true;
+    static constexpr std::int32_t draft_head_rows       = 147456;
+    static constexpr std::int32_t draft_head_valid_rows = 147456;
 
     static void attention_projection(const Tensor&, const FullAttentionProjectionWeights&, Tensor&,
                                      Tensor&, Tensor&, Tensor&, qwen3_8_flash_next::TextPhase,

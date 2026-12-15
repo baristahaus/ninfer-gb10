@@ -43,9 +43,12 @@ struct Variant {
     static constexpr std::uint32_t maximum_mtp_draft_tokens    = kMaximumMtpDraftTokens;
     static constexpr std::uint32_t maximum_dflash_draft_tokens = kMaximumDFlash2DraftTokens;
     static constexpr std::uint32_t maximum_context             = kNativeContext;
-    // The 35B artifact has no masked-draft companion; the runtime's constexpr guards keep
-    // the DFlash/DFlash2 schedules out of this instantiation.
+    // The 35B artifact carries the published DFlash2 companion (the `dflash2` component);
+    // the v1 DFlash binder stays the placeholder shape and is refused, so the two paths are
+    // split: only the DFlash2 schedule opens. Both are inert for an artifact without the
+    // component because every allocation is additionally gated on the startup feature.
     static constexpr bool supports_dflash               = false;
+    static constexpr bool supports_dflash2              = true;
     static constexpr std::int32_t draft_head_rows       = 248320;
     static constexpr std::int32_t draft_head_valid_rows = 248320;
 

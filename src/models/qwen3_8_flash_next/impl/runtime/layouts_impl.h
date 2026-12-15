@@ -177,7 +177,7 @@ PersistentLayout persistent_layout(const SequencePlanImpl& plan) {
             return std::nullopt;
         }(),
     };
-    if constexpr (Variant::supports_dflash) {
+    if constexpr (Variant::supports_dflash || Variant::supports_dflash2) {
         if (plan.features.dflash() || plan.features.dflash2()) {
             state_image_spec.dflash_local = qwen3_8_flash_next::DFlashLocalStateSpec{
                 .layers   = DFlashConfig::local_layers,
@@ -211,7 +211,7 @@ PersistentLayout persistent_layout(const SequencePlanImpl& plan) {
             out.replay_snapshot = plan_gdn_replay_records(builder, replay_spec);
         }
     }
-    if constexpr (Variant::supports_dflash) {
+    if constexpr (Variant::supports_dflash || Variant::supports_dflash2) {
         if (plan.features.dflash() || plan.features.dflash2()) {
             DFlashPersistentLayout& dflash = out.dflash.emplace();
             const PagedKVStorageLayout full_storage =
@@ -647,7 +647,7 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
     }
 
     if (plan.features.dflash() || plan.features.dflash2()) {
-        if constexpr (!Variant::supports_dflash) {
+        if constexpr (!Variant::supports_dflash && !Variant::supports_dflash2) {
             throw std::logic_error("unsupported target reached DFlash scratch planning");
         } else {
             const auto dflash_context_capacity = [&](std::int32_t tokens, bool compact_input) {

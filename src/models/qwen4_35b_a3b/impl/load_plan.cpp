@@ -207,19 +207,22 @@ MoePlan bind_main_moe(artifact::Binder& binder, const std::string& prefix) {
 // `.down_proj`), NVFP4 banks in the main layers' representation (`experts.gate_up`/`.down`
 // with activation divisors), or EXL3 trellis banks (`experts.gate`/`experts.up`/`experts.down`).
 // The DFlash2 draft's non-projection tables (the two-tap conv base kernels and the
-// candidate selector's codebooks) carry no mathematical use: bind them directly.
+// candidate selector's codebooks) carry no mathematical use: bind them directly. The
+// codebooks are Q8 in the published recipe; the model view decodes them to the selector
+// op's BF16 form at load.
 Reference dflash2_table(artifact::Binder& binder, std::string_view name,
-                        std::initializer_list<std::uint64_t> shape, Placement placement) {
+                        std::initializer_list<std::uint64_t> shape, Placement placement,
+                        QType format = QType::BF16) {
     if (placement == Placement::Disabled) { return {}; }
     return binder.parameter(name, {shape.begin(), shape.end()}, artifact::Residency::Device,
-                            QType::BF16);
+                            format);
 }
 
 DFlash2Plan bind_dflash2(artifact::Binder& binder, Placement placement) {
     using detail::DFlash2Config;
     constexpr DFlash2Config dflash2{};
     DFlash2Plan out;
-    out.feature_projection = device(binder, "dflash2/feature_projection", QType::BF16,
+    out.feature_projection = device(binder, "dflash2/feature_projection", QType::Q8_G32_FP16,
                                     {dflash2.hidden, dflash2.feature_projection_cols}, placement);
     out.context_norm =
         device(binder, "dflash2/context_norm", QType::BF16, {dflash2.hidden}, placement);
@@ -233,11 +236,11 @@ DFlash2Plan bind_dflash2(artifact::Binder& binder, Placement placement) {
         layer.post_attention_norm =
             device(binder, p + "post_attention_norm", QType::BF16, {dflash2.hidden}, placement);
         layer.query_key_value =
-            device(binder, p + "attention/query_key_value", QType::BF16,
+            device(binder, p + "attention/query_key_value", QType::Q8_G32_FP16,
                    {dflash2.query_size + 2 * dflash2.kv_size, dflash2.hidden}, placement);
-        layer.context_key   = device(binder, p + "attention/context_key", QType::BF16,
+        layer.context_key   = device(binder, p + "attention/context_key", QType::Q8_G32_FP16,
                                      {dflash2.kv_size, dflash2.hidden}, placement);
-        layer.context_value = device(binder, p + "attention/context_value", QType::BF16,
+        layer.context_value = device(binder, p + "attention/context_value", QType::Q8_G32_FP16,
                                      {dflash2.kv_size, dflash2.hidden}, placement);
         layer.query_norm =
             device(binder, p + "attention/query_norm", QType::BF16, {dflash2.head_dim}, placement);
@@ -257,20 +260,20 @@ DFlash2Plan bind_dflash2(artifact::Binder& binder, Placement placement) {
         layer.mlp_conv_kernel_projection =
             device(binder, p + "mlp_conv/kernel_projection", QType::BF16,
                    {dflash2.conv_projection_rows, dflash2.hidden}, placement);
-        layer.mlp_gate_up = device(binder, p + "mlp/gate_up", QType::BF16,
+        layer.mlp_gate_up = device(binder, p + "mlp/gate_up", QType::Q8_G32_FP16,
                                    {2 * dflash2.intermediate, dflash2.hidden}, placement);
         layer.mlp_down    = device(binder, p + "mlp/down", QType::Q8_G32_FP16,
                                    {dflash2.hidden, dflash2.intermediate}, placement);
     }
     out.selector_hidden_projection =
-        device(binder, "dflash2/candidate_selector/hidden_projection", QType::BF16,
+        device(binder, "dflash2/candidate_selector/hidden_projection", QType::Q8_G32_FP16,
                {dflash2.selector_rank, dflash2.hidden}, placement);
     out.selector_predecessor_codebook =
         dflash2_table(binder, "dflash2/candidate_selector/predecessor_codebook",
-                      {248320, dflash2.selector_rank}, placement);
+                      {248320, dflash2.selector_rank}, placement, QType::Q8_G32_FP16);
     out.selector_successor_codebook =
         dflash2_table(binder, "dflash2/candidate_selector/successor_codebook",
-                      {248320, dflash2.selector_rank}, placement);
+                      {248320, dflash2.selector_rank}, placement, QType::Q8_G32_FP16);
     return out;
 }
 
@@ -435,14 +438,48 @@ ArtifactLoadPlan plan_artifact(artifact::Binder& binder,
         }
     }
     if (features.dflash2()) {
-        // TODO(binding): no 35B DFlash2 companion exists; refuse here instead of binding a
-        // placeholder geometry. detail::DFlash2Config stays placeholder for the shared
-        // runtime source to instantiate.
-        throw artifact::ArtifactError("Qwen4-35B has no DFlash2 companion");
-    }
-    if (features.mtp()) {
-        // The 35B recipe emits no MTP component; refuse instead of binding a placeholder.
-        throw artifact::ArtifactError("Qwen4-35B has no mtp component");
+        // The DFlash2 path is gated on the artifact carrying the companion: the published
+        // RadixArk checkpoint's five-layer geometry and tap ids must match this package's
+        // compile-time DFlash2Config exactly, or the bound tensors would not be the model the
+        // draft schedule was written for.
+        if (!directory.components.contains("dflash2")) {
+            throw artifact::ArtifactError("Qwen4-35B requires its matching DFlash2 component");
+        }
+        const auto& dflash2 = directory.component("dflash2");
+        const auto& config  = dflash2.config;
+        const auto& rope    = config.value("rope_parameters", artifact::Json::object());
+        const auto& draft   = config.value("dflash_config", artifact::Json::object());
+        const bool geometry =
+            dflash2.target == "text" &&
+            config.value("architectures", artifact::Json{}) ==
+                artifact::Json::array({"DFlash2DraftModel"}) &&
+            config.value("model_type", "") == "qwen3" &&
+            config.value("num_hidden_layers", 0) == detail::DFlash2Config::layers &&
+            config.value("intermediate_size", 0) == detail::DFlash2Config::intermediate &&
+            config.value("num_attention_heads", 0) == detail::DFlash2Config::query_heads &&
+            config.value("num_key_value_heads", 0) == detail::DFlash2Config::kv_heads &&
+            config.value("head_dim", 0) == detail::DFlash2Config::head_dim &&
+            config.value("sliding_window", 0) == detail::DFlashConfig::local_capacity &&
+            rope.value("rope_theta", 0.0) ==
+                static_cast<double>(detail::DFlash2Config::rope_theta) &&
+            draft.value("mask_token_id", 0) == detail::DFlash2Config::mask_token_id &&
+            draft.value("conv_kernel_size", 0) == detail::DFlash2Config::conv_kernel_size &&
+            draft.value("conv_group_size", 0) == detail::DFlash2Config::conv_group_size &&
+            draft.value("selector_rank", 0) == detail::DFlash2Config::selector_rank &&
+            draft.value("selector_top_k", 0) == detail::DFlash2Config::selector_top_k;
+        if (!geometry) {
+            throw artifact::ArtifactError("Qwen4-35B requires its matching DFlash2 component");
+        }
+        const auto& taps = draft["target_layer_ids"];
+        if (!taps.is_array() || taps.size() != detail::DFlash2Config::target_layers) {
+            throw artifact::ArtifactError("Qwen4-35B DFlash2 tap geometry mismatch");
+        }
+        for (std::size_t i = 0; i < detail::DFlash2Config::target_layers; ++i) {
+            if (!taps[i].is_number_integer() ||
+                taps[i].get<int>() != detail::DFlash2Config::target_layer_ids[i]) {
+                throw artifact::ArtifactError("Qwen4-35B DFlash2 tap geometry mismatch");
+            }
+        }
     }
     if (features.vision) {
         const auto& vision = directory.component("vision");

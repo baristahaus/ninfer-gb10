@@ -1136,9 +1136,13 @@ ProgramImplCore::ProgramImplCore(const LoadedModelData& model_in, const Sequence
         flash_decode_ple.emplace(plan.persistent.flash_decode_ple->bind(backing));
     }
 #ifdef NINFER_QWEN38_FLASH_NEXT
-    if (speculative_backend == SpeculativeBackend::Mtp) {
+    // Every speculative round publishes its verify ids to this gather stage. The MTP and the
+    // masked-draft (DFlash/DFlash2) rounds share it: without the stage a round reads the stale
+    // flash_decode_ple rows (one ordinary-decode token per lane) instead of its verify ids' rows.
+    if (speculative_backend == SpeculativeBackend::Mtp ||
+        ninfer::models::is_masked_draft_backend(speculative_backend)) {
         if (model.ple_table == nullptr) {
-            throw std::logic_error("Flash-Next MTP rounds require the PLE table");
+            throw std::logic_error("Flash-Next speculative rounds require the PLE table");
         }
         ple_gather_stage.emplace(
             *model.ple_table,
@@ -13263,6 +13267,9 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
         bind_ple_stage(ple_gather_stage, model.ple_hash, schedule_state);
 
         mark_workspace_usage(workspace_plan.dflash_round);
+        // The round's verify publishes its PLE ids to the gather stage; serve it as the MTP
+        // round does (begin before the submit, end + check after the wait).
+        if (ple_gather_stage) { ple_gather_stage->begin_round(); }
         schedule::dflash_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),
                                       draft_window, envelopes, target_envelope, executable);
         submit_range.reset();
@@ -13273,6 +13280,10 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
             device.synchronize();
         }
         timing.end_wait();
+        if (ple_gather_stage) {
+            ple_gather_stage->end_round();
+            ple_gather_stage->check();
+        }
 
         const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
         for (std::size_t row = 0; row < lanes.size(); ++row) {

@@ -181,17 +181,17 @@ void execute(Launch launch, Reset reset, bool graph) {
 }
 
 int run_pair_case(int width, int batch, int first_position, std::uint32_t seed, float theta,
-                  bool graph = false) {
+                  bool graph = false, int query_heads = kQueryHeads, int key_heads = kKeyHeads) {
     const int tokens              = width * batch;
-    const std::size_t q_count     = static_cast<std::size_t>(kHeadDim) * kQueryHeads * tokens;
-    const std::size_t k_count     = static_cast<std::size_t>(kHeadDim) * kKeyHeads * tokens;
+    const std::size_t q_count     = static_cast<std::size_t>(kHeadDim) * query_heads * tokens;
+    const std::size_t k_count     = static_cast<std::size_t>(kHeadDim) * key_heads * tokens;
     const auto q                  = make_bf16_values(q_count, seed, -4.0F, 4.0F);
     const auto k                  = make_bf16_values(k_count, seed + 1U, -4.0F, 4.0F);
     const auto q_weight           = make_bf16_values(kHeadDim, seed + 2U, 0.25F, 1.75F);
     const auto k_weight           = make_bf16_values(kHeadDim, seed + 3U, 0.25F, 1.75F);
     const auto positions          = make_positions(tokens, first_position);
-    const OracleResult q_expected = fused_oracle(q, q_weight, positions, kQueryHeads, theta);
-    const OracleResult k_expected = fused_oracle(k, k_weight, positions, kKeyHeads, theta);
+    const OracleResult q_expected = fused_oracle(q, q_weight, positions, query_heads, theta);
+    const OracleResult k_expected = fused_oracle(k, k_weight, positions, key_heads, theta);
     const auto q_bits             = bf16_bits(q);
     const auto k_bits             = bf16_bits(k);
     const auto q_weight_bits      = bf16_bits(q_weight);
@@ -204,8 +204,8 @@ int run_pair_case(int width, int batch, int first_position, std::uint32_t seed, 
     DeviceBuffer q_weight_device = to_device(q_weight_bits);
     DeviceBuffer k_weight_device = to_device(k_weight_bits);
     DeviceBuffer position_device = to_device(positions);
-    Tensor q_tensor(q_device.span(), DType::BF16, {kHeadDim, kQueryHeads, width, batch});
-    Tensor k_tensor(k_device.span(), DType::BF16, {kHeadDim, kKeyHeads, width, batch});
+    Tensor q_tensor(q_device.span(), DType::BF16, {kHeadDim, query_heads, width, batch});
+    Tensor k_tensor(k_device.span(), DType::BF16, {kHeadDim, key_heads, width, batch});
     Tensor q_weight_tensor(q_weight_device.span(), DType::BF16, {kHeadDim});
     Tensor k_weight_tensor(k_weight_device.span(), DType::BF16, {kHeadDim});
     Tensor position_tensor(position_device.span(), DType::I32, {width, batch});
@@ -228,7 +228,9 @@ int run_pair_case(int width, int batch, int first_position, std::uint32_t seed, 
     const std::string label = "rmsnorm_rope pair W=" + std::to_string(width) +
                               " graph=" + std::to_string(graph) + " B=" + std::to_string(batch) +
                               " P=" + std::to_string(first_position) +
-                              " theta=" + std::to_string(theta);
+                              " theta=" + std::to_string(theta) +
+                              " heads=" + std::to_string(query_heads) + "/" +
+                              std::to_string(key_heads);
     int failures =
         verify_profile(label + " q", from_device_bf16(q_device.data(), q_count), q_expected);
     failures +=
@@ -312,6 +314,23 @@ void add_rmsnorm_rope_cases(ninfer::test::OpSuite& suite) {
         for (int batch = 1; batch <= 8; ++batch)
             pair(width, batch, width == 2 && batch == 1 ? 0 : 262000, 0x1000U + width * 8 + batch,
                  kTheta);
+    // The 35B DFlash2 draft's (16,2) head profile at its real rope theta and block widths.
+    const auto draft_pair = [&](int width, int batch, int position, unsigned seed, float theta,
+                                bool graph = false) {
+        suite.add("rmsnorm_rope/pair16x2/w" + std::to_string(width) + "/b" +
+                      std::to_string(batch) + "/theta" + std::to_string(static_cast<int>(theta)) +
+                      (graph ? "/graph" : "/eager"),
+                  [=] {
+                      return run_pair_case(width, batch, position, seed, theta, graph, 16, 2);
+                  },
+                  {{"execution", graph ? "graph" : "eager"}});
+    };
+    for (int width = 2; width <= 8; ++width)
+        for (int batch = 1; batch <= 8; ++batch)
+            draft_pair(width, batch, width == 2 && batch == 1 ? 0 : 262000,
+                       0x3000U + width * 8 + batch, kTheta);
+    draft_pair(6, 2, 0, 0x3100U, kTheta, true);
+    draft_pair(8, 1, 2048, 0x3101U, kTheta, true);
     // The DFlash2 draft companion checkpoint declares theta=1e4; this exercises the derived
     // frequency path, not the precomputed 1e7 table.
     pair(4, 2, 0, 0x1100U, 1.0e4F);

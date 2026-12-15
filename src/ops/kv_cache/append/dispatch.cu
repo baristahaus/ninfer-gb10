@@ -15,13 +15,13 @@ kv::PagedWriteInstance select_append(KvCacheStorage storage, int heads, int toke
 
 int select_cyclic_threads(int max_count, int batch) { return max_count * batch <= 128 ? 64 : 128; }
 
-template <int Capacity, int Threads>
+template <int Capacity, int Threads, int Heads>
 void launch_cyclic(const Tensor& k, const Tensor& v, const Tensor& positions, const Tensor& counts,
                    const Tensor& state_slots, CyclicKVCacheLayerView cache,
                    KVCacheAppendPrefixExecutionEnvelope envelope, cudaStream_t stream) {
-    constexpr int UnitsPerToken = 128;
+    constexpr int UnitsPerToken = Heads * 128 / 8;
     const dim3 grid((envelope.max_count * UnitsPerToken + Threads - 1) / Threads, k.ne[3]);
-    prefix_cyclic_kernel<Capacity, Threads><<<grid, Threads, 0, stream>>>(
+    prefix_cyclic_kernel<Capacity, Threads, Heads><<<grid, Threads, 0, stream>>>(
         static_cast<const __nv_bfloat16*>(k.data), static_cast<const __nv_bfloat16*>(v.data),
         static_cast<const std::int32_t*>(positions.data),
         static_cast<const std::int32_t*>(counts.data),
@@ -69,13 +69,20 @@ void kv_cache_append_prefix_dispatch(const Tensor& k, const Tensor& v, const Ten
                                      cudaStream_t stream) {
     if (envelope.max_count == 0) return;
     const int threads = select_cyclic_threads(envelope.max_count, k.ne[3]);
+    // The text cache is 8-head; the DFlash2 draft's local ring is 2-head.
     const auto launch = [&]<int Capacity>() {
-        if (threads == 64)
-            launch_cyclic<Capacity, 64>(k, v, positions, counts, state_slots, cache, envelope,
-                                        stream);
+        const auto heads = [&]<int Heads>() {
+            if (threads == 64)
+                launch_cyclic<Capacity, 64, Heads>(k, v, positions, counts, state_slots, cache,
+                                                   envelope, stream);
+            else
+                launch_cyclic<Capacity, 128, Heads>(k, v, positions, counts, state_slots, cache,
+                                                    envelope, stream);
+        };
+        if (k.ne[1] == 2)
+            heads.template operator()<2>();
         else
-            launch_cyclic<Capacity, 128>(k, v, positions, counts, state_slots, cache, envelope,
-                                         stream);
+            heads.template operator()<8>();
     };
     if (cache.capacity == 2048)
         launch.template operator()<2048>();

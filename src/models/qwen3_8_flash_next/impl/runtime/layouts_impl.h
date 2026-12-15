@@ -310,10 +310,14 @@ PersistentLayout persistent_layout(const SequencePlanImpl& plan) {
     out.sampling_config = add_tensor(
         builder, DType::I32, {config_words, static_cast<std::int32_t>(plan.max_concurrency)},
         "sampling config");
-    out.grammar_masks = add_tensor(builder, DType::I32,
-                                   {static_cast<std::int32_t>((TextConfig::token_domain + 31) / 32),
-                                    static_cast<std::int32_t>(plan.max_concurrency)},
-                                   "grammar masks");
+    // One packed mask per verify column and lane: the accept op indexes column `col` at
+    // `words + col * stride`. A plain round uses column zero only.
+    out.grammar_masks = add_tensor(
+        builder, DType::I32,
+        {static_cast<std::int32_t>(((TextConfig::token_domain + 31) / 32) *
+                                   (plan.draft_window + 1U)),
+         static_cast<std::int32_t>(plan.max_concurrency)},
+        "grammar masks");
     out.bytes         = builder.finish(kArenaAlign, "persistent layout");
     out.kv_payload_bytes =
         out.decoder.kv_payload_bytes() + (out.dflash ? out.dflash->kv_payload_bytes() : 0);
@@ -685,11 +689,22 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                         matrix(layout, DType::BF16, DFlashConfig::kv_size, tokens);
                         matrix(layout, DType::BF16, DFlashConfig::kv_size, tokens);
                         matrix(layout, DType::BF16, DFlashConfig::query_size, tokens);
-                        scratch(layout, ops::sliding_window_attention_workspace_capacity_bytes(
-                                            {DFlashConfig::head_dim, DFlashConfig::query_heads,
-                                             DFlashConfig::kv_heads},
-                                            DFlashConfig::local_capacity, {0, plan.capacity}, width,
-                                            width, batch));
+                        // The published 35B drafter is the causal (16,2) variant; the v1 125B
+                        // draft keeps the symmetric non-causal profile.
+                        if constexpr (DFlashConfig::query_heads == 16 && DFlashConfig::kv_heads == 2) {
+                            scratch(layout,
+                                    ops::causal_sliding_window_attention_workspace_capacity_bytes(
+                                        {DFlashConfig::head_dim, DFlashConfig::query_heads,
+                                         DFlashConfig::kv_heads},
+                                        DFlashConfig::local_capacity, {0, plan.capacity}, width,
+                                        width, batch));
+                        } else {
+                            scratch(layout, ops::sliding_window_attention_workspace_capacity_bytes(
+                                                {DFlashConfig::head_dim, DFlashConfig::query_heads,
+                                                 DFlashConfig::kv_heads},
+                                                DFlashConfig::local_capacity, {0, plan.capacity},
+                                                width, width, batch));
+                        }
                         scratch(layout,
                                 ops::linear_dynamic_grouped_conv_add_workspace_capacity_bytes(
                                     DFlashConfig::query_size, width, width, batch, batch));
@@ -699,8 +714,10 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                         dflash2_branch_capacity(layout, width, batch);
                         scratch(layout, prepare);
                         matrix(layout, DType::BF16, DFlashConfig::intermediate, tokens);
+                        // The shipped companion stores gate_up as q8_g32_fp16 (the official
+                        // recipe); the v1 draft's Q8 profile is the same one.
                         scratch(layout, ops::linear_swiglu_workspace_capacity_bytes(
-                                            QType::BF16, 2 * DFlashConfig::intermediate,
+                                            QType::Q8_G32_FP16, 2 * DFlashConfig::intermediate,
                                             DFlashConfig::hidden, tokens, tokens));
                         scratch(layout,
                                 ops::linear_dynamic_grouped_conv_add_workspace_capacity_bytes(
@@ -716,8 +733,9 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                     matrix(layout, DType::BF16, DFlashConfig::selector_rank, mask_columns);
                     scratch(layout,
                             ops::linear_workspace_capacity_bytes(
-                                QType::BF16, DFlashConfig::selector_rank, DFlashConfig::hidden,
-                                ops::LinearPolicy::A16Only, mask_columns, mask_columns));
+                                QType::Q8_G32_FP16, DFlashConfig::selector_rank,
+                                DFlashConfig::hidden, ops::LinearPolicy::A16Only, mask_columns,
+                                mask_columns));
                     scratch(layout, ops::candidate_selector_path_workspace_capacity_bytes(
                                         drafts, drafts, batch, batch));
                     return finish(layout);

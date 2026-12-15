@@ -50,7 +50,7 @@ DFlashPersistentState& dflash_state(DFlashAppendContext& state) { return state.d
 template <class V>
 DFlashFeatureSink prefill_feature_sink_impl(PrefillContext& state,
                                             DFlashFeatureSink::PrefillConsumer consume_prefill) {
-    if constexpr (!V::supports_dflash) {
+    if constexpr (!V::supports_dflash && !V::supports_dflash2) {
         throw std::logic_error("DFlash feature capture is unavailable for this target");
     } else {
         require_dflash_state(state);
@@ -59,6 +59,7 @@ DFlashFeatureSink prefill_feature_sink_impl(PrefillContext& state,
             .features        = &dflash_state(state).prefill_features,
             .positions       = &dflash_state(state).prefill_positions,
             .layers          = std::span<const int>(Config::target_feature_layers),
+            .mixture         = state.execution.model.dflash2.has_value(),
             .consume_prefill = std::move(consume_prefill),
         };
     }
@@ -68,7 +69,7 @@ template <class V>
 DFlashFeatureSink batch_feature_sink_impl(DFlashBatchContext& state, const Tensor& lanes,
                                           const Tensor& valid_columns, std::int32_t width,
                                           std::int32_t batch_size) {
-    if constexpr (!V::supports_dflash) {
+    if constexpr (!V::supports_dflash && !V::supports_dflash2) {
         throw std::logic_error("DFlash feature capture is unavailable for this target");
     } else {
         using Config = typename V::DFlashConfig;
@@ -79,6 +80,7 @@ DFlashFeatureSink batch_feature_sink_impl(DFlashBatchContext& state, const Tenso
             .batch_width         = width,
             .batch_size          = batch_size,
             .layers              = std::span<const int>(Config::target_feature_layers),
+            .mixture             = state.execution.model.dflash2.has_value(),
         };
     }
 }
@@ -87,7 +89,7 @@ template <class V, class Context>
 void append_context_impl(Context& state, const Tensor& features, const Tensor& positions,
                          const Tensor& commit_counts, const Tensor& lanes, const Tensor& table_rows,
                          ops::KVCacheAppendPrefixExecutionEnvelope envelope) {
-    if constexpr (!V::supports_dflash) {
+    if constexpr (!V::supports_dflash && !V::supports_dflash2) {
         throw std::logic_error("DFlash context append is unavailable for this target");
     } else {
         using Config               = typename V::DFlashConfig;
@@ -163,16 +165,20 @@ void append_context_impl(Context& state, const Tensor& features, const Tensor& p
                     layer_roots.value.view({Config::head_dim, Config::kv_heads, layer_columns});
                 Tensor key_flat   = key_raw.view({Config::kv_size, layer_columns});
                 Tensor value_flat = value.view({Config::kv_size, layer_columns});
-                // The v1 draft's context projections are quantized and run as one pair; the
-                // DFlash2 draft's are BF16 and run as two registered dense projections.
-                if (weight.context_key.qtype == QType::BF16) {
+                // The v1 draft's context projections are the 1024-row adjacent parent views of
+                // one Q8 object and run as one paired launch. The DFlash2 draft's are 256-row
+                // slices of its fused q/k/v parent (or BF16), which are two dense projections.
+                const bool adjacent_pair = weight.context_key.qtype == QType::Q8_G32_FP16 &&
+                                           weight.context_key.n == 1024 &&
+                                           weight.context_value.n == 1024;
+                if (adjacent_pair) {
+                    ops::linear_pair(layer_context, weight.context_key, weight.context_value,
+                                     key_flat, value_flat, state.execution.device.execution_view());
+                } else {
                     ops::linear(layer_context, weight.context_key, key_flat,
                                 state.execution.device.execution_view());
                     ops::linear(layer_context, weight.context_value, value_flat,
                                 state.execution.device.execution_view());
-                } else {
-                    ops::linear_pair(layer_context, weight.context_key, weight.context_value,
-                                     key_flat, value_flat, state.execution.device.execution_view());
                 }
                 Tensor key =
                     layer_roots.key.view({Config::head_dim, Config::kv_heads, layer_columns});

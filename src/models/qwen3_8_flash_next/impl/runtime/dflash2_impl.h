@@ -92,8 +92,6 @@ void propose_dflash2_batch_impl(DFlashBatchContext& state,
 
         auto& work = state.execution.work;
         work.reset();
-        ;
-        ;
         ops::prepare_masked_block(anchors, frontiers, valid_columns, Config::mask_token, ids,
                                   positions, state.execution.device.stream());
         Tensor residual      = work.alloc(DType::BF16, {Config::hidden, width, batch_size});
@@ -132,7 +130,9 @@ void propose_dflash2_batch_impl(DFlashBatchContext& state,
                                   Config::rope_theta, state.execution.device.execution_view());
                 Tensor attention = work.alloc(
                     DType::BF16, {Config::head_dim, Config::query_heads, width, batch_size});
-                ops::sliding_window_attention(
+                // The published drafter is causal: a query column sees only its own and earlier
+                // query columns plus committed context within the window.
+                ops::causal_sliding_window_attention(
                     query, key, value, positions, valid_columns, state_destinations,
                     {Config::head_dim, Config::query_heads, Config::kv_heads},
                     Config::local_capacity, Config::attention_scale,

@@ -65,4 +65,40 @@ void sliding_window_attention(const Tensor& q, const Tensor& query_k, const Tens
     SlidingWindowAttentionExecutionEnvelope envelope, std::int32_t min_tokens,
     std::int32_t max_tokens, std::int32_t batch_size);
 
+/**
+ * Causal sliding-window grouped-query attention for the DFlash2 draft block.
+ *
+ * The registered profile is D=128, (Hq,Hkv)=(16,2), window/cyclic capacity 2048,
+ * scale=1/sqrt(128), T=1..16, B=1..8. Operand layouts, representations, the cyclic context, the
+ * aliasing requirements and the exact BF16 zero tail are the same as sliding_window_attention.
+ *
+ * For a live query at p_i = L + i (L = positions[0,b]), a populated context key at p_j is
+ * visible iff 0 <= p_i - p_j < window, and a temporary query key at column c is visible iff
+ * c <= i. Thus a query never sees a later query column, distance window-1 is included and
+ * distance window is excluded. Temporary V is read in BF16 (not narrowed to FP16) and the value
+ * product keeps BF16 precision; committed context V stays FP16.
+ *
+ * The split-KV route is the only route: a query block wider than one CTA tile is covered by
+ * several query tiles per KV head. The caller guarantees envelope.min_context <= L <=
+ * envelope.max_context, sequential nonnegative live positions, and that the selected lane
+ * contains the declared committed interval.
+ */
+void causal_sliding_window_attention(const Tensor& q, const Tensor& query_k, const Tensor& query_v,
+                                     const Tensor& positions, const Tensor& valid_columns,
+                                     const Tensor& state_slots, AttentionHeadGeometry geometry,
+                                     std::uint32_t window, float scale,
+                                     const CyclicKVCacheLayerView& context,
+                                     SlidingWindowAttentionExecutionEnvelope envelope,
+                                     MemoryArena& workspace, Tensor& out,
+                                     CudaExecutionView execution);
+
+/**
+ * Return transient capacity for every T in the inclusive optimized interval at the exact batch
+ * size. Geometry, window, and execution envelope are fixed profile inputs; invalid inputs throw.
+ */
+[[nodiscard]] std::size_t causal_sliding_window_attention_workspace_capacity_bytes(
+    AttentionHeadGeometry geometry, std::uint32_t window,
+    SlidingWindowAttentionExecutionEnvelope envelope, std::int32_t min_tokens,
+    std::int32_t max_tokens, std::int32_t batch_size);
+
 } // namespace ninfer::ops

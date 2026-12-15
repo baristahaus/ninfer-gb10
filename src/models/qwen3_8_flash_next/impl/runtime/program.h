@@ -1277,9 +1277,17 @@ public:
     // Engine-side constrained-decoding staging: `words` is one packed vocabulary mask for the
     // lane's next sampled token. Uploads on the device stream; the device address never changes.
     void stage_grammar_mask(std::uint32_t lane, std::span<const std::uint32_t> words);
+    // Per-verify-column form: `words` holds `columns` packed masks (column zero first) for the
+    // lane's speculative round. Columns beyond the staged set admit nothing.
+    void stage_grammar_masks(std::uint32_t lane, std::span<const std::uint32_t> words);
 
     [[nodiscard]] std::size_t grammar_mask_stride() const noexcept {
         return static_cast<std::size_t>((TextConfig::token_domain + 31) / 32);
+    }
+
+    // Verify columns carried by one lane's mask slab: the round width.
+    [[nodiscard]] std::size_t grammar_mask_columns() const noexcept {
+        return static_cast<std::size_t>(draft_window) + 1;
     }
 
 private:

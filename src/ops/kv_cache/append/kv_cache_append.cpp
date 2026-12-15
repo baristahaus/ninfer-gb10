@@ -13,6 +13,7 @@ namespace {
 
 constexpr std::int32_t kHeadDim       = 128;
 constexpr std::int32_t kKVHeads       = 8;
+constexpr std::int32_t kDraftKVHeads  = 2;
 constexpr std::int32_t kFullHeadDim   = 256;
 constexpr const char* kAppendOp       = "kv_cache_append";
 constexpr const char* kPrefixAppendOp = "kv_cache_append_prefix";
@@ -161,25 +162,27 @@ void validate_paged_cache(const PagedKVBatchLayerView& cache,
 void validate_cyclic_cache(const CyclicKVCacheLayerView& cache,
                            KVCacheAppendPrefixExecutionEnvelope envelope, Device device) {
     const bool registered_capacity = cache.capacity == 2048 || cache.capacity == 4096;
-    if (cache.num_kv_heads != kKVHeads || cache.head_dim != kHeadDim || !registered_capacity ||
+    if ((cache.num_kv_heads != kKVHeads && cache.num_kv_heads != kDraftKVHeads) ||
+        cache.head_dim != kHeadDim || !registered_capacity ||
         cache.padded_capacity < cache.capacity ||
         cache.padded_capacity >
             static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) ||
         envelope.max_count > cache.capacity) {
         throw std::invalid_argument("kv_cache_append_prefix: invalid cyclic cache");
     }
-    const auto padded = static_cast<std::int32_t>(cache.padded_capacity);
+    const auto padded  = static_cast<std::int32_t>(cache.padded_capacity);
+    const auto kv_heads = static_cast<std::int32_t>(cache.num_kv_heads);
     if (cache.k.dtype != DType::BF16 || cache.v.dtype != DType::FP16 || cache.k.ne[0] != kHeadDim ||
-        cache.k.ne[1] != padded || cache.k.ne[2] != kKVHeads || cache.v.ne[0] != kHeadDim ||
-        cache.v.ne[1] != padded || cache.v.ne[2] != kKVHeads || cache.v.ne[3] != cache.slot_count ||
+        cache.k.ne[1] != padded || cache.k.ne[2] != kv_heads || cache.v.ne[0] != kHeadDim ||
+        cache.v.ne[1] != padded || cache.v.ne[2] != kv_heads || cache.v.ne[3] != cache.slot_count ||
         cache.slot_count <= 0 || cache.k.ne[3] != cache.slot_count) {
         throw std::invalid_argument("kv_cache_append_prefix: invalid cyclic cache tensors");
     }
     common::operand::slotted_tensor(cache.k, DType::BF16,
-                                    {kHeadDim, padded, kKVHeads, cache.slot_count}, 3, 16,
+                                    {kHeadDim, padded, kv_heads, cache.slot_count}, 3, 16,
                                     kPrefixAppendOp, "cache K", device);
     common::operand::slotted_tensor(cache.v, DType::FP16,
-                                    {kHeadDim, padded, kKVHeads, cache.slot_count}, 3, 16,
+                                    {kHeadDim, padded, kv_heads, cache.slot_count}, 3, 16,
                                     kPrefixAppendOp, "cache V", device);
 }
 
@@ -240,8 +243,10 @@ void kv_cache_append_prefix(const Tensor& k, const Tensor& v, const Tensor& posi
                             KVCacheAppendPrefixExecutionEnvelope envelope,
                             CyclicKVCacheLayerView cache, CudaExecutionView execution) {
     const auto stream = execution.stream();
+    // The text cache is 8-head; the DFlash2 draft's local ring is 2-head.
+    const std::int32_t kv_heads = k.ne[1] == kDraftKVHeads ? kDraftKVHeads : kKVHeads;
     validate_inputs(k, v, positions, counts, state_slots, envelope, execution.device(), kHeadDim,
-                    kKVHeads);
+                    kv_heads);
     validate_cyclic_cache(cache, envelope, execution.device());
     detail::kv_cache_append_prefix_dispatch(k, v, positions, counts, state_slots, cache, envelope,
                                             stream);

@@ -13,11 +13,11 @@
 namespace ninfer::ops {
 namespace {
 
-template <bool Pair>
+template <bool Pair, int QueryHeads, int KVHeads>
 void launch_fixed(const Tensor& positions, const Tensor* q_norm_weight, const Tensor& k_norm_weight,
                   Tensor* q, Tensor& k, float theta, std::int32_t tokens, cudaStream_t stream) {
-    const dim3 grid(tokens, Pair ? 5 : 1);
-    detail::rmsnorm_rope_d128_kernel<Pair><<<grid, 256, 0, stream>>>(
+    const dim3 grid(tokens, Pair ? QueryHeads / 8 + 1 : 1);
+    detail::rmsnorm_rope_d128_kernel<Pair, QueryHeads, KVHeads><<<grid, 256, 0, stream>>>(
         static_cast<const std::int32_t*>(positions.data), theta,
         q_norm_weight == nullptr ? nullptr : static_cast<const __nv_bfloat16*>(q_norm_weight->data),
         static_cast<const __nv_bfloat16*>(k_norm_weight.data),
@@ -28,6 +28,8 @@ void launch_fixed(const Tensor& positions, const Tensor* q_norm_weight, const Te
 constexpr std::int32_t kHeadDim       = 128;
 constexpr std::int32_t kQueryHeads    = 32;
 constexpr std::int32_t kKeyHeads      = 8;
+constexpr std::int32_t kDraftQueryHeads = 16;
+constexpr std::int32_t kDraftKeyHeads   = 2;
 constexpr std::int32_t kMaximumBatch  = 8;
 constexpr std::int32_t kMaximumSingle = 2048;
 
@@ -85,16 +87,29 @@ void rmsnorm_rope(const Tensor& positions, const Tensor& q_norm_weight, const Te
     if (batch < 1 || batch > kMaximumBatch) {
         throw std::invalid_argument("rmsnorm_rope: pair B must be 1..8");
     }
-    require_tensor(q, DType::BF16, {kHeadDim, kQueryHeads, width, batch}, "q", execution.device());
-    require_tensor(k, DType::BF16, {kHeadDim, kKeyHeads, width, batch}, "k", execution.device());
+    require_tensor(positions, DType::I32, {width, batch, 1, 1}, "positions", execution.device());
     require_tensor(q_norm_weight, DType::BF16, {kHeadDim, 1, 1, 1}, "q norm weight",
                    execution.device());
     require_tensor(k_norm_weight, DType::BF16, {kHeadDim, 1, 1, 1}, "k norm weight",
                    execution.device());
-    require_tensor(positions, DType::I32, {width, batch, 1, 1}, "positions", execution.device());
+    // Two registered pair profiles: the text 32/8 and the DFlash2 draft's 16/2.
+    const std::int32_t query_heads = q.ne[1];
+    const std::int32_t key_heads   = k.ne[1];
+    const bool text_profile = query_heads == kQueryHeads && key_heads == kKeyHeads;
+    const bool draft_profile = query_heads == kDraftQueryHeads && key_heads == kDraftKeyHeads;
+    if (!text_profile && !draft_profile) {
+        throw std::invalid_argument("rmsnorm_rope: pair must be 32/8 or 16/2 heads");
+    }
+    require_tensor(q, DType::BF16, {kHeadDim, query_heads, width, batch}, "q", execution.device());
+    require_tensor(k, DType::BF16, {kHeadDim, key_heads, width, batch}, "k", execution.device());
     require_pair_nonoverlap(positions, q_norm_weight, k_norm_weight, q, k);
-    launch_fixed<true>(positions, &q_norm_weight, k_norm_weight, &q, k, theta, width * batch,
-                       stream);
+    if (text_profile) {
+        launch_fixed<true, kQueryHeads, kKeyHeads>(positions, &q_norm_weight, k_norm_weight, &q, k,
+                                                  theta, width * batch, stream);
+    } else {
+        launch_fixed<true, kDraftQueryHeads, kDraftKeyHeads>(
+            positions, &q_norm_weight, k_norm_weight, &q, k, theta, width * batch, stream);
+    }
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -111,7 +126,8 @@ void rmsnorm_rope(const Tensor& positions, const Tensor& norm_weight, Tensor& x,
                    execution.device());
     require_tensor(positions, DType::I32, {tokens, 1, 1, 1}, "positions", execution.device());
     require_single_nonoverlap(positions, norm_weight, x);
-    launch_fixed<false>(positions, nullptr, norm_weight, nullptr, x, theta, tokens, stream);
+    launch_fixed<false, kQueryHeads, kKeyHeads>(positions, nullptr, norm_weight, nullptr, x, theta,
+                                                tokens, stream);
     CUDA_CHECK(cudaGetLastError());
 }
 

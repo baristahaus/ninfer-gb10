@@ -642,6 +642,13 @@ ParsedOptions parse(int argc, char** argv, EntryPoint entry,
     if (engine.kv_capacity.mode == KvCapacityMode::Explicit &&
         engine.kv_capacity.explicit_tokens < engine.max_context)
         fail(Field::KvCapacity, "must be at least engine.max_context");
+    if (engine.speculative.backend == SpeculativeBackend::DFlash2 &&
+        engine.speculative.draft_tokens == 0) {
+        // The DFlash2 round's default width: the Stage-0 per-position acceptance keeps positions
+        // 5-7 useful, and 5 is the cost-optimal width on the measured block profile. An explicit
+        // --draft-tokens overrides it.
+        engine.speculative.draft_tokens = 5;
+    }
     try {
         validate_speculative_cli_options(engine.speculative);
     } catch (const std::invalid_argument& error) {

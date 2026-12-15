@@ -28,6 +28,9 @@ target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/shapes/n5120_k3072.cu"
   "${CMAKE_CURRENT_LIST_DIR}/shapes/n5120_k8704.cu"
   "${CMAKE_CURRENT_LIST_DIR}/shapes/n17408_k5120.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/shapes/n2048_k10240.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/shapes/n2560_k2048.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/shapes/n256_k2048.cpp"
 )
 
 include("${CMAKE_CURRENT_LIST_DIR}/${NINFER_TARGET}/sources.cmake")

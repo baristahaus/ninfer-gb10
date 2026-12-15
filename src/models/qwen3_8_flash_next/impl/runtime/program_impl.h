@@ -1156,9 +1156,11 @@ ProgramImplCore::ProgramImplCore(const LoadedModelData& model_in, const Sequence
     sampling_config = plan.persistent.sampling_config.bind(backing);
     grammar_masks   = plan.persistent.grammar_masks.bind(backing);
     {
-        // Allocate pinned staging for engine-side mask uploads (one packed mask per lane).
+        // Allocate pinned staging for engine-side mask uploads (one packed mask per verify
+        // column per lane).
         const std::size_t words = static_cast<std::size_t>((TextConfig::token_domain + 31) / 32);
-        grammar_host.emplace(words * sizeof(std::uint32_t) * max_concurrency);
+        grammar_host.emplace(words * sizeof(std::uint32_t) * grammar_mask_columns() *
+                             max_concurrency);
         grammar_host_words = static_cast<std::uint32_t*>(grammar_host->data());
         // Every vocabulary token is admitted until the engine stages a request mask.
         CUDA_CHECK(
@@ -11956,17 +11958,30 @@ void ProgramImplCore::install_sampling(SequenceState& sequence, RequestControl& 
 }
 
 void ProgramImplCore::stage_grammar_mask(std::uint32_t lane, std::span<const std::uint32_t> words) {
+    stage_grammar_masks(lane, words);
+}
+
+void ProgramImplCore::stage_grammar_masks(std::uint32_t lane,
+                                          std::span<const std::uint32_t> words) {
     if (lane >= max_concurrency || grammar_host_words == nullptr) {
         throw std::invalid_argument("grammar mask staging lane is invalid");
     }
-    const std::size_t stride = grammar_mask_stride();
-    if (words.size() != stride) {
+    const std::size_t stride  = grammar_mask_stride();
+    const std::size_t columns = grammar_mask_columns();
+    if (words.empty() || words.size() % stride != 0 || words.size() / stride > columns) {
         throw std::invalid_argument("grammar mask has the wrong word count");
     }
-    std::memcpy(grammar_host_words + std::size_t{lane} * stride, words.data(), words.size_bytes());
+    // Column zero always holds the mask for the next committed token; any further columns are
+    // the verify columns of a speculative round.
+    const std::size_t slab = stride * columns;
+    std::uint32_t* host    = grammar_host_words + std::size_t{lane} * slab;
+    std::memcpy(host, words.data(), words.size_bytes());
+    // Unstaged columns admit nothing: a column whose mask was never computed must not license a
+    // token.
+    if (words.size() < slab) { std::memset(host + words.size(), 0, (slab - words.size()) * 4); }
     CUDA_CHECK(cudaMemcpyAsync(grammar_masks.slice(1, static_cast<std::int32_t>(lane), 1).data,
-                               grammar_host_words + std::size_t{lane} * stride, words.size_bytes(),
-                               cudaMemcpyHostToDevice, device.stream()));
+                               host, slab * sizeof(std::uint32_t), cudaMemcpyHostToDevice,
+                               device.stream()));
     grammar_lane_constrained[lane] = true;
 }
 
@@ -13165,8 +13180,13 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
         const std::uint32_t max_by_budget = budgets[row].generated_tokens_remaining > 1
                                                 ? budgets[row].generated_tokens_remaining - 1U
                                                 : 0U;
+        // A constrained row runs at extent zero: the round's mask channel is column zero's, so
+        // the committed token is the target's masked choice, exactly as non-spec decoding.
         const std::uint32_t extent =
-            std::min({draft_window, max_by_budget, capacity - sequence.execution_frontier - 1U});
+            grammar_lane_constrained[lanes[row]]
+                ? 0U
+                : std::min({draft_window, max_by_budget,
+                            capacity - sequence.execution_frontier - 1U});
         maximum_frontier = std::max(maximum_frontier, sequence.execution_frontier);
         maximum_target_tokens =
             std::max(maximum_target_tokens, sequence.execution_frontier + extent + 1U);
@@ -13201,7 +13221,9 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
                                                     ? budgets[row].generated_tokens_remaining - 1U
                                                     : 0U;
             const std::uint32_t extent =
-                std::min({draft_window, max_by_budget, capacity - frontier - 1U});
+                grammar_lane_constrained[lanes[row]]
+                    ? 0U
+                    : std::min({draft_window, max_by_budget, capacity - frontier - 1U});
             dflash_host_ingress->anchors[row] = sequence.ledger.back();
             dflash_host_ingress->execution_frontiers[row] =
                 checked_i32(frontier, "DFlash batch frontier");

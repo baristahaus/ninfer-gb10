@@ -2,6 +2,11 @@ ninfer_add_op_test(ninfer_sliding_window_attention_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/sliding_window_attention.cpp"
   LIBRARIES ninfer_ops)
 
+# The causal (16,2) draft-block profile: the same cyclic context with causal visibility.
+ninfer_add_op_test(ninfer_causal_sliding_window_attention_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/causal_sliding_window_attention.cpp"
+  LIBRARIES ninfer_ops)
+
 ninfer_add_op_test(ninfer_softmax_attention_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/main.cpp"
           "${CMAKE_CURRENT_LIST_DIR}/causal/cache.cpp"

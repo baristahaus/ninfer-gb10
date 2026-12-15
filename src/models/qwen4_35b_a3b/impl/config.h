@@ -104,6 +104,11 @@ struct DFlashConfig {
     static constexpr float rms_epsilon                        = 1.0e-6F;
     static constexpr float rope_theta                         = 1.0e7F;
     static constexpr float attention_scale                    = 1.0F / 11.3137085F; // 1/sqrt(128)
+    // The artifact declares the reference's tap ids {19,23,27,31,35} (DFlash2Config below). The
+    // reference copies the hc_mix output at layer i, i.e. the mixture feeding layer i; this
+    // runtime's tap fires at the end of layer `layer-1` and copies the mixture feeding `layer`,
+    // so the same five tensors are `id - 1`. The 2026-11-02 A/B found the two conventions
+    // equivalent in effect; Stage 2 measures A on both and ships the winner.
     static constexpr std::array<int, 5> target_feature_layers = {19, 23, 27, 31, 35};
     static constexpr int selector_rank                        = 256;
     static constexpr int selector_top_k                       = 16;

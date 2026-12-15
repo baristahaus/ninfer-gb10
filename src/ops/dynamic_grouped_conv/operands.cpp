@@ -110,9 +110,10 @@ void validate_interval(int min_width, int max_width, int min_batch, int max_batc
 }
 
 void validate_input_rows(int input_rows) {
-    if (input_rows != 4096 && input_rows != 7680 && input_rows != 17408)
+    if (input_rows != 4096 && input_rows != 7680 && input_rows != 17408 && input_rows != 2048 &&
+        input_rows != 6144)
         throw std::invalid_argument(
-            "linear dynamic grouped conv add: C must be 4096, 7680 or 17408");
+            "linear dynamic grouped conv add: C must be 2048, 4096, 6144, 7680 or 17408");
 }
 
 void validate_prepare(const Tensor& residual, const Tensor& norm_weight, float eps,

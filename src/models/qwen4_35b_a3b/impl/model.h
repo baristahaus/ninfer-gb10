@@ -91,9 +91,9 @@ struct MtpWeights {
 };
 
 using EmptyDFlashWeights = qwen3_8_flash_next::DFlashWeights<0>;
-// The 35B has no DFlash2 companion; the zero-layer instantiation keeps the shared runtime
-// source instantiable while the optional view stays unset.
-using DFlash2Weights = qwen3_8_flash_next::DFlash2Weights<0>;
+// The 35B's published DFlash2 companion has five sliding-attention layers; the optional
+// view is unset for an artifact that does not carry the component.
+using DFlash2Weights = qwen3_8_flash_next::DFlash2Weights<5>;
 
 struct OptimizedProposalWeights {
     Weight head;
@@ -142,6 +142,10 @@ public:
     // shared-expert banks quantized from the artifact's BF16 shared expert, one entry per
     // MoE layer in model order.
     std::vector<DeviceBuffer> moe_storage;
+    // The DFlash2 selector codebooks are stored Q8 row-split in the artifact and decoded to
+    // the selector op's BF16 form once at load; Stage 2's Q8 selector port can consume the
+    // stored form directly and drop this buffer.
+    std::vector<DeviceBuffer> dflash2_storage;
     qwen3_8_flash_next::FrontendResources frontend;
     RuntimeModelView runtime;
 };

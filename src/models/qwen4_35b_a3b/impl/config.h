@@ -82,18 +82,17 @@ struct VisionConfig : qwen3_8_flash_next::VisionBackboneConfig {
     static constexpr int output_hidden = TextConfig::hidden;
 };
 
-// TODO(binding): the 35B masked-draft companions (DFlash / DFlash2) do not exist yet.
-// `supported` is false and the runtime's `if constexpr (!supports_dflash)` guards keep
-// every consumer out; the field set mirrors the 125B companion's shape so the shared
-// runtime source instantiates. The values below are hidden-2048 placeholders pending a
-// real 35B companion checkpoint.
+// The 35B's masked-draft companion is the published RadixArk DFlash2 checkpoint: five
+// sliding-attention layers at hidden 2048, 16/2 heads of 128, rope theta 1e7, two-tap
+// dynamic convolutions, and a candidate selector over the target's completed layers
+// 19/23/27/31/35 (the official's zero-based ids, all full-attention layers).
 struct DFlashConfig {
-    static constexpr bool supported                           = false;
+    static constexpr bool supported                           = true;
     static constexpr int layers                               = 5;
     static constexpr int local_layers                         = 5;
     static constexpr int local_capacity                       = 2048;
-    static constexpr int query_heads                          = 32;
-    static constexpr int kv_heads                             = 8;
+    static constexpr int query_heads                          = 16;
+    static constexpr int kv_heads                             = 2;
     static constexpr int head_dim                             = 128;
     static constexpr int hidden                               = 2048;
     static constexpr int intermediate                         = 6144;
@@ -103,22 +102,20 @@ struct DFlashConfig {
     static constexpr int feature_rows                         = 5 * hidden;
     static constexpr int mask_token                           = 248077;
     static constexpr float rms_epsilon                        = 1.0e-6F;
-    static constexpr float rope_theta                         = 1.0e4F;
+    static constexpr float rope_theta                         = 1.0e7F;
     static constexpr float attention_scale                    = 1.0F / 11.3137085F; // 1/sqrt(128)
-    static constexpr std::array<int, 5> target_feature_layers = {4, 12, 20, 28, 36};
+    static constexpr std::array<int, 5> target_feature_layers = {19, 23, 27, 31, 35};
     static constexpr int selector_rank                        = 256;
     static constexpr int selector_top_k                       = 16;
 };
 
-// TODO(binding): see DFlashConfig. Placeholder geometry; never bound by the 35B load
-// plan (plan_artifact refuses a dflash2 feature request).
 struct DFlash2Config {
     static constexpr bool supported            = DFlashConfig::supported;
     static constexpr int layers                = 5;
     static constexpr int hidden                = 2048;
     static constexpr int intermediate          = 6144;
-    static constexpr int query_heads           = 32;
-    static constexpr int kv_heads              = 8;
+    static constexpr int query_heads           = 16;
+    static constexpr int kv_heads              = 2;
     static constexpr int head_dim              = 128;
     static constexpr int query_size            = query_heads * head_dim;
     static constexpr int kv_size               = kv_heads * head_dim;
@@ -131,8 +128,8 @@ struct DFlash2Config {
     static constexpr int mask_token_id         = 248077;
     static constexpr std::size_t target_layers = 5;
     static constexpr int feature_projection_cols                     = target_layers * hidden;
-    static constexpr std::array<int, target_layers> target_layer_ids = {4, 12, 20, 28, 36};
-    static constexpr float rope_theta                                = 1.0e4F;
+    static constexpr std::array<int, target_layers> target_layer_ids = {19, 23, 27, 31, 35};
+    static constexpr float rope_theta                                = 1.0e7F;
 };
 
 inline constexpr float kAttentionScale                    = 0.0625F; // 1/sqrt(256)
@@ -140,7 +137,7 @@ inline constexpr float kGdnScale                          = 0.08838834764831845F
 inline constexpr std::uint32_t kPrefillChunkAlignment     = 128;
 inline constexpr std::uint32_t kMaximumMtpDraftTokens     = 3;
 inline constexpr std::uint32_t kMaximumDFlashDraftTokens  = 0;
-inline constexpr std::uint32_t kMaximumDFlash2DraftTokens = 0;
+inline constexpr std::uint32_t kMaximumDFlash2DraftTokens = DFlash2Config::block_size - 1;
 inline constexpr std::uint32_t kNativeContext             = 1048576;
 
 } // namespace ninfer::models::qwen4_35b_a3b::detail

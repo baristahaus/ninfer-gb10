@@ -74,7 +74,7 @@ void propose_dflash2_batch_impl(DFlashBatchContext& state,
                                 qwen3_8_flash_next::DFlashDecodeState& frame,
                                 std::int32_t batch_size, std::uint32_t k,
                                 DFlashEnvelopes envelopes) {
-    if constexpr (!V::supports_dflash) {
+    if constexpr (!V::supports_dflash2) {
         throw std::logic_error("DFlash2 proposal is unavailable for this target");
     } else {
         using Config               = typename V::DFlashConfig;

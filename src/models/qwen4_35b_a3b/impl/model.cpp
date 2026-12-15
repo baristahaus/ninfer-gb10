@@ -15,6 +15,9 @@
 #include <string>
 #include <vector>
 
+#include <cuda_bf16.h>
+#include <cuda_fp16.h>
+
 namespace ninfer::models::qwen4_35b_a3b {
 namespace {
 
@@ -209,6 +212,49 @@ Weight quantized_bank_weight(std::vector<DeviceBuffer>& storage, const Device& d
     out.scale_nb[1]           = static_cast<std::int64_t>(groups_per_row) * 2;
     out.scale_nb[2] = out.scale_nb[3] = out.scale_nb[1] * static_cast<std::int64_t>(rows);
     return out;
+}
+
+// The published recipe stores the two 248320x256 selector codebooks as Q8 row-split; the
+// candidate-selector op consumes BF16. Decode them once at load into a load-owned BF16
+// buffer. The artifact's object is vocabulary-major (rank fastest); the op declares the
+// transposed logical shape and indexes the same storage.
+Tensor codebook_bf16(const artifact::MaterializedArtifact& artifact,
+                     const artifact::ParameterReference& handle,
+                     std::vector<DeviceBuffer>& storage) {
+    const auto view    = artifact::bind_view(handle, artifact);
+    const auto& parent = *view.parts.front().parent;
+    const auto& g      = parent.geometry;
+    if (g.format != QType::Q8_G32_FP16 || g.layout != QuantLayout::RowSplit ||
+        g.shape.size() != 2 || g.group_size != 32 || view.parts.size() != 1) {
+        throw std::logic_error("Qwen4-35B DFlash2 codebook is not a Q8 row-split matrix");
+    }
+    const std::uint64_t rows    = g.shape[0];
+    const std::uint64_t columns = g.shape[1];
+    std::vector<std::byte> payload(g.bytes);
+    CUDA_CHECK(cudaMemcpy(payload.data(), parent.data, g.bytes, cudaMemcpyDeviceToHost));
+    const auto* codes  = payload.data();
+    const auto* scales = payload.data() + g.scale_offset;
+    std::vector<std::uint16_t> words(rows * columns);
+    const std::uint64_t groups = columns / 32;
+    for (std::uint64_t row = 0; row < rows; ++row) {
+        const auto* row_codes  = codes + row * columns;
+        const auto* row_scales = scales + row / g.scale_block_rows * g.scale_row_bytes;
+        auto* out              = words.data() + row * columns;
+        for (std::uint64_t group = 0; group < groups; ++group) {
+            const float scale =
+                __half2float(*reinterpret_cast<const __half*>(row_scales + group * 2));
+            for (std::uint64_t i = 0; i < 32; ++i) {
+                const float value =
+                    static_cast<float>(static_cast<std::int8_t>(row_codes[group * 32 + i])) * scale;
+                out[group * 32 + i] = std::bit_cast<std::uint16_t>(__float2bfloat16_rn(value));
+            }
+        }
+    }
+    auto& buffer = storage.emplace_back();
+    buffer       = DeviceBuffer(parent.device, words.size() * sizeof(std::uint16_t));
+    buffer.copy_from_host(words.data(), words.size() * sizeof(std::uint16_t));
+    return Tensor(static_cast<std::byte*>(buffer.data()), parent.device, DType::BF16,
+                  {static_cast<std::int32_t>(columns), static_cast<std::int32_t>(rows)});
 }
 
 // The host words of one bound BF16 matrix, read back through a device staging buffer.
@@ -493,9 +539,42 @@ LoadedModelData::LoadedModelData(BindingPlan plan, artifact::MaterializedArtifac
         };
     }
     if (plan.features.dflash2()) {
-        // Unreachable: plan_artifact refuses the dflash2 feature (no 35B companion exists),
-        // and detail::DFlash2Config stays a placeholder.
-        throw std::logic_error("Qwen4-35B has no DFlash2 companion");
+        const DFlash2Plan& source = plan.dflash2;
+        auto& draft               = runtime.dflash2.emplace();
+        draft.feature_projection  = bf16(backing, source.feature_projection, 2048, 10240);
+        draft.context_norm        = tensor(backing, source.context_norm, {2048});
+        draft.final_norm          = tensor(backing, source.final_norm, {2048});
+        for (int layer = 0; layer < detail::DFlash2Config::layers; ++layer) {
+            const DFlash2Plan::Layer& from = source.layers[layer];
+            auto& to                       = draft.layers[layer];
+            to.input_norm                  = tensor(backing, from.input_norm, {2048});
+            to.post_attention_norm         = tensor(backing, from.post_attention_norm, {2048});
+            to.query_key_value             = bf16(backing, from.query_key_value, 2560, 2048);
+            to.context_key                 = bf16(backing, from.context_key, 256, 2048);
+            to.context_value               = bf16(backing, from.context_value, 256, 2048);
+            to.query_norm                  = tensor(backing, from.query_norm, {128});
+            to.key_norm                    = tensor(backing, from.key_norm, {128});
+            to.output                      = bf16(backing, from.output, 2048, 2048);
+            // The artifact stores the conv base kernel with the hidden axis fastest; the
+            // convolution ops declare that axis first.
+            to.attention_conv_base_kernel =
+                tensor(backing, from.attention_conv_base_kernel, {2048, 2, 2});
+            to.attention_conv_kernel_projection =
+                bf16(backing, from.attention_conv_kernel_projection, 512, 2048);
+            to.mlp_conv_base_kernel = tensor(backing, from.mlp_conv_base_kernel, {2048, 2, 2});
+            to.mlp_conv_kernel_projection =
+                bf16(backing, from.mlp_conv_kernel_projection, 512, 2048);
+            to.mlp_gate_up = bf16(backing, from.mlp_gate_up, 12288, 2048);
+            to.mlp_down    = bf16(backing, from.mlp_down, 2048, 6144);
+        }
+        draft.selector_hidden_projection =
+            bf16(backing, source.selector_hidden_projection, 256, 2048);
+        // The artifact stores each codebook vocabulary-major with the selector rank fastest; the
+        // selector op declares that rank axis first.
+        draft.selector_predecessor_codebook =
+            codebook_bf16(backing, source.selector_predecessor_codebook, dflash2_storage);
+        draft.selector_successor_codebook =
+            codebook_bf16(backing, source.selector_successor_codebook, dflash2_storage);
     }
     if (plan.features.vision) { runtime.vision = vision(plan.vision, backing); }
     if (ple_nf4_table) {

@@ -111,7 +111,6 @@ void launch_sliding_window_attention(const Tensor& q, const Tensor& query_k, con
     });
 }
 
-
 void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query_k,
                                             const Tensor& query_v, const Tensor& positions,
                                             const Tensor& valid_columns, const Tensor& state_slots,
@@ -125,9 +124,9 @@ void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query
         throw std::invalid_argument("causal_sliding_window_attention: inconsistent plan");
     dispatch_tokens(plan.tokens, [&]<int Tokens, int>() {
         const auto partial = [&]<int KeyBlock>() {
-            constexpr int KVHeads = 2;
-            constexpr int Group   = 8;
-            constexpr int Warps   = std::min((Tokens + 1) / 2, KeyBlock / 8);
+            constexpr int KVHeads    = 2;
+            constexpr int Group      = 8;
+            constexpr int Warps      = std::min((Tokens + 1) / 2, KeyBlock / 8);
             constexpr int QueryTiles = (Tokens * Group + Warps * 16 - 1) / (Warps * 16);
             constexpr std::size_t SmemBytes =
                 2u * KeyBlock * kContextQueryHeadDim * sizeof(__nv_bfloat16);

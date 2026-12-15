@@ -125,12 +125,12 @@ void add_rmsnorm_pack_tail_cases(ninfer::test::OpSuite& suite) {
     // The DFlash2 draft's hidden (2048) and the 125B draft's (2560) rows.
     for (int width : {2, 5, 8, 16})
         for (int batch : {1, 8})
-            suite.add("rmsnorm_pack_tail/d2048/w" + std::to_string(width) + "/b" +
-                          std::to_string(batch),
-                      [=] { return run_case(width, batch, 1800U + width * 8 + batch, false, 2048); },
-                      {{"execution", "eager"}});
+            suite.add(
+                "rmsnorm_pack_tail/d2048/w" + std::to_string(width) + "/b" + std::to_string(batch),
+                [=] { return run_case(width, batch, 1800U + width * 8 + batch, false, 2048); },
+                {{"execution", "eager"}});
     suite.add("rmsnorm_pack_tail/d2048/graph/w6/b2",
               [] { return run_case(6, 2, 1806U, true, 2048); }, {{"execution", "graph"}});
-    suite.add("rmsnorm_pack_tail/d2560/w6/b2",
-              [] { return run_case(6, 2, 1816U, false, 2560); }, {{"execution", "eager"}});
+    suite.add("rmsnorm_pack_tail/d2560/w6/b2", [] { return run_case(6, 2, 1816U, false, 2560); },
+              {{"execution", "eager"}});
 }

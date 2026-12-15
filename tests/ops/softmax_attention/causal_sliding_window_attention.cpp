@@ -65,9 +65,8 @@ struct Cache {
     }
 
     Cache(int w, bool edge = false)
-        : window(w), padded(w + 8),
-          k(static_cast<std::size_t>(D) * padded * Hkv * Lanes), v(k.size()),
-          device_k(k.size() * 2), device_v(v.size() * 2) {
+        : window(w), padded(w + 8), k(static_cast<std::size_t>(D) * padded * Hkv * Lanes),
+          v(k.size()), device_k(k.size() * 2), device_v(v.size() * 2) {
         if (!edge) {
             fill_uniform(k, 401U + w, -0.4f, 0.4f);
             fill_uniform(v, 503U + w, -0.8f, 0.8f);
@@ -199,8 +198,8 @@ int run_case(Cache& cache, int width, int batch, int base_context, int envelope_
     for (int b = 0; b < batch; ++b) {
         lengths[b] = base_context < 0 ? small_lengths[(b + width) % 8]
                                       : (batch == 1 || b % 3 == 0 ? base_context
-                                         : b % 3 == 1 ? std::max(0, base_context - 63)
-                                                      : std::min(128, base_context));
+                                         : b % 3 == 1             ? std::max(0, base_context - 63)
+                                                                  : std::min(128, base_context));
         valid[b]   = prefix == Prefix::Zero   ? 0
                      : prefix == Prefix::Full ? width
                      : b % 4 == 0             ? width
@@ -226,8 +225,8 @@ int run_case(Cache& cache, int width, int batch, int base_context, int envelope_
     auto context = cache.view();
     DeviceContext device;
     const auto launch = [&] {
-        ops::causal_sliding_window_attention(tq, tk, tv, tp, tvalid, tlane, Geometry,
-                                             cache.window, Scale, context, envelope, workspace, to,
+        ops::causal_sliding_window_attention(tq, tk, tv, tp, tvalid, tlane, Geometry, cache.window,
+                                             Scale, context, envelope, workspace, to,
                                              device.execution_view());
     };
     DecodeGraphDefinition definition;
@@ -333,8 +332,8 @@ int main(int argc, char** argv) {
     };
 
     std::map<int, std::vector<Case>> groups;
-    const auto add = [&](int window, int width, int batch, int context, int envelope,
-                         Prefix prefix, bool graph) {
+    const auto add = [&](int window, int width, int batch, int context, int envelope, Prefix prefix,
+                         bool graph) {
         auto& cases = groups[window];
         const Case c{width, batch, context, envelope, prefix, graph};
         if (std::find(cases.begin(), cases.end(), c) == cases.end()) cases.push_back(c);
@@ -392,8 +391,9 @@ int main(int argc, char** argv) {
             for (auto [lo, hi] : {std::pair{1, 8}, {2, 4}, {5, 6}}) {
                 std::size_t peak = 0;
                 for (int width = lo; width <= hi; ++width)
-                    peak = std::max(peak, ops::causal_sliding_window_attention_workspace_capacity_bytes(
-                                              Geometry, 2048, envelope, width, width, batch));
+                    peak = std::max(peak,
+                                    ops::causal_sliding_window_attention_workspace_capacity_bytes(
+                                        Geometry, 2048, envelope, width, width, batch));
                 failures += peak != ops::causal_sliding_window_attention_workspace_capacity_bytes(
                                         Geometry, 2048, envelope, lo, hi, batch);
             }

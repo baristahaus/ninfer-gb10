@@ -170,8 +170,8 @@ __launch_bounds__(WarpsPerBlock * 32, 2) __global__
         const std::int32_t* __restrict__ valid_columns, int window_mask, int max_context,
         int split_capacity, __nv_bfloat16* __restrict__ out) {
     static_assert(WarpsPerBlock >= 1 && WarpsPerBlock <= 8);
-    constexpr int KVHeads = 2;
-    constexpr int Group   = 8;
+    constexpr int KVHeads   = 2;
+    constexpr int Group     = 8;
     constexpr unsigned Mask = 0xffffffffu;
     __shared__ float weights[WarpsPerBlock][32];
 
@@ -185,8 +185,7 @@ __launch_bounds__(WarpsPerBlock * 32, 2) __global__
 
     constexpr std::int64_t QueryElements =
         static_cast<std::int64_t>(kContextQueryHeadDim) * KVHeads * Group * Tokens;
-    constexpr std::int64_t StatElements =
-        static_cast<std::int64_t>(KVHeads * Group) * Tokens;
+    constexpr std::int64_t StatElements = static_cast<std::int64_t>(KVHeads * Group) * Tokens;
     partial_acc += QueryElements * split_capacity * batch;
     partial_m += StatElements * split_capacity * batch;
     partial_l += StatElements * split_capacity * batch;
@@ -197,9 +196,8 @@ __launch_bounds__(WarpsPerBlock * 32, 2) __global__
     if (length < 0 || length > max_context || token >= valid_columns[batch]) {
 #pragma unroll
         for (int item = 0; item < 4; ++item) {
-            const int d = lane + item * 32;
-            out[context_query_q_index<KVHeads * Group>(q_head, d, token)] =
-                __float2bfloat16(0.0f);
+            const int d                                                   = lane + item * 32;
+            out[context_query_q_index<KVHeads * Group>(q_head, d, token)] = __float2bfloat16(0.0f);
         }
         return;
     }
@@ -218,7 +216,7 @@ __launch_bounds__(WarpsPerBlock * 32, 2) __global__
     float local_l = 0.0f;
     for (int split = lane; split < active_splits; split += 32) {
         const auto stat = context_query_stat_index<Tokens, KVHeads * Group>(q_head, token, split);
-        const float weight = expf(partial_m[stat] - global_m);
+        const float weight   = expf(partial_m[stat] - global_m);
         weights[warp][split] = weight;
         local_l += partial_l[stat] * weight;
     }
@@ -230,10 +228,9 @@ __launch_bounds__(WarpsPerBlock * 32, 2) __global__
         const int d     = lane + item * 32;
         float numerator = 0.0f;
         for (int split = 0; split < active_splits; ++split) {
-            numerator +=
-                partial_acc[context_query_partial_index<Tokens, KVHeads * Group>(q_head, d, token,
-                                                                               split)] *
-                weights[warp][split];
+            numerator += partial_acc[context_query_partial_index<Tokens, KVHeads * Group>(
+                             q_head, d, token, split)] *
+                         weights[warp][split];
         }
         const float value = global_l > 0.0f ? numerator / global_l : 0.0f;
         out[context_query_q_index<KVHeads * Group>(q_head, d, token)] = __float2bfloat16(value);

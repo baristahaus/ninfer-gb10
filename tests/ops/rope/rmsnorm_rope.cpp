@@ -225,12 +225,11 @@ int run_pair_case(int width, int batch, int first_position, std::uint32_t seed, 
         },
         graph);
 
-    const std::string label = "rmsnorm_rope pair W=" + std::to_string(width) +
-                              " graph=" + std::to_string(graph) + " B=" + std::to_string(batch) +
-                              " P=" + std::to_string(first_position) +
-                              " theta=" + std::to_string(theta) +
-                              " heads=" + std::to_string(query_heads) + "/" +
-                              std::to_string(key_heads);
+    const std::string label =
+        "rmsnorm_rope pair W=" + std::to_string(width) + " graph=" + std::to_string(graph) +
+        " B=" + std::to_string(batch) + " P=" + std::to_string(first_position) +
+        " theta=" + std::to_string(theta) + " heads=" + std::to_string(query_heads) + "/" +
+        std::to_string(key_heads);
     int failures =
         verify_profile(label + " q", from_device_bf16(q_device.data(), q_count), q_expected);
     failures +=
@@ -317,12 +316,10 @@ void add_rmsnorm_rope_cases(ninfer::test::OpSuite& suite) {
     // The 35B DFlash2 draft's (16,2) head profile at its real rope theta and block widths.
     const auto draft_pair = [&](int width, int batch, int position, unsigned seed, float theta,
                                 bool graph = false) {
-        suite.add("rmsnorm_rope/pair16x2/w" + std::to_string(width) + "/b" +
-                      std::to_string(batch) + "/theta" + std::to_string(static_cast<int>(theta)) +
+        suite.add("rmsnorm_rope/pair16x2/w" + std::to_string(width) + "/b" + std::to_string(batch) +
+                      "/theta" + std::to_string(static_cast<int>(theta)) +
                       (graph ? "/graph" : "/eager"),
-                  [=] {
-                      return run_pair_case(width, batch, position, seed, theta, graph, 16, 2);
-                  },
+                  [=] { return run_pair_case(width, batch, position, seed, theta, graph, 16, 2); },
                   {{"execution", graph ? "graph" : "eager"}});
     };
     for (int width = 2; width <= 8; ++width)

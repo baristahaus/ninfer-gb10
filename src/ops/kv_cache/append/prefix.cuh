@@ -23,8 +23,8 @@ prefix_copy_cyclic_unit(const __nv_bfloat16* __restrict__ k, const __nv_bfloat16
     const int kv_head             = unit_in_token / UnitsPerHead;
     const int d                   = (unit_in_token - kv_head * UnitsPerHead) * ElementsPerUnit;
     const std::int64_t src =
-        static_cast<std::int64_t>(d) + static_cast<std::int64_t>(kKVCacheAppendPrefixHeadDim) *
-                                           (kv_head + Heads * token);
+        static_cast<std::int64_t>(d) +
+        static_cast<std::int64_t>(kKVCacheAppendPrefixHeadDim) * (kv_head + Heads * token);
     const std::int64_t dst = kv::cyclic_offset<128, Capacity>(slot, kv_head, padded_capacity, d);
 
     const int4 key   = *reinterpret_cast<const int4*>(&k[src]);

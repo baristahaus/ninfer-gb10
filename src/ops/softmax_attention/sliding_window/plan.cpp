@@ -59,9 +59,10 @@ select_sliding_window_attention_plan(std::uint32_t window, std::int32_t tokens, 
 
 namespace ninfer::ops::detail {
 
-CausalSlidingWindowAttentionPlan select_causal_sliding_window_attention_plan(
-    std::uint32_t window, std::int32_t tokens, std::int32_t batch,
-    SlidingWindowAttentionExecutionEnvelope envelope) {
+CausalSlidingWindowAttentionPlan
+select_causal_sliding_window_attention_plan(std::uint32_t window, std::int32_t tokens,
+                                            std::int32_t batch,
+                                            SlidingWindowAttentionExecutionEnvelope envelope) {
     if (window != 2048) {
         throw std::invalid_argument("causal_sliding_window_attention plan: window must be 2048");
     }
@@ -90,8 +91,8 @@ CausalSlidingWindowAttentionPlan select_causal_sliding_window_attention_plan(
     } else {
         splits = tokens <= 8 ? 16 : 8;
     }
-    const std::int32_t warps = std::min((tokens + 1) / 2, key_block / 8);
-    const std::int32_t query_tiles = (tokens * 8 + warps * 16 - 1) / (warps * 16);
+    const std::int32_t warps         = std::min((tokens + 1) / 2, key_block / 8);
+    const std::int32_t query_tiles   = (tokens * 8 + warps * 16 - 1) / (warps * 16);
     const std::uint32_t context_rows = std::min(envelope.max_context, window - 1u);
     const std::int32_t context_tiles = (context_rows + key_block - 1u) / key_block;
     return {

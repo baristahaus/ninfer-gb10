@@ -25,13 +25,13 @@ void launch_fixed(const Tensor& positions, const Tensor* q_norm_weight, const Te
         static_cast<__nv_bfloat16*>(k.data));
 }
 
-constexpr std::int32_t kHeadDim       = 128;
-constexpr std::int32_t kQueryHeads    = 32;
-constexpr std::int32_t kKeyHeads      = 8;
+constexpr std::int32_t kHeadDim         = 128;
+constexpr std::int32_t kQueryHeads      = 32;
+constexpr std::int32_t kKeyHeads        = 8;
 constexpr std::int32_t kDraftQueryHeads = 16;
 constexpr std::int32_t kDraftKeyHeads   = 2;
-constexpr std::int32_t kMaximumBatch  = 8;
-constexpr std::int32_t kMaximumSingle = 2048;
+constexpr std::int32_t kMaximumBatch    = 8;
+constexpr std::int32_t kMaximumSingle   = 2048;
 
 void require_tensor(const Tensor& tensor, DType dtype, const std::array<std::int32_t, 4>& shape,
                     const char* label, Device device) {
@@ -95,8 +95,8 @@ void rmsnorm_rope(const Tensor& positions, const Tensor& q_norm_weight, const Te
     // Two registered pair profiles: the text 32/8 and the DFlash2 draft's 16/2.
     const std::int32_t query_heads = q.ne[1];
     const std::int32_t key_heads   = k.ne[1];
-    const bool text_profile = query_heads == kQueryHeads && key_heads == kKeyHeads;
-    const bool draft_profile = query_heads == kDraftQueryHeads && key_heads == kDraftKeyHeads;
+    const bool text_profile        = query_heads == kQueryHeads && key_heads == kKeyHeads;
+    const bool draft_profile       = query_heads == kDraftQueryHeads && key_heads == kDraftKeyHeads;
     if (!text_profile && !draft_profile) {
         throw std::invalid_argument("rmsnorm_rope: pair must be 32/8 or 16/2 heads");
     }
@@ -105,7 +105,7 @@ void rmsnorm_rope(const Tensor& positions, const Tensor& q_norm_weight, const Te
     require_pair_nonoverlap(positions, q_norm_weight, k_norm_weight, q, k);
     if (text_profile) {
         launch_fixed<true, kQueryHeads, kKeyHeads>(positions, &q_norm_weight, k_norm_weight, &q, k,
-                                                  theta, width * batch, stream);
+                                                   theta, width * batch, stream);
     } else {
         launch_fixed<true, kDraftQueryHeads, kDraftKeyHeads>(
             positions, &q_norm_weight, k_norm_weight, &q, k, theta, width * batch, stream);

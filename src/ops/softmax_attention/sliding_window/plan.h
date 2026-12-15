@@ -38,8 +38,9 @@ struct CausalSlidingWindowAttentionPlan {
     std::int32_t query_tiles;
 };
 
-[[nodiscard]] CausalSlidingWindowAttentionPlan select_causal_sliding_window_attention_plan(
-    std::uint32_t window, std::int32_t tokens, std::int32_t batch,
-    SlidingWindowAttentionExecutionEnvelope envelope);
+[[nodiscard]] CausalSlidingWindowAttentionPlan
+select_causal_sliding_window_attention_plan(std::uint32_t window, std::int32_t tokens,
+                                            std::int32_t batch,
+                                            SlidingWindowAttentionExecutionEnvelope envelope);
 
 } // namespace ninfer::ops::detail

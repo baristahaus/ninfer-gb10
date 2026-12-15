@@ -13182,12 +13182,11 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
                                                 : 0U;
         // A constrained row runs at extent zero: the round's mask channel is column zero's, so
         // the committed token is the target's masked choice, exactly as non-spec decoding.
-        const std::uint32_t extent =
-            grammar_lane_constrained[lanes[row]]
-                ? 0U
-                : std::min({draft_window, max_by_budget,
-                            capacity - sequence.execution_frontier - 1U});
-        maximum_frontier = std::max(maximum_frontier, sequence.execution_frontier);
+        const std::uint32_t extent = grammar_lane_constrained[lanes[row]]
+                                         ? 0U
+                                         : std::min({draft_window, max_by_budget,
+                                                     capacity - sequence.execution_frontier - 1U});
+        maximum_frontier           = std::max(maximum_frontier, sequence.execution_frontier);
         maximum_target_tokens =
             std::max(maximum_target_tokens, sequence.execution_frontier + extent + 1U);
     }

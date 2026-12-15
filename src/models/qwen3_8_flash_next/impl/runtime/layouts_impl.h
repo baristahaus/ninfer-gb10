@@ -312,13 +312,13 @@ PersistentLayout persistent_layout(const SequencePlanImpl& plan) {
         "sampling config");
     // One packed mask per verify column and lane: the accept op indexes column `col` at
     // `words + col * stride`. A plain round uses column zero only.
-    out.grammar_masks = add_tensor(
-        builder, DType::I32,
-        {static_cast<std::int32_t>(((TextConfig::token_domain + 31) / 32) *
-                                   (plan.draft_window + 1U)),
-         static_cast<std::int32_t>(plan.max_concurrency)},
-        "grammar masks");
-    out.bytes         = builder.finish(kArenaAlign, "persistent layout");
+    out.grammar_masks =
+        add_tensor(builder, DType::I32,
+                   {static_cast<std::int32_t>(((TextConfig::token_domain + 31) / 32) *
+                                              (plan.draft_window + 1U)),
+                    static_cast<std::int32_t>(plan.max_concurrency)},
+                   "grammar masks");
+    out.bytes = builder.finish(kArenaAlign, "persistent layout");
     out.kv_payload_bytes =
         out.decoder.kv_payload_bytes() + (out.dflash ? out.dflash->kv_payload_bytes() : 0);
     return out;
@@ -691,7 +691,8 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                         matrix(layout, DType::BF16, DFlashConfig::query_size, tokens);
                         // The published 35B drafter is the causal (16,2) variant; the v1 125B
                         // draft keeps the symmetric non-causal profile.
-                        if constexpr (DFlashConfig::query_heads == 16 && DFlashConfig::kv_heads == 2) {
+                        if constexpr (DFlashConfig::query_heads == 16 &&
+                                      DFlashConfig::kv_heads == 2) {
                             scratch(layout,
                                     ops::causal_sliding_window_attention_workspace_capacity_bytes(
                                         {DFlashConfig::head_dim, DFlashConfig::query_heads,
@@ -731,11 +732,10 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                                         QType::BF16, TextConfig::output_rows, DFlashConfig::hidden,
                                         ops::LinearPolicy::A16Only, mask_columns, mask_columns));
                     matrix(layout, DType::BF16, DFlashConfig::selector_rank, mask_columns);
-                    scratch(layout,
-                            ops::linear_workspace_capacity_bytes(
-                                QType::Q8_G32_FP16, DFlashConfig::selector_rank,
-                                DFlashConfig::hidden, ops::LinearPolicy::A16Only, mask_columns,
-                                mask_columns));
+                    scratch(layout, ops::linear_workspace_capacity_bytes(
+                                        QType::Q8_G32_FP16, DFlashConfig::selector_rank,
+                                        DFlashConfig::hidden, ops::LinearPolicy::A16Only,
+                                        mask_columns, mask_columns));
                     scratch(layout, ops::candidate_selector_path_workspace_capacity_bytes(
                                         drafts, drafts, batch, batch));
                     return finish(layout);

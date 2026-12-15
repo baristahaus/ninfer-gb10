@@ -14,11 +14,11 @@
 namespace ninfer::ops {
 namespace {
 
-constexpr std::int32_t kHeadDim  = 128;
-constexpr std::int32_t kQHeads   = 16;
-constexpr std::int32_t kKVHeads  = 2;
-constexpr std::uint32_t kWindow  = 2048;
-constexpr float kExpectedScale   = 0.08838834764831844055f;
+constexpr std::int32_t kHeadDim = 128;
+constexpr std::int32_t kQHeads  = 16;
+constexpr std::int32_t kKVHeads = 2;
+constexpr std::uint32_t kWindow = 2048;
+constexpr float kExpectedScale  = 0.08838834764831844055f;
 
 void require_profile(AttentionHeadGeometry geometry, std::uint32_t window, const char* op) {
     if (!valid_attention_head_geometry(geometry) || geometry.head_dim != kHeadDim ||
@@ -90,9 +90,8 @@ std::size_t causal_sliding_window_attention_workspace_capacity_bytes(
     }
     std::size_t capacity = 0;
     for (int tokens = min_tokens; tokens <= max_tokens; ++tokens) {
-        const auto plan =
-            detail::select_causal_sliding_window_attention_plan(window, tokens, batch_size,
-                                                                envelope);
+        const auto plan = detail::select_causal_sliding_window_attention_plan(window, tokens,
+                                                                              batch_size, envelope);
         WorkspaceLayoutBuilder layout;
         (void)allocate_workspace(layout, tokens, plan.split_capacity, batch_size);
         capacity = std::max(capacity, layout.peak_bytes(1));
@@ -100,11 +99,11 @@ std::size_t causal_sliding_window_attention_workspace_capacity_bytes(
     return capacity;
 }
 
-void causal_sliding_window_attention(const Tensor& q, const Tensor& query_k,
-                                     const Tensor& query_v, const Tensor& positions,
-                                     const Tensor& valid_columns, const Tensor& state_slots,
-                                     AttentionHeadGeometry geometry, std::uint32_t window,
-                                     float scale, const CyclicKVCacheLayerView& context,
+void causal_sliding_window_attention(const Tensor& q, const Tensor& query_k, const Tensor& query_v,
+                                     const Tensor& positions, const Tensor& valid_columns,
+                                     const Tensor& state_slots, AttentionHeadGeometry geometry,
+                                     std::uint32_t window, float scale,
+                                     const CyclicKVCacheLayerView& context,
                                      SlidingWindowAttentionExecutionEnvelope envelope,
                                      MemoryArena& workspace, Tensor& out,
                                      CudaExecutionView execution) {
@@ -156,9 +155,9 @@ void causal_sliding_window_attention(const Tensor& q, const Tensor& query_k,
         throw std::invalid_argument("causal_sliding_window_attention: scale must be 1/sqrt(128)");
     }
 
-    auto scope      = workspace.scope();
-    const auto plan = detail::select_causal_sliding_window_attention_plan(window, tokens, batch,
-                                                                          envelope);
+    auto scope = workspace.scope();
+    const auto plan =
+        detail::select_causal_sliding_window_attention_plan(window, tokens, batch, envelope);
     auto partial = allocate_workspace(workspace, tokens, plan.split_capacity, batch);
     detail::launch_causal_sliding_window_attention(q, query_k, query_v, positions, valid_columns,
                                                    state_slots, scale, context, plan, partial.acc,

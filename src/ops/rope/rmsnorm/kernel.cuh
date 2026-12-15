@@ -53,15 +53,15 @@ __global__ __launch_bounds__(256) void rmsnorm_rope_d128_kernel(
     const __nv_bfloat16* __restrict__ q_norm, const __nv_bfloat16* __restrict__ k_norm,
     __nv_bfloat16* __restrict__ q, __nv_bfloat16* __restrict__ k) {
     static_assert(QueryHeads % 8 == 0);
-    constexpr int kPairs       = 64;
-    constexpr int kQueryCtas   = QueryHeads / 8;
-    const int token            = blockIdx.x;
-    const bool query           = Pair && blockIdx.y < kQueryCtas;
-    const int local_head       = static_cast<int>(threadIdx.x) / 32;
-    const int head             = (query ? static_cast<int>(blockIdx.y) * 8 : 0) + local_head;
-    const int lane             = threadIdx.x % 32;
-    auto* data                 = reinterpret_cast<__nv_bfloat162*>(query ? q : k);
-    const auto* weight         = reinterpret_cast<const __nv_bfloat162*>(query ? q_norm : k_norm);
+    constexpr int kPairs     = 64;
+    constexpr int kQueryCtas = QueryHeads / 8;
+    const int token          = blockIdx.x;
+    const bool query         = Pair && blockIdx.y < kQueryCtas;
+    const int local_head     = static_cast<int>(threadIdx.x) / 32;
+    const int head           = (query ? static_cast<int>(blockIdx.y) * 8 : 0) + local_head;
+    const int lane           = threadIdx.x % 32;
+    auto* data               = reinterpret_cast<__nv_bfloat162*>(query ? q : k);
+    const auto* weight       = reinterpret_cast<const __nv_bfloat162*>(query ? q_norm : k_norm);
     __shared__ float cos_cache[kPairs];
     __shared__ float sin_cache[kPairs];
     __shared__ __nv_bfloat162 weight_cache[kPairs];
@@ -72,9 +72,8 @@ __global__ __launch_bounds__(256) void rmsnorm_rope_d128_kernel(
     }
     __syncthreads();
     if (head >= (query ? QueryHeads : KVHeads)) return;
-    const std::int64_t base = (static_cast<std::int64_t>(token) * (query ? QueryHeads : KVHeads) +
-                               head) *
-                              kPairs;
+    const std::int64_t base =
+        (static_cast<std::int64_t>(token) * (query ? QueryHeads : KVHeads) + head) * kPairs;
     const auto out =
         rmsnorm_rope_d128_head(data[base + lane], data[base + lane + 32], weight_cache[lane],
                                weight_cache[lane + 32], cos_cache, sin_cache, lane);

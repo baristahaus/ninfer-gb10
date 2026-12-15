@@ -170,7 +170,7 @@ void validate_cyclic_cache(const CyclicKVCacheLayerView& cache,
         envelope.max_count > cache.capacity) {
         throw std::invalid_argument("kv_cache_append_prefix: invalid cyclic cache");
     }
-    const auto padded  = static_cast<std::int32_t>(cache.padded_capacity);
+    const auto padded   = static_cast<std::int32_t>(cache.padded_capacity);
     const auto kv_heads = static_cast<std::int32_t>(cache.num_kv_heads);
     if (cache.k.dtype != DType::BF16 || cache.v.dtype != DType::FP16 || cache.k.ne[0] != kHeadDim ||
         cache.k.ne[1] != padded || cache.k.ne[2] != kv_heads || cache.v.ne[0] != kHeadDim ||

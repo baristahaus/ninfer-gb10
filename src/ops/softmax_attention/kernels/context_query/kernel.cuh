@@ -90,9 +90,9 @@ context_query_stage_v_tile(__half* dst, const __half* context, const __nv_bfloat
     constexpr int VecsPerRow = kContextQueryHeadDim / 8;
     if (query_tile) {
         for (int chunk = tid; chunk < KeyBlock * VecsPerRow; chunk += Threads) {
-            const int row                = chunk / VecsPerRow;
-            const int d                  = (chunk - row * VecsPerRow) * 8;
-            const bool live              = row < valid_keys;
+            const int row   = chunk / VecsPerRow;
+            const int d     = (chunk - row * VecsPerRow) * 8;
+            const bool live = row < valid_keys;
             const std::int64_t src_index =
                 context_query_query_kv_index<KVHeads>(kv_head, d, live ? row : 0);
             const int4 values =
@@ -150,8 +150,8 @@ __device__ __forceinline__ void context_query_split_partial_body(
     static_assert(Br <= 2 * KeyBlock);
     // The causal profile splits a wide query block across query tiles; every other profile owns
     // the whole block in one CTA per KV head.
-    const int kv_head   = Causal ? static_cast<int>(blockIdx.x) % KVHeads
-                                 : static_cast<int>(blockIdx.x);
+    const int kv_head =
+        Causal ? static_cast<int>(blockIdx.x) % KVHeads : static_cast<int>(blockIdx.x);
     const int row_begin = Causal ? (static_cast<int>(blockIdx.x) / KVHeads) * Br : 0;
     const int split     = static_cast<int>(blockIdx.y);
     const int batch     = static_cast<int>(blockIdx.z);
@@ -159,10 +159,10 @@ __device__ __forceinline__ void context_query_split_partial_body(
     const int warp      = tid >> 5;
     const int lane      = tid & 31;
 
-    constexpr std::int64_t QueryElements = static_cast<std::int64_t>(D) * QHeads * Tokens;
+    constexpr std::int64_t QueryElements   = static_cast<std::int64_t>(D) * QHeads * Tokens;
     constexpr std::int64_t QueryKvElements = static_cast<std::int64_t>(D) * KVHeads * Tokens;
     constexpr std::int64_t PartialElements = QueryElements;
-    constexpr std::int64_t StatElements = static_cast<std::int64_t>(QHeads) * Tokens;
+    constexpr std::int64_t StatElements    = static_cast<std::int64_t>(QHeads) * Tokens;
     q += QueryElements * batch;
     query_k += QueryKvElements * batch;
     query_v += QueryKvElements * batch;
@@ -173,8 +173,8 @@ __device__ __forceinline__ void context_query_split_partial_body(
         partial_l += StatElements * split_capacity * batch;
     }
     const int valid = valid_columns[batch];
-    if (kv_head >= KVHeads || split >= split_capacity || length < 0 ||
-        length > max_context || valid < 0 || valid > Tokens) {
+    if (kv_head >= KVHeads || split >= split_capacity || length < 0 || length > max_context ||
+        valid < 0 || valid > Tokens) {
         return;
     }
     if (valid == 0) {
@@ -376,12 +376,12 @@ __device__ __forceinline__ void context_query_split_partial_body(
             const bool allow01 = visible(token0, q_position0, col1);
             const bool allow10 = visible(token1, q_position1, col0);
             const bool allow11 = visible(token1, q_position1, col1);
-            score[nt][0] = allow00 ? score[nt][0] * scale : -CUDART_INF_F;
-            score[nt][1] = allow01 ? score[nt][1] * scale : -CUDART_INF_F;
-            score[nt][2] = allow10 ? score[nt][2] * scale : -CUDART_INF_F;
-            score[nt][3] = allow11 ? score[nt][3] * scale : -CUDART_INF_F;
-            block_m0     = fmaxf(block_m0, fmaxf(score[nt][0], score[nt][1]));
-            block_m1     = fmaxf(block_m1, fmaxf(score[nt][2], score[nt][3]));
+            score[nt][0]       = allow00 ? score[nt][0] * scale : -CUDART_INF_F;
+            score[nt][1]       = allow01 ? score[nt][1] * scale : -CUDART_INF_F;
+            score[nt][2]       = allow10 ? score[nt][2] * scale : -CUDART_INF_F;
+            score[nt][3]       = allow11 ? score[nt][3] * scale : -CUDART_INF_F;
+            block_m0           = fmaxf(block_m0, fmaxf(score[nt][0], score[nt][1]));
+            block_m1           = fmaxf(block_m1, fmaxf(score[nt][2], score[nt][3]));
         }
         block_m0 = common::warp_max<4>(block_m0, FullMask);
         block_m1 = common::warp_max<4>(block_m1, FullMask);
@@ -604,11 +604,9 @@ context_query_reduce_body(const __nv_bfloat16* __restrict__ partial_acc,
         for (int split = 0; split < active_splits; ++split) {
             const auto stat    = context_query_stat_index<Tokens, QHeads>(q_head, token, split);
             const float weight = expf(partial_m[stat] - global_m);
-            numerator +=
-                __bfloat162float(
-                    partial_acc[context_query_partial_index<Tokens, QHeads>(q_head, tid, token,
-                                                                           split)]) *
-                weight;
+            numerator += __bfloat162float(partial_acc[context_query_partial_index<Tokens, QHeads>(
+                             q_head, tid, token, split)]) *
+                         weight;
         }
         const float value = global_l > 0.0f ? numerator / global_l : 0.0f;
         out[context_query_q_index<QHeads>(q_head, tid, token)] = __float2bfloat16(value);

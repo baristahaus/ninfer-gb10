@@ -66,8 +66,8 @@ instantiations and dispatches on the registered geometry.
 
 ## The decode pipeline as built
 
-The 35B text package runs the family runtime with four decode-side structures and mechanisms
-that this variant depends on. The three schedules are Ops under `src/ops` and the launch
+The 35B text package runs the family runtime with five decode-side structures and mechanisms
+that this variant depends on. The four schedules are Ops under `src/ops` and the launch
 mechanism is `src/core/pdl.cuh`; the model graph keeps its op sequence. The
 [performance record](../performance.md#qwen4-35b-a3b-the-quality-at-speed-lanes)
 carries the measured effect of each.
@@ -90,6 +90,13 @@ The fusion is the `SharedQ8` template parameter of the two kernels; the separate
 `shared_vector_gate`/`shared_vector_down` launches are gone (80 fewer launches per token). It
 requires the FP32 Vector shared algorithm, which the h2048 shape policy selects below 8 tokens;
 larger token counts keep the separate shared kernels.
+
+The down's routed dot takes the reference's BF16 product path (`cvt.rn.bf16x2.e2m1x2` plus
+`mul.rn.bf16x2`) and loads the FP32 activation as four 16-byte vectors instead of sixteen
+scalar loads. The per-output FMA order (lane `l` walks groups `l, l+32`; features `0..15`;
+`warp_reduce_sum<32>`) and the warp tree are unchanged, and an E2M1 × E4M3 product is exact in
+both FP16 and BF16, so the down's output is bitwise against the shipped kernel (0/2048 on a
+real decode token).
 
 ### The two-launch HyperConnection block
 
@@ -121,6 +128,19 @@ one per warp (rows 0-31 the a projection, 32-63 the b). It replaces four launche
 as in the reference. The convolution epilogue and the state publish are bit-identical to the
 unfused route's; the `a_log`/`dt_bias` boundary keeps this tree's BF16 rounding of the control
 dot.
+
+### The fused QSA decode projection set
+
+At one token the QSA decode projections are one narrow launch plus the packed query/gate as its
+programmatic dependent. The four narrow projections (key, value, index-query, index-key) are
+mutually independent and run the same sliced-K MMA body, so
+`launch_fp8_qsa_decode_projections` fuses them over their concatenated 1,664 parent rows. An
+`Fp8SegmentedRows` policy gives each segment its own FP8 code and BF16 scale planes and selects
+the segment once per 16-row CTA tile; the per-row arithmetic, K split, reduction trees and
+output scale are unchanged, so the fusion is bitwise (0/9856 words over all six outputs). The
+packed query/gate stays a dependent of the fused grid. The route guard is unchanged: only the
+35B FP8 T=1 selected-index lane takes this path, and prefill, the q4g64 quality lane, the 125B
+lane and the reused-index path keep their routes.
 
 ### Programmatic dependent launches
 

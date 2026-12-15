@@ -281,7 +281,9 @@ them, but must update the corresponding active authorities and affected implemen
   `h2048_i512_e256_k8` NVFP4 family; the former tiered `sparse_moe` route is gone and the 35B has
   no EXL3 route. Its decode-side fused Ops — the h2048 NVFP4 chain with the shared expert fused
   into the routed gate/down, the two-launch FP8 HyperConnection block, the fused GDN
-  `conv_control` input block, and the fused QSA decode prepare — remain implemented under
+  `conv_control` input block, the fused QSA decode prepare, and the fused QSA decode projection
+  set (one narrow launch in place of four, with the packed query/gate as its programmatic
+  dependent) — remain implemented under
   `src/ops` and are guarded by artifact format and geometry. The package aliases and instantiates
   the Flash-Next family runtime types; it does not own a copied Program, Text/Vision/speculative
   schedule, workspace composition, state transaction, or graph-capture algorithm.

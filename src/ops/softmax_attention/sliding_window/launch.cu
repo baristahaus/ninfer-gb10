@@ -111,4 +111,70 @@ void launch_sliding_window_attention(const Tensor& q, const Tensor& query_k, con
     });
 }
 
+void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query_k,
+                                            const Tensor& query_v, const Tensor& positions,
+                                            const Tensor& valid_columns, const Tensor& state_slots,
+                                            float scale, const CyclicKVCacheLayerView& context,
+                                            const CausalSlidingWindowAttentionPlan& plan,
+                                            Tensor& partial_acc, Tensor& partial_m,
+                                            Tensor& partial_l, Tensor& out, cudaStream_t stream) {
+    if (plan.window != 2048 || context.capacity != static_cast<std::uint32_t>(plan.window) ||
+        (plan.key_block != 16 && plan.key_block != 32) || plan.split_capacity < 1 ||
+        plan.split_capacity > kSlidingWindowMaxSplits || plan.query_tiles < 1)
+        throw std::invalid_argument("causal_sliding_window_attention: inconsistent plan");
+    dispatch_tokens(plan.tokens, [&]<int Tokens, int>() {
+        const auto partial = [&]<int KeyBlock>() {
+            constexpr int KVHeads    = 2;
+            constexpr int Group      = 8;
+            constexpr int Warps      = std::min((Tokens + 1) / 2, KeyBlock / 8);
+            constexpr int QueryTiles = (Tokens * Group + Warps * 16 - 1) / (Warps * 16);
+            constexpr std::size_t SmemBytes =
+                2u * KeyBlock * kContextQueryHeadDim * sizeof(__nv_bfloat16);
+            if (plan.warps != Warps || plan.query_tiles != QueryTiles)
+                throw std::invalid_argument(
+                    "causal_sliding_window_attention: inconsistent query layout");
+            const dim3 grid(KVHeads * QueryTiles, plan.split_capacity, q.ne[3]);
+            causal_sliding_window_attention_split_partial_kernel<Tokens, Warps, KeyBlock>
+                <<<grid, Warps * 32, SmemBytes, stream>>>(
+                    static_cast<const __nv_bfloat16*>(q.data),
+                    static_cast<const __nv_bfloat16*>(query_k.data),
+                    static_cast<const __nv_bfloat16*>(query_v.data),
+                    static_cast<const std::int32_t*>(positions.data),
+                    static_cast<const std::int32_t*>(valid_columns.data),
+                    static_cast<const std::int32_t*>(state_slots.data),
+                    static_cast<const __nv_bfloat16*>(context.k.data),
+                    static_cast<const __half*>(context.v.data),
+                    static_cast<int>(context.padded_capacity), context.k.nb[3] / 2,
+                    context.v.nb[3] / 2, plan.window - 1, plan.max_context, plan.split_capacity,
+                    scale, static_cast<float*>(partial_acc.data),
+                    static_cast<float*>(partial_m.data), static_cast<float*>(partial_l.data),
+                    static_cast<__nv_bfloat16*>(out.data));
+            CUDA_CHECK(cudaGetLastError());
+
+            const auto reduce = [&]<int ReduceWarps>() {
+                constexpr int Rows = KVHeads * Group * Tokens;
+                const dim3 reduce_grid((Rows + ReduceWarps - 1) / ReduceWarps, 1, q.ne[3]);
+                causal_sliding_window_attention_reduce_kernel<Tokens, KeyBlock, ReduceWarps>
+                    <<<reduce_grid, ReduceWarps * 32, 0, stream>>>(
+                        static_cast<const float*>(partial_acc.data),
+                        static_cast<const float*>(partial_m.data),
+                        static_cast<const float*>(partial_l.data),
+                        static_cast<const std::int32_t*>(positions.data),
+                        static_cast<const std::int32_t*>(valid_columns.data), plan.window - 1,
+                        plan.max_context, plan.split_capacity,
+                        static_cast<__nv_bfloat16*>(out.data));
+                CUDA_CHECK(cudaGetLastError());
+            };
+            if (plan.reduce_warps == 1)
+                reduce.template operator()<1>();
+            else
+                reduce.template operator()<4>();
+        };
+        if (plan.key_block == 16)
+            partial.template operator()<16>();
+        else
+            partial.template operator()<32>();
+    });
+}
+
 } // namespace ninfer::ops::detail

@@ -47,6 +47,10 @@ constexpr std::array kShapes{
     shape<Q8N9216K2048>(select_q8_n9216_k2048),
     shape<Q8N10240K2560>(select_q8_n10240_k2560),
     shape<Q8N12288K2048>(select_q8_n12288_k2048),
+    // The 35B DFlash2 draft's Q8 projections.
+    shape<Q8N2048K10240>(select_q8_n2048_k10240),
+    shape<Q8N2560K2048>(select_q8_n2560_k2048),
+    shape<Q8N256K2048>(select_q8_n256_k2048),
     shape<Q8N12288K2560>(select_q8_n12288_k2560),
     shape<Q8N14336K5120>(select_q8_n14336_k5120),
     shape<Q8N16384K2560>(select_q8_n16384_k2560),

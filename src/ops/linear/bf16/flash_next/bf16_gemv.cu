@@ -207,6 +207,24 @@ void launch_bf16_decode_columns(const Tensor& x, const Weight& weight, Tensor& o
         launch_geometry_columns<Bf16GemvGeometry<2560, 2560>>(x, weight, out, stream);
         return;
     }
+    // The Qwen4-35B-A3B PLE key projection on the replay-record route. Its decode schedule keeps
+    // one warp per row, so the batched columns kernel reproduces the T=1 result exactly.
+    if (weight.n == 8192 && weight.k == 2048) {
+        launch_geometry_columns<Bf16GemvGeometry<8192, 2048>>(x, weight, out, stream);
+        return;
+    }
+    // The PLE value projection's measured decode schedule splits a row across four warps, which
+    // the batched columns kernel cannot express. The one-column launcher over each column is the
+    // same arithmetic by construction, at one weight pass per column.
+    if (weight.n == 2048 && weight.k == 2048) {
+        const std::int32_t columns = x.ne[1];
+        for (std::int32_t column = 0; column < columns; ++column) {
+            Tensor source = x.slice(1, column, 1);
+            Tensor target = out.slice(1, column, 1);
+            launch_bf16_decode(source, weight, target, stream);
+        }
+        return;
+    }
     throw std::invalid_argument("bf16 decode columns: unsupported exact problem");
 }
 

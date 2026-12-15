@@ -12,4 +12,12 @@ void launch_sliding_window_attention(const Tensor& q, const Tensor& query_k, con
                                      Tensor& partial_m, Tensor& partial_l, Tensor& out,
                                      cudaStream_t stream);
 
+void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query_k,
+                                            const Tensor& query_v, const Tensor& positions,
+                                            const Tensor& valid_columns, const Tensor& state_slots,
+                                            float scale, const CyclicKVCacheLayerView& context,
+                                            const CausalSlidingWindowAttentionPlan& plan,
+                                            Tensor& partial_acc, Tensor& partial_m,
+                                            Tensor& partial_l, Tensor& out, cudaStream_t stream);
+
 } // namespace ninfer::ops::detail

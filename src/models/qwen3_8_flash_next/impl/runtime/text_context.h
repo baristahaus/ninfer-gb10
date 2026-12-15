@@ -140,6 +140,10 @@ struct DFlashFeatureSink {
     std::int32_t batch_width          = 0;
     std::int32_t batch_size           = 0;
     std::span<const int> layers;
+    // True for the DFlash2 draft: the tap is the learned mixture that feeds attention
+    // (`hc_mix`'s block input), which is the tensor the published companion was trained on.
+    // False for the v1 DFlash draft, which keeps the four-stream residual mean.
+    bool mixture = false;
     PrefillConsumer consume_prefill;
     std::uint32_t captured_mask = 0;
     std::int32_t active_tokens  = 0;

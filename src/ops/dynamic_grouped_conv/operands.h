@@ -5,8 +5,9 @@
 #include <stdexcept>
 
 namespace ninfer::ops::detail::dynamic_grouped_conv {
-// The op serves the text hidden (5120, groups 320) and the DFlash2 draft's hidden
-// (2560, groups 160); every width-dependent constant derives from the tensor's H.
+// The op serves the text hidden (5120, groups 320), the 125B draft's hidden (2560, groups 160)
+// and the 35B DFlash2 draft's hidden (2048, groups 128); every width-dependent constant derives
+// from the tensor's H.
 inline constexpr int kGroupWidth = 16;
 inline constexpr int kTaps = 2, kSides = 2;
 
@@ -16,8 +17,8 @@ struct Shape {
     int coefficient_rows;
 
     [[nodiscard]] static Shape of(int hidden) {
-        if (hidden != 5120 && hidden != 2560) {
-            throw std::invalid_argument("dynamic grouped conv: H must be 5120 or 2560");
+        if (hidden != 5120 && hidden != 2560 && hidden != 2048) {
+            throw std::invalid_argument("dynamic grouped conv: H must be 5120, 2560 or 2048");
         }
         const int groups = hidden / kGroupWidth;
         return {hidden, groups, groups * kTaps * kSides};

@@ -208,6 +208,8 @@ void launch(Plan plan, const Tensor& base, const Weight& projection, float* part
         return launch_shape<5120>(plan, base, projection, partials, prepared, finish, stream);
     if (prepared.ne[0] == 2560)
         return launch_shape<2560>(plan, base, projection, partials, prepared, finish, stream);
+    if (prepared.ne[0] == 2048)
+        return launch_shape<2048>(plan, base, projection, partials, prepared, finish, stream);
     throw std::logic_error("dynamic grouped conv prepare: unsupported hidden width");
 }
 } // namespace ninfer::ops::detail::dynamic_grouped_conv::prepare

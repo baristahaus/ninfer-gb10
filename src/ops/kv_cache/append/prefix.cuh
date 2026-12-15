@@ -13,7 +13,7 @@ inline constexpr int kKVCacheAppendPrefixHeadDim = 128;
 inline constexpr int kKVCacheAppendPrefixHeads   = 8;
 inline constexpr int kKVCacheAppendPrefixPage    = 64;
 
-template <int Capacity>
+template <int Capacity, int Heads = kKVCacheAppendPrefixHeads>
 __device__ __forceinline__ void
 prefix_copy_cyclic_unit(const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v,
                         __nv_bfloat16* __restrict__ cache_k, __half* __restrict__ cache_v,
@@ -23,8 +23,8 @@ prefix_copy_cyclic_unit(const __nv_bfloat16* __restrict__ k, const __nv_bfloat16
     const int kv_head             = unit_in_token / UnitsPerHead;
     const int d                   = (unit_in_token - kv_head * UnitsPerHead) * ElementsPerUnit;
     const std::int64_t src =
-        static_cast<std::int64_t>(d) + static_cast<std::int64_t>(kKVCacheAppendPrefixHeadDim) *
-                                           (kv_head + kKVCacheAppendPrefixHeads * token);
+        static_cast<std::int64_t>(d) +
+        static_cast<std::int64_t>(kKVCacheAppendPrefixHeadDim) * (kv_head + Heads * token);
     const std::int64_t dst = kv::cyclic_offset<128, Capacity>(slot, kv_head, padded_capacity, d);
 
     const int4 key   = *reinterpret_cast<const int4*>(&k[src]);
@@ -57,7 +57,7 @@ prefix_copy_paged_unit(const __nv_bfloat16* __restrict__ k, const __nv_bfloat16*
     *reinterpret_cast<int4*>(&cache_v[dst + 8]) = v1;
 }
 
-template <int Capacity, int Threads>
+template <int Capacity, int Threads, int Heads = kKVCacheAppendPrefixHeads>
 __global__ void prefix_cyclic_kernel(
     const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v,
     const std::int32_t* __restrict__ positions, const std::int32_t* __restrict__ counts,
@@ -66,7 +66,7 @@ __global__ void prefix_cyclic_kernel(
     std::int64_t key_slot_stride, std::int64_t value_slot_stride) {
     static_assert(Capacity == 2048 || Capacity == 4096);
     static_assert((Capacity & (Capacity - 1)) == 0);
-    constexpr int UnitsPerToken = kKVCacheAppendPrefixHeads * kKVCacheAppendPrefixHeadDim / 8;
+    constexpr int UnitsPerToken = Heads * kKVCacheAppendPrefixHeadDim / 8;
     const int unit              = static_cast<int>(blockIdx.x) * Threads + threadIdx.x;
     const int token             = unit / UnitsPerToken;
     const int unit_in_token     = unit % UnitsPerToken;
@@ -85,8 +85,8 @@ __global__ void prefix_cyclic_kernel(
 
     const int position = positions[token];
     const int slot     = position & (Capacity - 1);
-    prefix_copy_cyclic_unit<Capacity>(k, v, cache_k, cache_v, token, unit_in_token, slot,
-                                      padded_capacity);
+    prefix_copy_cyclic_unit<Capacity, Heads>(k, v, cache_k, cache_v, token, unit_in_token, slot,
+                                             padded_capacity);
 }
 
 __global__ void prefix_paged_kernel(

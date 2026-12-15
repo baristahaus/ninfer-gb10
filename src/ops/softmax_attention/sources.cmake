@@ -20,6 +20,7 @@ target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/dense/context/launch.cu"
   "${CMAKE_CURRENT_LIST_DIR}/dense/context/plan.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/sliding_window/sliding_window_attention.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/sliding_window/causal_sliding_window_attention.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/sliding_window/launch.cu"
   "${CMAKE_CURRENT_LIST_DIR}/sliding_window/plan.cpp"
 )

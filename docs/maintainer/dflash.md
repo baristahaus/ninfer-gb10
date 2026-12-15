@@ -93,7 +93,10 @@ The anchor conditions the block but is not sampled from its draft output. Mask o
 the token at the same absolute position, without the target causal LM's next-token shift. All
 proposals come from this one forward.
 
-Draft attention is non-causal over context and query-block K/V. For a local layer with scalar S:
+Two draft-attention masks exist, selected by the companion config's `is_causal`.
+
+**The v1 draft (27B lineage) is non-causal** over context and query-block K/V. For a local layer
+with scalar S:
 
 ```text
 allowed(p_query, p_key) = abs(p_key - p_query) < S
@@ -102,9 +105,23 @@ allowed(p_query, p_key) = abs(p_key - p_query) < S
 Endpoints at distance S−1 are included; distance S is excluded. Populated sequence bounds clip
 the symmetric interval. With a full left context and `p_query=F+i`, the row sees at most `S-1-i`
 context positions, plus all W query rows for the supported widths. A full layer attends all
-populated context and query rows. These masks are specified by
-[`sliding_window_attention.h`](../../include/ninfer/ops/sliding_window_attention.h) and
-[`softmax_attention.h`](../../include/ninfer/ops/softmax_attention.h).
+populated context and query rows. This mask is specified by
+[`sliding_window_attention.h`](../../include/ninfer/ops/sliding_window_attention.h).
+
+**The published 35B DFlash2 draft is causal** — the checkpoint declares `is_causal: true`, and
+the causal variant changes which keys every column sees:
+
+```text
+context key:   0 <= p_query - p_key < S
+query column:  column <= query column index
+```
+
+The query column sees itself and every earlier temporary column, and no later one; committed
+keys at distance S are excluded as before. Temporary V is read in BF16 (not narrowed to FP16)
+and the value product keeps BF16 precision, while committed context V stays FP16. This is
+`causal_sliding_window_attention`, registered at D=128, (Hq,Hkv)=(16,2), window 2048, T=1..8,
+B=1..8. A full layer attends all populated context and query rows
+([`softmax_attention.h`](../../include/ninfer/ops/softmax_attention.h)).
 
 ## DFlash backbone and proposal
 
@@ -126,8 +143,9 @@ per-column argmax, either over public vocabulary rows of the full Text head or o
 proposal head followed by token-ID remapping. Thus its actual proposal q is a point mass, including
 when target sampling uses positive temperature.
 
-Changing W can change every proposal because attention is non-causal. A shorter block is not
-required to match the prefix of a longer block.
+Changing W can change every proposal because attention is non-causal in the v1 draft; the
+causal 35B variant keeps each column's visible set fixed, so a shorter block *is* the prefix of a
+longer one.
 
 ## DFlash2 dynamic convolution
 

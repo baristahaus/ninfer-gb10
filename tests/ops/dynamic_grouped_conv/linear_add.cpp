@@ -291,8 +291,9 @@ int run_profile(std::int32_t input_rows, std::int32_t h,
 } // namespace
 
 void add_linear_conv_add_cases(ninfer::test::OpSuite& suite) {
-    for (const auto& [h, input_rows] : {std::pair{5120, 4096}, std::pair{5120, 17408},
-                                        std::pair{2560, 4096}, std::pair{2560, 7680}}) {
+    for (const auto& [h, input_rows] :
+         {std::pair{5120, 4096}, std::pair{5120, 17408}, std::pair{2560, 4096},
+          std::pair{2560, 7680}, std::pair{2048, 2048}, std::pair{2048, 6144}}) {
         std::vector<std::pair<int, int>> shapes;
         std::vector<OpCase> cases;
         for (int width = 2; width <= 16; ++width)

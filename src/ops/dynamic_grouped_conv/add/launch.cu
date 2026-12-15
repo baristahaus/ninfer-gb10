@@ -63,6 +63,9 @@ constexpr auto k5120_4096  = make_launchers<5120, 4096>(std::make_index_sequence
 constexpr auto k5120_17408 = make_launchers<5120, 17408>(std::make_index_sequence<11>{});
 constexpr auto k2560_4096  = make_launchers<2560, 4096>(std::make_index_sequence<11>{});
 constexpr auto k2560_7680  = make_launchers<2560, 7680>(std::make_index_sequence<11>{});
+// The 35B DFlash2 draft: hidden 2048 with a 2048-row attention output and a 6144-row MLP down.
+constexpr auto k2048_2048 = make_launchers<2048, 2048>(std::make_index_sequence<11>{});
+constexpr auto k2048_6144 = make_launchers<2048, 6144>(std::make_index_sequence<11>{});
 
 template <int H>
 __global__ void finish_kernel(const __nv_bfloat16* projected, const __nv_bfloat16* base,
@@ -86,8 +89,11 @@ void launch_shape(Plan plan, const Tensor& x, const Weight& weight, const Tensor
         if constexpr (H == 5120) {
             const auto& launchers = x.ne[0] == 4096 ? k5120_4096 : k5120_17408;
             launchers[plan.tile_index](flat, weight, result, stream);
-        } else {
+        } else if constexpr (H == 2560) {
             const auto& launchers = x.ne[0] == 4096 ? k2560_4096 : k2560_7680;
+            launchers[plan.tile_index](flat, weight, result, stream);
+        } else {
+            const auto& launchers = x.ne[0] == 2048 ? k2048_2048 : k2048_6144;
             launchers[plan.tile_index](flat, weight, result, stream);
         }
         break;
@@ -111,6 +117,8 @@ void launch(Plan plan, const Tensor& x, const Weight& weight, const Tensor& base
         return launch_shape<5120>(plan, x, weight, base, delta, residual, projected, stream);
     if (residual.ne[0] == 2560)
         return launch_shape<2560>(plan, x, weight, base, delta, residual, projected, stream);
+    if (residual.ne[0] == 2048)
+        return launch_shape<2048>(plan, x, weight, base, delta, residual, projected, stream);
     throw std::logic_error("linear dynamic grouped conv add: unsupported hidden width");
 }
 } // namespace ninfer::ops::detail::dynamic_grouped_conv::add

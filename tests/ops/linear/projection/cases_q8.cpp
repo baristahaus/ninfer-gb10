@@ -41,7 +41,11 @@ const std::array kGeometries{
     Geometry{7168, 5120, 401U}, Geometry{8704, 5120, 409U}, Geometry{124160, 5120, 419U},
     Geometry{5120, 3072, 431U}, Geometry{5120, 8704, 433U},
     // The fused mlp gate|up parent's Rows-shard half at width 2: 34816 halved to 17408.
-    Geometry{17408, 5120, 439U}};
+    Geometry{17408, 5120, 439U},
+    // The 35B DFlash2 draft's Q8 projections: the five-tap feature projection, the fused q/k/v
+    // parent and the context k/v plus selector hidden projection.
+    Geometry{2048, 10240, 443U}, Geometry{2560, 2048, 449U}, Geometry{256, 2048, 457U}};
+
 
 int q8_workspace_domain(std::int32_t n, std::int32_t k) {
     int failures = 0;
@@ -70,9 +74,9 @@ void q8_a16_conformance(Suite& suite) {
     for (const auto& shape : kGeometries) {
         std::vector<Invocation> calls;
         // Cover live-column tails and the transitions from K-split to tiled contractions.
-        for (int t : {1,  2,  3,  4,  5,  7,  8,  9,  15,  16,  17,  23,  24,  25,
-                      31, 32, 33, 39, 40, 41, 44, 47, 48,  49,  55,  56,  57,  63,
-                      64, 65, 79, 80, 81, 95, 96, 97, 127, 128, 129, 256, 1024}) {
+        for (int t : {1,  2,  3,  4,  5,  6,  7,  8,  9,  15,  16,  17,  23,  24,
+                      25, 31, 32, 33, 39, 40, 41, 44, 47, 48,  49,  55,  56,  57,
+                      63, 64, 65, 79, 80, 81, 95, 96, 97, 127, 128, 129, 256, 1024}) {
             calls.push_back({t});
         }
         if (shape.n == 2048 && shape.k == 4096) {

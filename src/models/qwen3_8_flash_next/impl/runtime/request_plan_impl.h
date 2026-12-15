@@ -263,11 +263,13 @@ RequestBasePlan ProgramImplCore::plan_request(const PreparedPromptData& prompt,
     base->sampling                       = translate_sampling(options.sampling);
     base->allow_prefix_reuse             = options.allow_prefix_reuse;
     base->grammar_constrained            = options.grammar_constrained;
-    if (options.grammar_constrained && speculative_backend != SpeculativeBackend::None) {
-        // The speculative round trips (MTP/DFlash2) have no mask channel; an honourable refusal
-        // beats a silently ignored constraint.
+    if (options.grammar_constrained && speculative_backend == SpeculativeBackend::Mtp) {
+        // The MTP round has no per-column mask channel; an honourable refusal beats a silently
+        // ignored constraint. The DFlash/DFlash2 round does carry one: a constrained row is
+        // planned at extent zero (a plain one-column round) so its mask is column zero's and the
+        // committed token is the target's masked argmax/sample, identical to non-spec decoding.
         throw RequestError(RequestErrorKind::InvalidGrammar,
-                           "output constraints are not supported with speculative decoding");
+                           "output constraints are not supported with MTP speculative decoding");
     }
     base->summary.publish_continuation =
         options.allow_prefix_reuse && prompt.identity.reusable && context_cache.enabled;

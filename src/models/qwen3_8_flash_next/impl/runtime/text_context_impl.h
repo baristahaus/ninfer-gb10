@@ -1482,12 +1482,19 @@ void TextContext::run_flash_next_layers(Tensor& x, Phase ph, Tap& tap) {
         // are kept.
         if constexpr (Tap::enabled) {
             if (layer > 0) {
-                // The reference tap is the completed, zero-based layer output averaged over the
-                // four hyper-connection streams (dflash2 capture patch), not the mixed input.
-                auto mean_scope    = work_.scope();
-                Tensor mean_hidden = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
-                Variant::hyperconnection_mean(hyper, mean_hidden, stream);
-                tap.capture_layer(layer - 1, mean_hidden, stream);
+                if (tap.mixture) {
+                    // The DFlash2 tap is the learned mixture that feeds this layer's attention
+                    // (the reference's `roots_.input` after `hc_mix`). Stage 0 measured it at
+                    // +0.81 accepted tokens per round against the residual-stream mean.
+                    tap.capture_layer(layer - 1, block_input, stream);
+                } else {
+                    // The v1 DFlash tap is the completed layer output averaged over the four
+                    // hyper-connection streams.
+                    auto mean_scope    = work_.scope();
+                    Tensor mean_hidden = work_.alloc(DType::BF16, {TextConfig::hidden, tokens});
+                    Variant::hyperconnection_mean(hyper, mean_hidden, stream);
+                    tap.capture_layer(layer - 1, mean_hidden, stream);
+                }
             }
         }
         if constexpr (std::is_same_v<std::remove_cvref_t<decltype(source)>,

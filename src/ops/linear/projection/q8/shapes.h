@@ -44,6 +44,12 @@ using Q8N124160K5120 = Q8LinearGeometry<124160, 5120>;
 using Q8N17408K5120 = Q8LinearGeometry<17408, 5120>;
 using Q8N5120K3072  = Q8LinearGeometry<5120, 3072>;
 using Q8N5120K8704  = Q8LinearGeometry<5120, 8704>;
+// The 35B DFlash2 draft's Q8 projections: the five-tap feature projection (2048x10240), the
+// fused q/k/v parent (2560x2048), and the context k/v slices plus the selector hidden projection
+// (256x2048).
+using Q8N2048K10240 = Q8LinearGeometry<2048, 10240>;
+using Q8N2560K2048  = Q8LinearGeometry<2560, 2048>;
+using Q8N256K2048   = Q8LinearGeometry<256, 2048>;
 
 // The dispatcher admits N/K and positive T; each shape owns its complete T selection.
 [[nodiscard]] Q8Launch select_q8_n1024_k2048(std::int32_t tokens);
@@ -80,6 +86,9 @@ using Q8N5120K8704  = Q8LinearGeometry<5120, 8704>;
 [[nodiscard]] Q8Launch select_q8_n124160_k5120(std::int32_t tokens);
 [[nodiscard]] Q8Launch select_q8_n17408_k5120(std::int32_t tokens);
 [[nodiscard]] Q8Launch select_q8_n5120_k3072(std::int32_t tokens);
+[[nodiscard]] Q8Launch select_q8_n2048_k10240(std::int32_t tokens);
+[[nodiscard]] Q8Launch select_q8_n2560_k2048(std::int32_t tokens);
+[[nodiscard]] Q8Launch select_q8_n256_k2048(std::int32_t tokens);
 [[nodiscard]] Q8Launch select_q8_n5120_k8704(std::int32_t tokens);
 
 } // namespace ninfer::ops::detail

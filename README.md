@@ -21,14 +21,16 @@ token) on both validated machines. Two ready-to-serve artifacts ship with this r
 | | Quality first | Speed first |
 |---|---|---|
 | Tool-use benchmark score (104 scenarios, hard mode) | **93.4** | **92.0** |
-| Decode speed on the RTX 5090 | 187 tokens/s | **315 tokens/s** |
+| Decode speed on the RTX 5090 | 187 tokens/s | **325 tokens/s** |
 | Artifact | `qwen4_35b_a3b_q38fn_q4g64.ninfer` | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` |
 
-The speed lane rose from 272.6 to 314.9 tokens/s (+15.5%) in the cycle-2 campaign, and its
-score measured 91.99 ± 0.95 against the 91.3 bar. For comparison, the model author's own
-serving stack scores 91.3 on the same benchmark at 354 tokens/s. Our speed artifact matches
-its answer quality and reaches 89% of its decode speed; the remaining gap is kernel-level
-(attention and norm schedules), not format.
+The speed lane rose from 272.6 to 314.9 tokens/s (+15.5%) in the cycle-2 campaign, then to
+325.1 tokens/s (+3.2%) in cycle 3. Its score measured 91.99 ± 0.95 against the 91.3 bar, and
+the cycle-3 changes are bitwise, so that reading carries. For comparison, the model author's
+own serving stack scores 91.3 on the same benchmark at 354 tokens/s. Our speed artifact
+matches its answer quality and reaches 91.8% of its decode speed. The largest remaining gap is
+the attention core's reduction order: the port that closes it is 4.4% faster but costs about 1.5
+score points, so it stays out (see [docs/performance.md](docs/performance.md)).
 
 Both artifacts are validated on the RTX 5090 and on the GB10. On the GB10 the speed artifact
 scores 92.3 ± 2.5, and its unprofiled decode is 65–66.5 tokens/s. The GB10 reads its unified

@@ -44,18 +44,20 @@ harness is [`bench/parity/measure_parity.py`](../bench/parity/measure_parity.py)
 ## Qwen4-35B-A3B: the quality-at-speed lanes
 
 Qwen4-35B-A3B ships as two artifacts with different trade-offs, measured on one RTX 5090 with
-CUDA Graphs on, one lane, batch 1 and temperature 0. The speed lane is the cycle-2 record at
-revision `5880e8552`; the quality lane's score campaign and both artifacts date from
+CUDA Graphs on, one lane, batch 1 and temperature 0. The speed lane is the cycle-3 record at
+revision `01b187822`; the quality lane's score campaign and both artifacts date from
 `782864805`. The scores are the six-trial hardmode scenario campaigns described below; the
-decode rates are the median of four no-profiler 200-token runs with a 1,616-token prompt.
+decode rates are no-profiler 200-token runs with a 1,616-token prompt, and each ladder below
+states its own run count and statistic.
 
 | Lane | Score (6-trial true mean) | Decode | Artifact |
 |---|---|---|---|
 | Quality | **93.43 ± 0.73** (churn-corrected ~92.55 ± 0.90) | 186.6 tok/s | `qwen4_35b_a3b_q38fn_q4g64.ninfer` |
-| Speed | **91.99 ± 0.95** | **314.9 tok/s** | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` (combined) |
+| Speed | **91.99 ± 0.95** | **325.1 tok/s** | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` (combined) |
 | Official reference | 91.3 ± 2.1 | 354 tok/s | — |
 
-Decode is the median of four no-profiler 200-token runs per lane. The official reference is the
+Decode is the median of four no-profiler 200-token runs per lane for the cycle-2 lanes; the
+cycle-3 items' run counts and statistics are in the ladder below. The official reference is the
 same harness and box on its own artifact. The quality lane also takes the cycle-2 reduce, MoE
 epilogue and decode-select items; stage A measured its decode at 186.6 → 194.9 tok/s (+4.4%) on
 a mid-cycle build, so the table keeps the campaign-measured 186.6 rather than a partial-tree
@@ -63,13 +65,15 @@ figure.
 
 Both lanes measure at or above the official reference's score true mean. The speed lane gained
 0.085 ms/token from the MoE-chain PDL alone and is 2.0× the lane this effort started from
-(156 tok/s); cycle 2 then added 15.5% on top of the 272.6 tok/s the port closed at. The
-HyperConnection down and the GDN input block are within a few percent of the official's
-per-class times; the up is 0.54 µs/block slower (4.06 against 3.52). The MoE chain's GPU-busy
-union is 0.832 ms, below the official's device-time class (1.066 ms) though still above its
-wall-clock class (0.731 ms; the 0.334 ms difference is the sum of the official's dependency
-waits, not banked wall — see the overlap-depth row under rejected levers). The remaining decode
-gap to 354 is the official's attention/norm kernel set; closing it is a separate effort.
+(156 tok/s); cycle 2 added 15.5% on top of the 272.6 tok/s the port closed at, and cycle 3
+added 3.2% more. The HyperConnection down and the GDN input block are within a few percent of
+the official's per-class times; the up is 0.48 µs/block slower (4.00 against 3.52). The MoE
+chain's GPU-busy union is 0.743 ms, below the official's device-time class (1.066 ms) though
+still above its wall-clock class (0.731 ms; the 0.334 ms difference is the sum of the
+official's dependency waits, not banked wall — see the overlap-depth row under rejected
+levers). The largest remaining piece of the decode gap to 354 is the attention core's reduction
+order: the port that closes it measured +4.43% but cost about 1.5 score points, so it was
+rejected (see the cycle-3 ladder and the rejected levers).
 
 ### The cycle-2 decode ladder
 
@@ -111,6 +115,77 @@ reading is 91.99 ± 0.95 (CI [91.07, 92.90]), above the bar on the point estimat
 This is an acceptance record for the port, not a published campaign: it has no context profile,
 speculative-decode, corpus-makespan or saturation coverage, and its scores come from the hardmode
 scenario suite rather than a serving benchmark.
+
+### The cycle-3 ladder
+
+Cycle 3 raised the speed lane from 314.9 to 325.1 tok/s (+3.2%) with two bitwise items. Each
+item's rate is measured against its own same-session base lane.
+
+| Stage | Items landed | Decode (base → stage) | Gain |
+|---|---|---|---|
+| L1 | the MoE down's routed dot takes the reference's BF16 product path and 16-byte activation loads; the per-output accumulation order is unchanged | 314.87 → 324.20 tok/s | +2.96% |
+| L3+L5 | the HC down's four injection dots spread over sixteen CTAs and the up's gate mix through a 32-slot shared tile; the four narrow QSA decode projections fused into one launch, with the packed query/gate as its programmatic dependent | 314.9 → 315.7 tok/s | +0.25% |
+
+L1 is the cycle's main item. Its bitwise probe on a real steady-state decode token reports
+**0/2048** outputs different from the shipped kernel, and the SASS keeps the same FMA sequence.
+In-model the down's work falls 8.23 → 5.83 µs/call (the official's 5.72) and the MoE chain's
+union 838.81 → 742.79 µs/token, which moves the MoE class wall gap against the official from
++0.108 to +0.012 ms — near parity. The same-session ABAB pair (6 steady runs per lane) measures
+314.87 → 324.20 tok/s (+2.96%, −0.091 ms/token).
+
+L3 and L5 are rate-only: the HC numerics probe's five dumped tensors are byte-identical and the
+QSA projection probe's comparison is 0/9856 words. In-model the HC pair union falls 6.656 →
+6.592 µs/block and the QSA projection union 14.72 → 14.37 µs/layer, 0.0097 ms/token together;
+the branch's same-session A/B measures 314.9 → 315.7 tok/s (+0.25%). That pair was measured
+against the pre-S1a tree, not against the S1a merge, so the transferable quantity is the
+−0.0097 ms/token device saving, which is what the merged tree's 325.1 reflects. Neither brief
+union bar
+(the HC pair 6.375, the QSA projections 13.75) is reached: both were priced at the official's
+kernel bodies, and the bitwise-preserving routes land above them. The residual causes are
+measured (the up's weight-stream latency; the MMA staging round trip).
+
+The L1 decode gate was recorded as the honest pooled +2.96%, 0.04 points under the stage's
++3.0% bar and inside the run-to-run spread. The first A/B pair was lost before the fixback
+because the driver wrote fixed filenames and the queued second pair overwrote it; the driver
+now takes a pair label and writes unique names, and the pooled number from the two preserved
+pairs is the record. The kernel-level saving is not in doubt: the nsys captures show the
+−96.0 µs/token union saving independently of the end-to-end pair.
+
+### Where the lane sits among other engines
+
+The non-speculative, batch-1, RTX 5090 field around this lane:
+
+| Engine | Model / weights | Decode | Conditions |
+|---|---|---|---|
+| NInfer, this lane | Qwen4-35B-A3B NVFP4 | **325.1 tok/s** | the record above |
+| Basalt | Qwen4-35B-A3B NVFP4 | 313 tok/s | `--spec 0`, int8 KV, 400 W |
+| NInfer, official | Qwen4-35B-A3B NVFP4 | 354 tok/s | the same harness and box |
+| NInferno | Qwen4-35B-A3B IQ3_XXS | 333.9 tok/s | a smaller format, fewer bytes per token |
+| Tintero | Qwen4-35B-A3B Q4_K_M | 64 tok/s (89 MTP, 102 DFlash2) | a from-scratch MIT engine on the GB10, not the 5090 |
+
+Basalt is the closest peer: the same model, the same NVFP4 weights and the same GPU class, and
+it lands at 313 against our 325.1. The official's 354 is 13% ahead of Basalt and 9% ahead of
+this lane. NInferno's 333.9 runs IQ3_XXS, so it moves fewer bytes per token and is not a
+like-for-like format comparison. Tintero is measured on the GB10, where our artifact runs at
+65–66.5 tok/s; its 89 and 102 figures use MTP and DFlash2 speculation.
+
+Every published 5090 number above this non-speculative field uses speculation: SGLang 328.7
+(MTP) and 380.1 (DFlash2), Basalt 392 (MTP) and 445 (DFlash2), NInferno 536.5 (MTP3). They are
+not comparable to a no-speculation decode. That is the basis for cycle 4.
+
+### The 95% position
+
+The cycle-3 plan priced the four bitwise-safe levers at 0.210 ms/token, enough to reach the
+336 tok/s 95% target at point estimates. The campaign banked 0.101 ms of it, so the 95% target
+is about 0.10 ms away. The known-lever set is spent: the MoE down is at the official's work
+time, the HC down is 0.03 µs/block from it, the GDN body is a NO-GO with a measured bound, and
+the attention core port is a NO-GO on the score gate. 325.1 tok/s is 91.8% of the official's
+354.
+
+The next step is speculative decoding, not another kernel-rate pass. Cycle 4 scopes the DFlash2
+port (a drafter artifact, the hidden-state tap, the verify/bundle kernels and the scheduling);
+its costed plan is a separate document, and this page records no speculative rate for this
+artifact until that work lands.
 
 ### Score measurement and the chaos finding
 
@@ -203,6 +278,8 @@ Each of these has a measured root cause. Do not re-try them:
 | The QSA split-D schedule hoist | bitwise-compatible (the per-output-element reduction order kept), in-model 11.20 → 11.34 µs/call, decode 316.1 → 316.1 (0%); reverted | The page-table lookups were already pipelined across 256 threads. The ≤ 8 µs target needs the reference's tensor-core body, whose `mma_f16` fragment tree sums in a different order: the speed gate and the bitwise gate are mutually exclusive. The KV-read volume is not the gap: both kernels read 2.10 MB/call, ours at 187 GB/s and the reference at 319. |
 | MoE overlap depth (a deeper PDL chain) | no depth exists to bank: the chain's union equals the sum of its works exactly on all 199 official tokens, and our edges already run 1.024 / 4.224 / 11.040 µs deep against the official's 2.91 µs median | PDL banks wall only through a consumer's producer-independent pre-acquire work. The select reads the router's only output, and the gate/down weight addresses come from the select's ids, so there is none. The official's 0.334 ms is the sum of its wait windows, not banked wall. |
 | The parallel QSA merge (D3) | NO-GO by decision: the remaining measured levers' best case is about 332 tok/s (the merge's remaining 0.08 ms, the split-D body 0.046 ms and the HC up to official parity 0.042 ms off 3.1756 ms/token), below the 336 tok/s target; and the lever carries the −1.76 draw that already failed the bar (p = 0.0136) | The merge's remaining 0.08 ms needs a reduction-order change, so the lever is numerics-visible; its −1.76 draw is a sampler re-roll that three trials cannot separate from churn. Only the pre-registered ≥12-trials-per-lane protocol can re-open it. |
+| GDN `conv_control` body (cycle 3, L4) | in-model work 18.26 µs/call (the brief's 18.5 bar is met on work) but official parity is worth 1.14 µs × 30 = +1.08% decode, below the +1.5% gate; the 4-CTA occupancy variant moved the in-model kernel by −0.1 µs and was reverted | The body is at the reference's rate within the PDL acquire (0.7 µs) and about 0.44 µs of body. The class gap is the 2.2 µs PDL wait (overlap, not wall) plus 0.015 ms of recurrent/norm/outproj outside the lever; removing the acquire would lose the PDL edge (net +1.69 µs/layer). |
+| QSA attention core port (cycle 3, S2) | the official's split-D + dimension-merge body ran 22.14 → 9.46 µs/layer in-model and decode 325.4 → 339.8 tok/s (+4.43%), but TEB hardmode at 12 trials/lane measured 90.59 ± 1.32 against the base's 92.11 ± 1.76: Δ −1.52, 95% CI [−2.84, −0.20], p = 0.026. NO-GO on both pre-registered clauses; reverted, branch kept as evidence | The tensor-core reduction order costs about 1.5 TEB points. The port stages K/V more precisely (FP16 against our BF16) and accumulates in FP32 either way, but the harness prefers our per-lane BF16 path. A later cycle could try BF16 `mma_bf16` staging or run the port only where the score cannot see it. |
 
 ## Reading the results
 

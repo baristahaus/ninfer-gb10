@@ -139,10 +139,9 @@ QSA projection probe's comparison is 0/9856 words. In-model the HC pair union fa
 the branch's same-session A/B measures 314.9 → 315.7 tok/s (+0.25%). That pair was measured
 against the pre-S1a tree, not against the S1a merge, so the transferable quantity is the
 −0.0097 ms/token device saving, which is what the merged tree's 325.1 reflects. Neither brief
-union bar
-(the HC pair 6.375, the QSA projections 13.75) is reached: both were priced at the official's
-kernel bodies, and the bitwise-preserving routes land above them. The residual causes are
-measured (the up's weight-stream latency; the MMA staging round trip).
+union bar (the HC pair 6.375, the QSA projections 13.75) is reached: both were priced at the
+official's kernel bodies, and the bitwise-preserving routes land above them. The residual causes
+are measured (the up's weight-stream latency; the MMA staging round trip).
 
 The L1 decode gate was recorded as the honest pooled +2.96%, 0.04 points under the stage's
 +3.0% bar and inside the run-to-run spread. The first A/B pair was lost before the fixback

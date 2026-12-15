@@ -65,7 +65,7 @@ int parse_probe() {
     directory.components["dflash2"].target = "text";
     ninfer::models::LoadOptions options;
     options.speculative = ninfer::SpeculativeBackend::DFlash2;
-    const auto config = ninfer::models::qwen3_5::parse_config(directory, options);
+    const auto config   = ninfer::models::qwen3_5::parse_config(directory, options);
     if (!config.draft || !config.draft->dflash2) {
         std::fprintf(stderr, "FAILED: dflash2 config did not parse\n");
         return 1;
@@ -86,11 +86,11 @@ int main(int argc, char** argv) {
     const std::string path = argv[1];
     const bool dflash2     = std::strcmp(argv[2], "dflash2") == 0;
     ninfer::EngineOptions options;
-    options.artifact_path          = path;
-    options.max_context            = 8192;
-    options.kv_capacity            = ninfer::KvCapacityPolicy::explicit_capacity(8192);
-    options.speculative.backend    = dflash2 ? ninfer::SpeculativeBackend::DFlash2
-                                             : ninfer::SpeculativeBackend::None;
+    options.artifact_path = path;
+    options.max_context   = 8192;
+    options.kv_capacity   = ninfer::KvCapacityPolicy::explicit_capacity(8192);
+    options.speculative.backend =
+        dflash2 ? ninfer::SpeculativeBackend::DFlash2 : ninfer::SpeculativeBackend::None;
     options.speculative.draft_tokens = dflash2 ? 7u : 0u;
     options.use_cuda_graph           = false;
     try {
@@ -104,20 +104,19 @@ int main(int argc, char** argv) {
         for (const auto object : plan.device_objects()) {
             requests.push_back({object, device.device(), ninfer::artifact::HostAccess::CpuOnly});
         }
-        auto storage = ninfer::artifact::plan_materialization(
-            reader, requests, plan.tier_inputs(), ninfer::artifact::TierBudget{},
-            std::move(plan.materialization()));
-        auto backing =
-            ninfer::artifact::materialize(reader, std::move(storage), device.transfer_view(), nullptr);
+        auto storage = ninfer::artifact::plan_materialization(reader, requests, plan.tier_inputs(),
+                                                              ninfer::artifact::TierBudget{},
+                                                              std::move(plan.materialization()));
+        auto backing = ninfer::artifact::materialize(reader, std::move(storage),
+                                                     device.transfer_view(), nullptr);
         const auto& stats = backing.stats();
-        std::printf(
-            "plan ok: device_objects=%zu device_capacity=%llu host_capacity=%llu "
-            "retained_host=%llu h2d=%llu\n",
-            stats.device_object_count,
-            static_cast<unsigned long long>(stats.device_capacity_bytes),
-            static_cast<unsigned long long>(stats.host_capacity_bytes),
-            static_cast<unsigned long long>(stats.retained_host_bytes),
-            static_cast<unsigned long long>(stats.h2d_bytes));
+        std::printf("plan ok: device_objects=%zu device_capacity=%llu host_capacity=%llu "
+                    "retained_host=%llu h2d=%llu\n",
+                    stats.device_object_count,
+                    static_cast<unsigned long long>(stats.device_capacity_bytes),
+                    static_cast<unsigned long long>(stats.host_capacity_bytes),
+                    static_cast<unsigned long long>(stats.retained_host_bytes),
+                    static_cast<unsigned long long>(stats.h2d_bytes));
         auto model = ninfer::models::qwen4_35b_a3b::Package::construct_loaded_model(
             std::move(plan), std::move(backing));
         std::printf("view ok: %s\n", dflash2 ? "dflash2" : "none");

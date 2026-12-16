@@ -13184,13 +13184,9 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
         const std::uint32_t max_by_budget = budgets[row].generated_tokens_remaining > 1
                                                 ? budgets[row].generated_tokens_remaining - 1U
                                                 : 0U;
-        // A constrained row runs at extent zero: the round's mask channel is column zero's, so
-        // the committed token is the target's masked choice, exactly as non-spec decoding.
-        const std::uint32_t extent = grammar_lane_constrained[lanes[row]]
-                                         ? 0U
-                                         : std::min({draft_window, max_by_budget,
-                                                     capacity - sequence.execution_frontier - 1U});
-        maximum_frontier           = std::max(maximum_frontier, sequence.execution_frontier);
+        const std::uint32_t extent =
+            std::min({draft_window, max_by_budget, capacity - sequence.execution_frontier - 1U});
+        maximum_frontier = std::max(maximum_frontier, sequence.execution_frontier);
         maximum_target_tokens =
             std::max(maximum_target_tokens, sequence.execution_frontier + extent + 1U);
     }
@@ -13224,9 +13220,7 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
                                                     ? budgets[row].generated_tokens_remaining - 1U
                                                     : 0U;
             const std::uint32_t extent =
-                grammar_lane_constrained[lanes[row]]
-                    ? 0U
-                    : std::min({draft_window, max_by_budget, capacity - frontier - 1U});
+                std::min({draft_window, max_by_budget, capacity - frontier - 1U});
             dflash_host_ingress->anchors[row] = sequence.ledger.back();
             dflash_host_ingress->execution_frontiers[row] =
                 checked_i32(frontier, "DFlash batch frontier");
@@ -13242,8 +13236,21 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
             const StateImageSelectors selectors          = state_selectors(sequence);
             dflash_host_ingress->state_source_slots[row] = selectors.source;
             dflash_host_ingress->state_destination_slots[row] = selectors.destination;
-            dflash_host_ingress->sampling[row]                = request.sampling_host;
-            const std::size_t dflash_ledger_size              = sequence.ledger.size();
+            // The in-round accept is the structural pass. For a constrained row it must not
+            // consume sampler RNG or occurrence counts: the masks for its verify columns depend
+            // on the drafts this round is about to propose, so the real accept runs after the
+            // proposal (refine_masked_dflash_round). A deferred greedy config keeps the first
+            // pass raw and side-effect free.
+            ops::SamplingConfig round_sampling = request.sampling_host;
+            if (grammar_lane_constrained[lanes[row]]) {
+                round_sampling.temperature       = 0.0F;
+                round_sampling.presence_penalty  = 0.0F;
+                round_sampling.frequency_penalty = 0.0F;
+                round_sampling.token_counts      = nullptr;
+                round_sampling.mask              = {};
+            }
+            dflash_host_ingress->sampling[row]   = round_sampling;
+            const std::size_t dflash_ledger_size = sequence.ledger.size();
             dflash_host_ingress->ple_history[row * 2] =
                 dflash_ledger_size >= 2 ? sequence.ledger[dflash_ledger_size - 2] : -1;
             dflash_host_ingress->ple_history[row * 2 + 1] =
@@ -13273,6 +13280,12 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
         schedule::dflash_decode_batch(schedule_state, static_cast<std::int32_t>(lanes.size()),
                                       draft_window, envelopes, target_envelope, executable);
         submit_range.reset();
+        // The proposal's live prefix, read back with the round's egress so the Engine can build
+        // the per-column masks without a second device synchronization.
+        CUDA_CHECK(cudaMemcpyAsync(dflash_host_drafts.data(), io.dflash_decode->draft_tokens.data,
+                                   static_cast<std::size_t>(draft_window) * lanes.size() *
+                                       sizeof(std::int32_t),
+                                   cudaMemcpyDeviceToHost, device.stream()));
         timing.begin_wait();
         {
             nvtx::ScopedRange wait_range(nvtx::Name::DecodeDFlashWait, nvtx::Category::Control,
@@ -13349,6 +13362,152 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
         timing.end_wait();
         clear_execution_failure_lanes(lanes);
         throw;
+    }
+}
+
+void ProgramImplCore::refine_masked_dflash_round(std::span<const std::uint32_t> lanes,
+                                                 const runtime::GrammarMaskSource& masks) {
+    if (!ninfer::models::is_masked_draft_backend(speculative_backend) || !io.dflash_decode ||
+        !dflash) {
+        return;
+    }
+    if (masks.fill == nullptr || lanes.empty() || lanes.size() > max_concurrency) {
+        throw std::invalid_argument("masked DFlash refine has an invalid mask source or batch");
+    }
+    qwen3_8_flash_next::DFlashDecodeState& frame = *io.dflash_decode;
+    const std::int32_t batch                     = static_cast<std::int32_t>(lanes.size());
+    const std::uint32_t width                    = draft_window + 1U;
+    std::array<std::int32_t, kMaximumConcurrency> active{};
+    std::array<std::int32_t, kMaximumConcurrency> base{};
+    std::array<std::int32_t, kMaximumConcurrency> previous_accepted{};
+    std::array<ops::SamplingConfig, kMaximumConcurrency> configs{};
+    bool any = false;
+    for (std::size_t row = 0; row < lanes.size(); ++row) {
+        const std::uint32_t lane = lanes[row];
+        if (lane >= max_concurrency) {
+            throw std::invalid_argument("masked DFlash refine lane is out of range");
+        }
+        const RequestControl& request = requests[lane];
+        if (request.lifecycle != Lifecycle::Pending ||
+            request.pending.kind != PendingKind::Speculative) {
+            throw std::logic_error("masked DFlash refine requires a pending speculative round");
+        }
+        active[row]            = grammar_lane_constrained[lane] ? 1 : 0;
+        base[row]              = checked_i32(request.pending.base_E, "masked DFlash base frontier");
+        previous_accepted[row] = dflash_host_egress->accepted_drafts[row];
+        configs[row]           = request.sampling_host;
+        any                    = any || active[row] != 0;
+    }
+    if (!any) { return; }
+
+    const auto started = Clock::now();
+    try {
+        const auto stream = device.stream();
+        // The in-round accept advanced the row lengths. Restore the round's base so the masked
+        // accept's sampling positions are the round's own.
+        CUDA_CHECK(cudaMemcpyAsync(frame.execution_frontiers.data, base.data(),
+                                   lanes.size() * sizeof(std::int32_t), cudaMemcpyHostToDevice,
+                                   stream));
+        // The accept op reads its configs from the round ingress. Publish the real configs,
+        // including each constrained lane's graph-stable mask pointer, for this pass.
+        auto* sampling = reinterpret_cast<ops::SamplingConfig*>(
+            static_cast<unsigned char*>(frame.ingress.data) +
+            offsetof(qwen3_8_flash_next::DFlashDecodeIngress, sampling));
+        CUDA_CHECK(cudaMemcpyAsync(sampling, configs.data(),
+                                   lanes.size() * sizeof(ops::SamplingConfig),
+                                   cudaMemcpyHostToDevice, stream));
+        auto* active_rows = reinterpret_cast<std::int32_t*>(
+            static_cast<unsigned char*>(frame.ingress.data) +
+            offsetof(qwen3_8_flash_next::DFlashDecodeIngress, accept_rows));
+        CUDA_CHECK(cudaMemcpyAsync(active_rows, active.data(), lanes.size() * sizeof(std::int32_t),
+                                   cudaMemcpyHostToDevice, stream));
+
+        const std::size_t stride  = grammar_mask_stride();
+        const std::size_t columns = grammar_mask_columns();
+        // One host slab per row: the mask uploads are asynchronous, so rows must not overwrite a
+        // shared source buffer while an earlier row's copy is still in flight.
+        const std::size_t slab_words = stride * columns;
+        if (dflash_mask_scratch.size() < slab_words * lanes.size()) {
+            dflash_mask_scratch.resize(slab_words * lanes.size());
+        }
+        for (std::size_t row = 0; row < lanes.size(); ++row) {
+            if (!active[row]) { continue; }
+            const std::uint32_t lane  = lanes[row];
+            const std::int32_t extent = dflash_host_ingress->proposal_extents[row];
+            if (extent < 0 || extent > static_cast<std::int32_t>(draft_window)) {
+                throw std::logic_error("masked DFlash refine has an invalid proposal extent");
+            }
+            const std::span<std::uint32_t> slab(dflash_mask_scratch.data() + row * slab_words,
+                                                slab_words);
+            const std::span<const std::int32_t> drafts(
+                dflash_host_drafts.data() + row * draft_window, static_cast<std::size_t>(extent));
+            (void)masks.fill(masks.context, lane, drafts, slab);
+            CUDA_CHECK(
+                cudaMemcpyAsync(grammar_masks.slice(1, static_cast<std::int32_t>(lane), 1).data,
+                                slab.data(), slab.size_bytes(), cudaMemcpyHostToDevice, stream));
+        }
+
+        Tensor target_tokens   = frame.target_argmax.slice(1, 0, batch);
+        Tensor target_logits   = frame.target_logits.slice(2, 0, batch);
+        Tensor drafts          = frame.draft_tokens.slice(1, 0, batch);
+        Tensor current_extents = frame.proposal_extents.slice(0, 0, batch);
+        Tensor frontiers       = frame.execution_frontiers.slice(0, 0, batch);
+        Tensor anchors         = frame.anchors.slice(0, 0, batch);
+        Tensor licensed_tokens = frame.licensed_tokens.slice(1, 0, batch);
+        Tensor licensed_counts = frame.licensed_counts.slice(0, 0, batch);
+        Tensor accepted        = frame.accepted_drafts.slice(0, 0, batch);
+        Tensor target_hidden   = frame.target_hidden.slice(2, 0, batch);
+        Tensor selected_hidden = frame.target_continuation_hidden.slice(1, 0, batch);
+        Tensor destinations    = frame.state_destination_slots.slice(0, 0, batch);
+
+        work.reset();
+        ops::speculative_accept_greedy_drafts(target_tokens, target_logits, drafts, current_extents,
+                                              frontiers, anchors, licensed_tokens, licensed_counts,
+                                              accepted, TextConfig::token_domain, frame.sampling,
+                                              work, device.execution_view(), active_rows);
+        ops::speculative_select_accepted_hidden(target_hidden, accepted, selected_hidden, stream);
+        ops::scatter(selected_hidden, destinations, state_images->continuation_hidden_store(),
+                     stream);
+        CUDA_CHECK(cudaMemcpyAsync(dflash_host_egress, frame.egress.data,
+                                   sizeof(qwen3_8_flash_next::DFlashDecodeEgress),
+                                   cudaMemcpyDeviceToHost, stream));
+        device.synchronize();
+    } catch (...) {
+        try {
+            device.synchronize();
+        } catch (...) {}
+        work.reset();
+        clear_execution_failure_lanes(lanes);
+        throw;
+    }
+    const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
+    for (std::size_t row = 0; row < lanes.size(); ++row) {
+        if (!active[row]) { continue; }
+        const std::uint32_t lane      = lanes[row];
+        RequestControl& request       = requests[lane];
+        const std::int32_t count_i    = dflash_host_egress->licensed_counts[row];
+        const std::int32_t accepted_i = dflash_host_egress->accepted_drafts[row];
+        const std::uint32_t extent =
+            static_cast<std::uint32_t>(dflash_host_ingress->proposal_extents[row]);
+        if (count_i <= 0 || count_i > static_cast<std::int32_t>(width) || accepted_i < 0 ||
+            accepted_i + 1 != count_i || accepted_i > static_cast<std::int32_t>(extent)) {
+            throw std::runtime_error("masked DFlash refine returned invalid row metadata");
+        }
+        const std::span<const TokenId> row_tokens(dflash_host_egress->licensed_tokens.data() +
+                                                      row * width,
+                                                  static_cast<std::size_t>(count_i));
+        validate_licensed_tokens(row_tokens);
+        const std::uint32_t previous = static_cast<std::uint32_t>(previous_accepted[row]);
+        const std::uint32_t refined  = static_cast<std::uint32_t>(accepted_i);
+        request.speculative_stats.accepted_tokens =
+            request.speculative_stats.accepted_tokens - previous + refined;
+        for (std::uint32_t position = 0; position < extent; ++position) {
+            auto& accepted_at = request.speculative_stats.accepted_per_position[position];
+            accepted_at =
+                accepted_at - (position < previous ? 1U : 0U) + (position < refined ? 1U : 0U);
+        }
+        request.pending.produced = static_cast<std::uint32_t>(count_i);
+        request.timings.decode_seconds += seconds;
     }
 }
 

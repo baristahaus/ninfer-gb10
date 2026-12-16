@@ -183,12 +183,14 @@ template <class S>
 __launch_bounds__(S::kSamplerBlock) __global__ void speculative_sampling_partial_topk_kernel(
     const __nv_bfloat16* logits, const std::int32_t* drafts, const std::int32_t* current_extents,
     const SamplingConfig* configs, std::int32_t token_domain, std::int32_t physical_rows,
-    std::int32_t cols, std::int32_t k, Workspace workspace, std::size_t workspace_row_stride) {
+    std::int32_t cols, std::int32_t k, Workspace workspace, std::size_t workspace_row_stride,
+    const std::int32_t* active_rows) {
     const int row     = static_cast<int>(blockIdx.z);
     const int col     = static_cast<int>(blockIdx.y);
     const int partial = static_cast<int>(blockIdx.x);
-    int extent        = current_extents[row];
-    extent            = extent < 0 ? 0 : (extent > k ? k : extent);
+    if (active_rows != nullptr && active_rows[row] == 0) { return; }
+    int extent = current_extents[row];
+    extent     = extent < 0 ? 0 : (extent > k ? k : extent);
     if (col > extent) { return; }
     const SamplingConfig cfg = configs[row];
     const bool greedy        = !(cfg.temperature > 0.0f);
@@ -262,14 +264,16 @@ __launch_bounds__(S::kSamplerGroupBlock) __global__ void speculative_sampling_gr
     std::int32_t* lengths, std::int32_t* anchors, std::int32_t* licensed_tokens,
     std::int32_t* licensed_counts, std::int32_t* accepted, const SamplingConfig* configs,
     std::int32_t token_domain, std::int32_t cols, std::int32_t partial_blocks,
-    std::int32_t group_count, Workspace workspace, std::size_t workspace_row_stride) {
+    std::int32_t group_count, Workspace workspace, std::size_t workspace_row_stride,
+    const std::int32_t* active_rows) {
     const int row   = static_cast<int>(blockIdx.z);
     const int group = static_cast<int>(blockIdx.x);
     const int col   = static_cast<int>(blockIdx.y);
     const int tid   = threadIdx.x;
-    const int k     = cols - 1;
-    int extent      = current_extents[row];
-    extent          = extent < 0 ? 0 : (extent > k ? k : extent);
+    if (active_rows != nullptr && active_rows[row] == 0) { return; }
+    const int k = cols - 1;
+    int extent  = current_extents[row];
+    extent      = extent < 0 ? 0 : (extent > k ? k : extent);
     if (col > extent) { return; }
     const SamplingConfig cfg        = configs[row];
     const std::int32_t* row_targets = target_tokens + row * cols;

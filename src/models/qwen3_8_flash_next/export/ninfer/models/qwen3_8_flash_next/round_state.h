@@ -119,6 +119,10 @@ struct DFlashDecodeIngress {
     std::array<std::int32_t, kMaximumConcurrency> active_lanes{};
     std::array<std::int32_t, kMaximumConcurrency> state_source_slots{};
     std::array<std::int32_t, kMaximumConcurrency> state_destination_slots{};
+    // Refined masked-accept membership: one flag per row. The in-round accept ignores it (it
+    // runs the deferred raw pass for constrained rows); the post-round masked accept selects
+    // exactly the rows whose flag is one.
+    std::array<std::int32_t, kMaximumConcurrency> accept_rows{};
     std::array<ops::SamplingConfig, kMaximumConcurrency> sampling{};
     // Per row b, the two tokens before the anchor, nearest first: {t_-1, t_-2}; negative where
     // the sequence has no token. The PLE n-gram hash of the verify columns reads them.

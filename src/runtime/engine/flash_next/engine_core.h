@@ -2492,6 +2492,52 @@ private:
         }
     }
 
+    // The Program's masked-accept refine asks back for the per-column masks of the drafts its
+    // round just proposed. The grammar session owns the mask; the Program owns the staging and
+    // the accept. `words` is the Program's full lane slab, so the live columns are padded to the
+    // program stride and every unstaged column is cleared.
+    static std::uint32_t fill_round_masks(void* context, std::uint32_t lane,
+                                          std::span<const std::int32_t> drafts,
+                                          std::span<std::uint32_t> words) {
+        auto& self = *static_cast<EngineCore*>(context);
+        if (lane >= kMaximumConcurrency || self.slots_[lane] == nullptr) {
+            throw std::logic_error("round mask source has no active request");
+        }
+        const auto& request = self.slots_[lane];
+        if (!request->output.constrained()) {
+            throw std::logic_error("round mask source row is unconstrained");
+        }
+        const std::size_t grammar_words = request->output.grammar_mask_words();
+        const std::size_t stride        = self.instance_.program->grammar_mask_stride();
+        const std::size_t columns       = self.instance_.program->grammar_mask_columns();
+        if (drafts.size() + 1 > columns || words.size() != stride * columns) {
+            throw std::logic_error("round mask source has an invalid mask shape");
+        }
+        const std::size_t needed = (drafts.size() + 1) * grammar_words;
+        self.round_mask_scratch_.resize(needed);
+        const std::uint32_t dead = request->output.grammar_masks(drafts, self.round_mask_scratch_);
+        for (std::size_t column = 0; column <= drafts.size(); ++column) {
+            auto* target = words.data() + column * stride;
+            std::memcpy(target, self.round_mask_scratch_.data() + column * grammar_words,
+                        grammar_words * sizeof(std::uint32_t));
+            std::memset(target + grammar_words, 0,
+                        (stride - grammar_words) * sizeof(std::uint32_t));
+        }
+        std::fill(words.begin() + static_cast<std::ptrdiff_t>((drafts.size() + 1) * stride),
+                  words.end(), 0);
+        return dead;
+    }
+
+    void refine_masked_decode(const RoundMembership& membership) {
+        if constexpr (requires(Program& program, std::span<const SequenceHandle> sequences,
+                               const GrammarMaskSource& source) {
+                          program.refine_masked_dflash_round(sequences, source);
+                      }) {
+            GrammarMaskSource source{this, &EngineCore::fill_round_masks};
+            instance_.program->refine_masked_dflash_round(membership.sequence_span(), source);
+        }
+    }
+
     void run_decode_round(const RoundMembership& membership,
                           const std::array<bool, kMaximumConcurrency>& cancelled_at_unit_start) {
         nvtx::ScopedRange decode_range(nvtx::Name::Decode, nvtx::Category::Decode,
@@ -2503,6 +2549,10 @@ private:
         ProgramCallScope program_call(*this);
         auto pending = instance_.program->decode(
             membership.sequence_span(), membership.budget_span(), &program_call.failed_timing());
+        // A constrained speculative round proposes inside the round, so its verify-column masks
+        // are only computable from the drafts it just produced. The Program re-runs the accept
+        // for those rows with the masks staged here; unconstrained rows keep their round result.
+        refine_masked_decode(membership);
         program_call.finish(pending.execution_timing());
         commit_pending(std::move(pending), membership.lane_span(), true, cancelled_at_unit_start);
         publish_runtime_stats();
@@ -2968,6 +3018,8 @@ private:
     std::size_t current_decode_lane_count_ = 0;
     RuntimeStats cumulative_stats_;
     RuntimeStats published_stats_;
+    // Packed tokenizer-domain masks for one lane's verify columns, reused across rounds.
+    std::vector<std::uint32_t> round_mask_scratch_;
     bool stopping_                                       = false;
     bool failed_                                         = false;
     static constexpr std::uint32_t kOomBackoffIterations = 4;

@@ -37,7 +37,9 @@ namespace ninfer::ops {
  *   correction/bonus token; lengths[b]+=L. In every mode, each produced token increments
  *   configs[b].token_counts when that pointer is non-null. current_extents and all other inputs
  *   remain unchanged. Request statistics are
- *   deliberately outside this Op.
+ *   deliberately outside this Op. When `active_rows` is non-null it is a device I32 [B] flag
+ *   vector: rows whose flag is zero are skipped entirely (no lengths/anchors/tokens/statistics
+ *   or RNG consumption). A null pointer means every row is active.
  *
  * Workspace:
  *   Caller-owned transient storage reported by
@@ -48,7 +50,8 @@ void speculative_accept_greedy_drafts(const Tensor& target_tokens, const Tensor&
                                       Tensor& lengths, Tensor& anchors, Tensor& licensed_tokens,
                                       Tensor& licensed_counts, Tensor& accepted,
                                       std::int32_t token_domain, const SamplingConfig* configs,
-                                      MemoryArena& workspace, CudaExecutionView execution);
+                                      MemoryArena& workspace, CudaExecutionView execution,
+                                      const std::int32_t* active_rows = nullptr);
 
 // Caller-owned transient capacity over the inclusive draft-count and batch intervals.
 // The raw-greedy execution envelope requires no workspace.

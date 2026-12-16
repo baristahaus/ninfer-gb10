@@ -10,9 +10,10 @@ __launch_bounds__(S::kSamplerBlock) __global__ void speculative_accept_greedy_dr
     const std::int32_t* current_extents, std::int32_t* lengths, std::int32_t* anchors,
     std::int32_t* licensed_tokens, std::int32_t* licensed_counts, std::int32_t* accepted,
     const SamplingConfig* configs, std::int32_t token_domain, std::int32_t physical_rows,
-    std::int32_t k) {
-    const int tid                   = threadIdx.x;
-    const int row                   = static_cast<int>(blockIdx.x);
+    std::int32_t k, const std::int32_t* active_rows) {
+    const int tid = threadIdx.x;
+    const int row = static_cast<int>(blockIdx.x);
+    if (active_rows != nullptr && active_rows[row] == 0) { return; }
     const int cols                  = k + 1;
     int extent                      = current_extents[row];
     extent                          = extent < 0 ? 0 : (extent > k ? k : extent);

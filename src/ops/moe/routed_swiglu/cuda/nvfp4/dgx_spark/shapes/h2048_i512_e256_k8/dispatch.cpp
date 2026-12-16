@@ -19,7 +19,8 @@ Plan select_plan(const SwiGLUProfile&, int tokens, int) {
 
 const ShapePolicy& nvfp4_h2048_i512_e256_k8() {
     static const ShapePolicy policy{.select                = select_plan,
-                                    .allocation_boundaries = kAllocationBoundaries};
+                                    .allocation_boundaries = kAllocationBoundaries,
+                                    .all_slice_tokens      = 65536};
     return policy;
 }
 } // namespace ninfer::ops::detail::moe_routed

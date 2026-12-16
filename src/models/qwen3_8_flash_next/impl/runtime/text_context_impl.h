@@ -958,7 +958,7 @@ void TextContext::ordinary_decode_batch(const Tensor& ids, const Tensor& cache_p
         }
         ops::linear(hidden, *lm_head_, logits, execution);
         qwen3_8_flash_next::detail::capture_target_logits("ordinary", ids, cache_positions, nullptr,
-                                                          kv_table_rows, logits, stream);
+                                                          &kv_table_rows, logits, stream);
     }
     work_.reset();
 }
@@ -1026,7 +1026,7 @@ void TextContext::target_verify_batch_impl(const Tensor& ids, const Tensor& cach
         }
         ops::linear(flat_hidden, *lm_head_, flat_logits, execution);
         qwen3_8_flash_next::detail::capture_target_logits(
-            "verify", ids, cache_positions, &valid_columns, kv_table_rows, flat_logits, stream);
+            "verify", ids, cache_positions, &valid_columns, &kv_table_rows, flat_logits, stream);
         ops::argmax(flat_logits, flat_tokens, kCfg.token_domain, execution);
     }
     work_.reset();
@@ -1777,6 +1777,8 @@ TextContext::prefill_impl(std::span<const int> ids, const TextPrefill* text_pref
                 Tensor last_xf = xf.slice(1, len - 1, 1);
                 Tensor logits  = matrix_window(io_.logits, 1);
                 ops::linear(last_xf, *lm_head_, logits, execution);
+                qwen3_8_flash_next::detail::capture_target_logits("prefill", ids_device, positions,
+                                                                  nullptr, nullptr, logits, s);
                 // Set io_.pos to the bonus token's absolute position (base + T) before picking so
                 // the sampler RNG is keyed by it (prefill purpose keeps it distinct from the first
                 // decode step, which reuses the same io_.pos).

@@ -27,9 +27,6 @@ namespace ninfer::flashnext_runtime {
 
 using namespace ninfer::runtime;
 
-inline constexpr std::uint32_t kDiscretePrefillChunk   = 1024;
-inline constexpr std::uint32_t kIntegratedPrefillChunk = 4096;
-
 template <class Package>
 struct FlashNextInstanceT {
     using ModelContract = Package;

@@ -253,7 +253,7 @@ The table lists executable defaults. The examples above select FP8 KV and MTP3.
 |---|---|---:|
 | `--max-context N` | per-sequence logical context ceiling | `2048` |
 | `--kv-capacity N\|auto` | explicit shared Main Text KV capacity, or maximize it from remaining GPU memory; omitted means `--max-context` | `2048` |
-| `--prefill-chunk N` | text-prefill chunk, in multiples of 128 | device default: `4096` on an integrated GPU (GB10), `1024` on a discrete one |
+| `--prefill-chunk N` | text-prefill chunk, in multiples of 128 | auto-fit: the largest chunk the post-weights budget holds, capped at `16384` when every expert is resident and at `65536` when experts stream; `default` selects the same auto-fit |
 | `--max-tokens N` | requested output-token limit | `128` |
 | `--device N` | CUDA device index | `0` |
 | `--kv-dtype bf16\|int8\|fp8\|nvfp4\|k8v4` | KV-cache storage | `bf16` |
@@ -365,7 +365,10 @@ workspace contains a general execution prefix and a fixed item-output handoff re
 may reuse the full backing before producing the output; Text/MTP/decode work remains inside the
 general prefix while the handoff is live. The capacity is therefore the maximum legal simultaneous
 extent, not the sum of Text, Vision scratch, and Vision output allocations. Text prefill uses
-`min(--prefill-chunk,--max-context)`; Vision keeps the existing 32,768-token aggregate prompt budget
+`min(--prefill-chunk,--max-context)`; an omitted or `default` chunk is auto-fitted at startup from the
+resolved memory budget (the largest multiple of 128 that keeps the requested KV capacity, with the
+resident-expert window capped at 16,384 tokens), so a prompt shorter than the resolved chunk is one
+prefill chunk. Vision keeps the existing 32,768-token aggregate prompt budget
 but plans Device execution for the registered 16,384-token maximum single item. Requests perform no
 project-owned device allocation or growth. Context-cache capacity controls are intentionally absent
 from this one-request interface; the persistent Engine and server routes own cross-request reuse and

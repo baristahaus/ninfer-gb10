@@ -413,13 +413,10 @@ int run(Fixture& f, CudaExecutionView execution, int tokens, ops::ExpertSubsetKi
 
 // Graph replay must be bit-identical to eager on every bit-deterministic path
 // (plan/nvfp4-scope.md §8.1: capture must not bake provenance or allocator
-// state that eager execution resolves differently). Shapes whose epilogue
-// folds through the FP32 routed_sum accumulator use atomicAdd: float atomics
-// are not associative, so their arrival order is schedule-dependent and bit
-// equality cannot hold by construction (the accepted 2560 lane has the same
-// structure — block_scaled/nvfp4/compute.cuh atomic epilogue). Those shapes
-// get a tight ULP budget instead, three orders below any real state bug
-// (double-counting would be O(reference)).
+// state that eager execution resolves differently). Every shape now folds the
+// routed term through the strided contribution rows and a deterministic
+// top-k combine, so no epilogue depends on float-atomic arrival order and bit
+// equality must hold at every token count, the prefill widths included.
 int graph_bitwise_cases(Fixture& f, CudaExecutionView execution) {
     using ops::ExpertSubsetKind;
     using ops::MoeEpilogue;
@@ -428,12 +425,10 @@ int graph_bitwise_cases(Fixture& f, CudaExecutionView execution) {
     struct Probe {
         int tokens;
         bool shared;
-        bool atomic; // policy: atomic_output = tokens >= 128
     };
 
-    for (auto [tokens, shared, atomic] :
-         {Probe{1, false, false}, Probe{8, true, false}, Probe{65, false, false},
-          Probe{128, true, true}, Probe{1024, false, true}}) {
+    for (auto [tokens, shared] : {Probe{1, false}, Probe{8, true}, Probe{65, false},
+                                  Probe{128, true}, Probe{1024, false}, Probe{4096, false}}) {
         const auto dtype = DType::FP32;
         std::vector<float> x(std::size_t(tokens) * H);
         for (int t = 0; t < tokens; ++t) {
@@ -499,19 +494,11 @@ int graph_bitwise_cases(Fixture& f, CudaExecutionView execution) {
                 worst = std::max(worst, double(std::abs(eager[i] - replayed[i])));
                 scale = std::max(scale, double(std::abs(eager[i])));
             }
-            // 1e-5 relative: ~2 orders above the observed reorder noise
-            // (~1e-7 relative on this shape) and ~5 orders below what any
-            // missed reset or double accumulation would produce.
-            const bool within = exact || (atomic && worst <= 1e-5 * std::max(1.0, scale));
-            if (!exact && !within) {
+            if (!exact) {
                 std::cerr << "graph bitwise mismatch: tokens=" << tokens << " shared=" << shared
                           << " replay=" << replay << " max_abs_diff=" << worst
                           << " max_ref=" << scale << '\n';
                 ++failures;
-            }
-            if (within && !exact) {
-                std::cout << "graph replay within ULP budget (atomic epilogue): tokens=" << tokens
-                          << " shared=" << shared << " max_abs_diff=" << worst << '\n';
             }
         }
         cuda_check(cudaGraphExecDestroy(executable), "destroy bitwise exec");

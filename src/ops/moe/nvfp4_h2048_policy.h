@@ -12,7 +12,8 @@
 //   tokens <= 16       8-column job tiles
 //   tokens <= 64       single-CTA grouping (the whole batch fits one rank array)
 //   tokens <= 128      32-column tiles, strided per-assignment contributions
-//   tokens >= 128      atomic output accumulation, 32-column tiles
+//   tokens > 128       strided per-assignment contributions + a deterministic combine,
+//                      64-column down tiles (the prefill product path)
 //   tokens >= 3584     128-column gate/up tiles
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/launch.h"
 #include "ops/moe/kernels/cuda/routing/launch.h"
@@ -25,11 +26,16 @@ inline constexpr int kGroupedRouterFirst = 47;
 
 inline void select_block_scaled(kernel::block_scaled::h2048_i512_e256_k8::Plan& plan, int tokens) {
     const int columns = tokens <= 16 ? 8 : tokens <= 128 ? 32 : 64;
-    plan = {.format                = QType::NVFP4,
-            .gate_columns          = tokens >= 3584 ? 128 : columns,
-            .down_columns          = columns,
-            .vector                = tokens == 1,
-            .atomic_output         = tokens >= 128,
+    plan = {.format       = QType::NVFP4,
+            .gate_columns = tokens >= 3584 ? 128 : columns,
+            .down_columns = columns,
+            .vector       = tokens == 1,
+            // The prefill down product writes one row per (assignment, output) and the
+            // combine folds the top-k coefficients in assignment order. Per-output
+            // atomicAdd was 8-way contended on the same line and its arrival order was
+            // schedule-dependent; this path is a streaming write and is bit-stable.
+            .atomic_output         = false,
+            .bf16_pairs            = tokens > 128,
             .single_block_grouping = tokens <= 64,
             .shared_algorithm      = tokens < 8 ? kernel::block_scaled::SharedAlgorithm::Vector
                                                 : kernel::block_scaled::SharedAlgorithm::Mma,

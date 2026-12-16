@@ -7,7 +7,8 @@ namespace ninfer::ops::detail::moe_cuda::block_scaled::h2048_i512_e256_k8 {
 // Sizes every buffer with this shape's constants. The shared term is the Q8
 // row-split FFN the 35B loader builds, so its intermediate width is a parameter.
 template <class Arena>
-Storage allocate(Arena& arena, const Plan& plan, int tokens, bool routed, int shared_intermediate) {
+Storage allocate(Arena& arena, const Plan& plan, int tokens, bool routed, int shared_intermediate,
+                 bool needs_inverse) {
     Storage out;
     if (routed && plan.vector) {
         out.vector_activation =
@@ -29,6 +30,12 @@ Storage allocate(Arena& arena, const Plan& plan, int tokens, bool routed, int sh
         out.product_scales = bytes(std::size_t(assignments) * (kIntermediate / 16));
         if (plan.atomic_output) {
             out.routed_sum = static_cast<float*>(arena.alloc(DType::FP32, {kHidden, tokens}).data);
+        } else if (plan.bf16_pairs) {
+            // Per-pair rows in BF16: the down product's values are already the
+            // reference BF16 slot rows, and the combine reads them in assignment
+            // order. Halving the row width halves the prefill pair traffic.
+            out.contributions_bf16 =
+                static_cast<void*>(arena.alloc(DType::BF16, {kHidden, assignments}).data);
         } else {
             out.contributions =
                 static_cast<float*>(arena.alloc(DType::FP32, {kHidden, assignments}).data);
@@ -43,7 +50,10 @@ Storage allocate(Arena& arena, const Plan& plan, int tokens, bool routed, int sh
         g.jobs             = integers(1);
         if (plan.dense.gate_columns) g.load_range = integers(2);
         g.assignments = integers(assignments);
-        if (!plan.atomic_output) { g.inverse = integers(assignments); }
+        // The combine reads the pair rows by assignment; `inverse` is only the
+        // membership flag a masked subset needs, so the All prefill path does
+        // not allocate or test it.
+        if (!plan.atomic_output && needs_inverse) { g.inverse = integers(assignments); }
     }
     if (shared_intermediate) {
         const bool vector     = plan.shared_algorithm == SharedAlgorithm::Vector;

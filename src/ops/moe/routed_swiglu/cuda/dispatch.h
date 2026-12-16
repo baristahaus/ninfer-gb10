@@ -29,11 +29,15 @@ struct ShapePolicy {
     Plan (*select)(const SwiGLUProfile&, int tokens, int shared_intermediate);
     std::span<const int> allocation_boundaries;
     int masked_slice_tokens = 4096;
+    // The unsubsetted token window one launch may cover. The prefill chunk is
+    // this wide when the shape can hold the pair rows; a masked row stays on
+    // the smaller bound because its route set changes per row.
+    int all_slice_tokens = 4096;
 
     int slice_tokens(ExpertSubsetKind subset) const {
         return subset == ExpertSubsetKind::MaskOnes || subset == ExpertSubsetKind::MaskZeros
                    ? masked_slice_tokens
-                   : 4096;
+                   : all_slice_tokens;
     }
 
     bool scaled_shared = true;

@@ -39,8 +39,11 @@ void launch_mma(const Tensor& x, const CudaSwiGLUExperts& experts, const ExpertR
         Gate ? experts.bank.gate_up : experts.bank.down,
         Gate ? *experts.activation_divisors.gate_up : *experts.activation_divisors.down,
         *experts.activation_divisors.down, s.groups, s.product_codes,
-        static_cast<std::uint8_t*>(s.product_scales), s.contributions,
-        static_cast<const float*>(routes.coefficients.data), s.routed_sum, subtiles);
+        static_cast<std::uint8_t*>(s.product_scales),
+        s.contributions_bf16 != nullptr ? s.contributions_bf16
+                                        : static_cast<void*>(s.contributions),
+        plan.bf16_pairs, static_cast<const float*>(routes.coefficients.data), s.routed_sum,
+        subtiles);
     CUDA_CHECK(cudaGetLastError());
 }
 

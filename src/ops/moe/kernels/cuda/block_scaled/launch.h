@@ -40,8 +40,11 @@ struct Plan {
     // belonging to one expert. The entry policy owns the maximum slice size.
     QType format     = QType::NVFP4;
     int gate_columns = 0, down_columns = 0;
-    bool vector                = false;
-    bool atomic_output         = false;
+    bool vector        = false;
+    bool atomic_output = false;
+    // The h2048 non-atomic pair rows are BF16 for the prefill widths; the
+    // short verify windows keep the FP32 rows so their numerics are unchanged.
+    bool bf16_pairs            = false;
     bool single_block_grouping = false;
     // GU consumes the original expert-major jobs; only down may reorder them.
     bool column_major_down      = false;
@@ -82,9 +85,12 @@ struct Storage {
     std::uint8_t* product_codes = nullptr;
     void* product_scales        = nullptr;
     float* contributions        = nullptr;
-    float* vector_activation    = nullptr;
-    float* routed_sum           = nullptr;
-    void* shared_activation     = nullptr;
+    // The h2048 prefill pair rows: BF16 [kHidden, assignments], token-major. The
+    // generic shapes keep the FP32 `contributions` above.
+    void* contributions_bf16 = nullptr;
+    float* vector_activation = nullptr;
+    float* routed_sum        = nullptr;
+    void* shared_activation  = nullptr;
     Groups groups{};
 };
 

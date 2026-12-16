@@ -200,7 +200,7 @@ __global__ __launch_bounds__(
                                                      float product_divisor, Groups groups,
                                                      std::uint8_t* product,
                                                      std::uint8_t* product_scales,
-                                                     float* contributions,
+                                                     void* contributions, bool bf16_pairs,
                                                      const float* coefficients, float* routed_sum,
                                                      int subtiles, int feature_rows = 0,
                                                      int cache_policy         = 0,
@@ -330,13 +330,21 @@ __global__ __launch_bounds__(
                         const int c = column + (v & 1);
                         if (c < end) {
                             const int row = row0 + warp_m * 32 + m * 16 + (lane >> 2) + (v / 2) * 8;
+                            const int assignment = groups.assignments[c];
                             if constexpr (Atomic) {
-                                const int assignment = groups.assignments[c];
                                 atomicAdd(routed_sum + std::int64_t(assignment / kTopK) * kHidden +
                                               row,
                                           acc[m][n][v] * factor * coefficients[assignment]);
+                            } else if (bf16_pairs) {
+                                // Token-major BF16 pair rows: assignment = token*kTopK + j, so a
+                                // token's kTopK rows are contiguous and the combine reads one
+                                // contiguous window per output element.
+                                static_cast<__nv_bfloat16*>(
+                                    contributions)[std::int64_t(assignment) * kHidden + row] =
+                                    __float2bfloat16_rn(acc[m][n][v] * factor);
                             } else {
-                                contributions[std::int64_t(c) * kHidden + row] =
+                                static_cast<float*>(
+                                    contributions)[std::int64_t(assignment) * kHidden + row] =
                                     acc[m][n][v] * factor;
                             }
                         }

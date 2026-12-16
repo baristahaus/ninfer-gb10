@@ -33,7 +33,7 @@ namespace ninfer::models::qwen3_8_flash_next::detail {
 
 // Maintainer-only capture. Synchronous copies must never enter a CUDA graph.
 inline void capture_target_logits(const char* route, const Tensor& ids, const Tensor& positions,
-                                  const Tensor* valid_columns, const Tensor& table_rows,
+                                  const Tensor* valid_columns, const Tensor* table_rows,
                                   const Tensor& logits, cudaStream_t stream) {
     static const char* directory = std::getenv("NINFER_FLASH_NEXT_LOGITS_DIR");
     if (directory == nullptr || *directory == '\0') { return; }
@@ -47,7 +47,10 @@ inline void capture_target_logits(const char* route, const Tensor& ids, const Te
     }
     std::vector<std::int32_t> tokens(ids.numel()), offsets(positions.numel());
     std::vector<std::uint16_t> values(logits.numel());
-    std::vector<std::int32_t> valid(table_rows.numel(), 1), rows(table_rows.numel());
+    const std::int32_t table_rows_count =
+        table_rows != nullptr ? static_cast<std::int32_t>(table_rows->numel()) : 0;
+    std::vector<std::int32_t> valid(static_cast<std::size_t>(table_rows_count), 1),
+        rows(static_cast<std::size_t>(table_rows_count));
     CUDA_CHECK(
         cudaMemcpyAsync(tokens.data(), ids.data, ids.bytes(), cudaMemcpyDeviceToHost, stream));
     CUDA_CHECK(cudaMemcpyAsync(offsets.data(), positions.data, positions.bytes(),
@@ -58,8 +61,10 @@ inline void capture_target_logits(const char* route, const Tensor& ids, const Te
         CUDA_CHECK(cudaMemcpyAsync(valid.data(), valid_columns->data, valid_columns->bytes(),
                                    cudaMemcpyDeviceToHost, stream));
     }
-    CUDA_CHECK(cudaMemcpyAsync(rows.data(), table_rows.data, table_rows.bytes(),
-                               cudaMemcpyDeviceToHost, stream));
+    if (table_rows != nullptr) {
+        CUDA_CHECK(cudaMemcpyAsync(rows.data(), table_rows->data, table_rows->bytes(),
+                                   cudaMemcpyDeviceToHost, stream));
+    }
     CUDA_CHECK(cudaStreamSynchronize(stream));
     static std::atomic<std::uint64_t> serial{0};
     const auto stem = std::filesystem::path(directory) / std::to_string(serial.fetch_add(1));
@@ -74,8 +79,12 @@ inline void capture_target_logits(const char* route, const Tensor& ids, const Te
         {"valid_columns", valid},
         {"kv_table_rows", rows},
         {"vocab", logits.ne[0]},
-        {"width", std::string_view(route) == "ordinary" ? 1 : ids.ne[0]},
-        {"batch", std::string_view(route) == "ordinary" ? ids.ne[0] : ids.ne[1]}};
+        {"width", std::string_view(route) == "ordinary" || std::string_view(route) == "prefill"
+                      ? 1
+                      : ids.ne[0]},
+        {"batch", std::string_view(route) == "ordinary" || std::string_view(route) == "prefill"
+                      ? 1
+                      : ids.ne[1]}};
     if (!binary || !metadata) { throw std::runtime_error("cannot write Flash-Next logit capture"); }
 }
 

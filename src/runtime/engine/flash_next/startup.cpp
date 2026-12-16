@@ -190,10 +190,10 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
     device_phase.complete();
     wait_for_integrated_memory_release(device);
 
-    if (options.prefill_chunk == 0) {
-        options.prefill_chunk =
-            device.properties().integrated ? kIntegratedPrefillChunk : kDiscretePrefillChunk;
-    }
+    // A zero chunk is the auto-fit request: the largest chunk the post-weights budget can hold,
+    // capped by the expert-residency window rule below. An explicit value is the operator's
+    // number and is never resized here.
+    const bool auto_prefill_chunk = options.prefill_chunk == 0;
     normalize_flash_next_cache_options(options, device.properties().integrated);
 
     // The geometry dispatch happened in construct_flash_next; this body only refuses what the
@@ -224,8 +224,14 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
         binder.set_shard_transform(Model::shard_transform(width, rank));
         plans.push_back(Model::plan_load(binder, options, Model::WeightsProfile::Nvfp4));
     }
-    auto planner     = Model::make_sequence_planner(device, options, Model::WeightsProfile::Nvfp4);
-    const auto curve = planner.capacity_curve();
+    // The weights load does not depend on the chunk. A minimum-chunk planner prices the KV
+    // capacity request before the load; the resolved chunk is chosen after materialization,
+    // where the budget is the real post-weights figure.
+    auto probe_options          = options;
+    probe_options.prefill_chunk = 128U;
+    auto probe_planner =
+        Model::make_sequence_planner(device, probe_options, Model::WeightsProfile::Nvfp4);
+    const auto probe_curve = probe_planner.capacity_curve();
 
     // SP-4 tiered banks: the device budget = the obtainable bytes less the startup reserve
     // (state slots, workspaces, graph pools, KV headroom); the plain device objects and the
@@ -244,6 +250,11 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
     // before the group existed, so that lane's numbers are unchanged.
     std::vector<RankWeightsFor<Model>> rank_weights;
     rank_weights.reserve(plans.size());
+    // Whether every routed expert of every rank stays resident on its device after the tier
+    // budget is applied. This is the window rule the auto-fit uses: a fully resident card reads
+    // longer prompts in chunks no larger than 16,384 tokens, while a streaming card amortizes
+    // the host read over the largest chunk the budget allows.
+    bool all_experts_resident = true;
     for (int rank = 0; rank < width; ++rank) {
         DeviceContext& rank_device          = execution->device(rank);
         typename Model::LoadPlan& rank_plan = plans[static_cast<std::size_t>(rank)];
@@ -304,8 +315,13 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
                 "tiered loads on an integrated device require an explicit --kv-capacity; the "
                 "auto resolver cannot see the pinned warm mini-banks");
         }
-        (void)resolve_kv_capacity(options.kv_capacity, curve,
+        (void)resolve_kv_capacity(options.kv_capacity, probe_curve,
                                   obtainable - storage.device_capacity_bytes - tier_pinned);
+        for (const auto& tier : storage.tier_objects) {
+            if (tier.hot_experts + tier.cache_slots < tier.new_order.size()) {
+                all_experts_resident = false;
+            }
+        }
 
         // The load summary describes the execution device, so only rank 0 contributes its formats.
         if (rank == 0) {
@@ -334,8 +350,55 @@ ConstructedFlashNextModel construct_flash_next_model(EngineOptions& options,
 
     StartupPhaseScope planning_phase(options.startup_observer, StartupPhase::TargetFinalize);
     const auto budget = obtainable_device_bytes(device, options, true);
-    auto resolution   = resolve_kv_capacity(options.kv_capacity, curve, budget);
-    auto sequence     = std::move(planner).finalize(resolution.main_page_groups);
+    if (auto_prefill_chunk) {
+        // Basalt's prompt window: a chunk larger than 16,384 tokens costs more than it saves on
+        // a card that holds every expert (the prompt's own buffers are the loan and are refilled
+        // after the read); when experts stream, fewer and longer chunks read faster, so the
+        // ceiling stays at the model's 65,536-token auto maximum.
+        constexpr std::uint32_t kAutoChunkMax     = 65536U;
+        constexpr std::uint32_t kResidentChunkMax = 16384U;
+        std::uint32_t ceiling                     = std::min(options.max_context, kAutoChunkMax);
+        if (all_experts_resident) { ceiling = std::min(ceiling, kResidentChunkMax); }
+        ceiling         = ceiling / 128U * 128U;
+        const auto fits = [&](std::uint32_t chunk) {
+            auto trial          = options;
+            trial.prefill_chunk = chunk;
+            try {
+                auto candidate =
+                    Model::make_sequence_planner(device, trial, Model::WeightsProfile::Nvfp4);
+                (void)resolve_kv_capacity(options.kv_capacity, candidate.capacity_curve(), budget);
+                return true;
+            } catch (const std::exception&) { return false; }
+        };
+        std::uint32_t best = 0;
+        if (ceiling >= 128U) {
+            std::uint32_t lo = 1, hi = ceiling / 128U;
+            while (lo <= hi) {
+                const std::uint32_t middle = lo + (hi - lo) / 2;
+                if (fits(middle * 128U)) {
+                    best = middle * 128U;
+                    lo   = middle + 1;
+                } else {
+                    hi = middle - 1;
+                }
+            }
+        }
+        if (best == 0) {
+            // Surface the real minimum-chunk failure instead of a bare "no chunk fits".
+            auto trial          = options;
+            trial.prefill_chunk = 128U;
+            (void)Model::make_sequence_planner(device, trial, Model::WeightsProfile::Nvfp4);
+            throw std::invalid_argument(
+                "Flash-Next cannot fit a 128-token prefill chunk in the post-weights budget");
+        }
+        std::fprintf(stderr, "ninfer: prefill chunk auto-fit: %u tokens (ceiling %u, %s experts)\n",
+                     best, ceiling, all_experts_resident ? "resident" : "streamed");
+        options.prefill_chunk = best;
+    }
+    auto planner     = Model::make_sequence_planner(device, options, Model::WeightsProfile::Nvfp4);
+    const auto curve = planner.capacity_curve();
+    auto resolution  = resolve_kv_capacity(options.kv_capacity, curve, budget);
+    auto sequence    = std::move(planner).finalize(resolution.main_page_groups);
     if (sequence.device_reservation_bytes() != resolution.runtime_reservation_bytes ||
         sequence.kv_capacity() != resolution.resolved_tokens) {
         throw std::logic_error("Flash-Next resolved KV capacity differs from finalized plan");

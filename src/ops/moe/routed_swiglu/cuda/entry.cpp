@@ -34,7 +34,9 @@ CallStorage allocate(Arena& arena, const impl::Plan& plan, int tokens, ExpertSub
                                              subset != ExpertSubsetKind::None)};
     if (plan.implementation == impl::Implementation::BlockScaledH2048) {
         return {.h2048 = h2048::allocate(arena, plan.block_scaled_h2048, tokens,
-                                         subset != ExpertSubsetKind::None, shared_intermediate)};
+                                         subset != ExpertSubsetKind::None, shared_intermediate,
+                                         subset == ExpertSubsetKind::MaskOnes ||
+                                             subset == ExpertSubsetKind::MaskZeros)};
     }
     if (plan.implementation == impl::Implementation::BlockScaled) {
         CallStorage out;

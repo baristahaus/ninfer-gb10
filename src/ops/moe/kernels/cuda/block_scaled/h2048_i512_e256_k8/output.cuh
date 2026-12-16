@@ -12,15 +12,23 @@ __device__ __forceinline__ float routed_value(int token, int row, const Storage&
                                               const float* coefficients) {
     if (storage.routed_sum) { return storage.routed_sum[std::int64_t(token) * kHidden + row]; }
     float value = 0;
-    if (storage.contributions) {
+    // The pair rows are token-major: assignment = token*kTopK + j. The combine folds the
+    // kTopK coefficients in assignment order, so the sum is independent of the grouped job
+    // order and of which packed slot an expert's assignment landed in.
+    const auto* pair_rows = static_cast<const __nv_bfloat16*>(storage.contributions_bf16);
+    if (pair_rows != nullptr || storage.contributions != nullptr) {
 #pragma unroll
         for (int j = 0; j < kTopK; ++j) {
             const int assignment = token * kTopK + j;
-            const int column     = storage.groups.inverse[assignment];
-            if (column >= 0) {
-                value = fmaf(coefficients[assignment],
-                             storage.contributions[std::int64_t(column) * kHidden + row], value);
+            // A subset leaves an unselected assignment out of the pair rows; `inverse` is
+            // the grouping's membership map and is negative exactly for those.
+            if (storage.groups.inverse != nullptr && storage.groups.inverse[assignment] < 0) {
+                continue;
             }
+            const std::int64_t index = std::int64_t(assignment) * kHidden + row;
+            const float contribution = pair_rows != nullptr ? __bfloat162float(pair_rows[index])
+                                                            : storage.contributions[index];
+            value                    = fmaf(coefficients[assignment], contribution, value);
         }
     }
     return value;

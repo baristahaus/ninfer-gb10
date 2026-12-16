@@ -38,8 +38,9 @@ CallStorage allocate(Arena& arena, const impl::Plan& plan, int tokens, const Moe
         out.route = routing::allocate_route(arena, plan.router, tokens, p.experts);
     }
     if (plan.implementation == kernel::ExpertImplementation::BlockScaledH2048) {
-        out.block_scaled_h2048 = h2048::allocate(arena, plan.block_scaled_h2048, tokens, routed,
-                                                 profile.shared.intermediate);
+        out.block_scaled_h2048 = h2048::allocate(
+            arena, plan.block_scaled_h2048, tokens, routed, profile.shared.intermediate,
+            subset == ExpertSubsetKind::MaskOnes || subset == ExpertSubsetKind::MaskZeros);
         return out;
     }
     if (plan.implementation == kernel::ExpertImplementation::BlockScaled) {

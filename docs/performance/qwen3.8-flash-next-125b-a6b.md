@@ -347,10 +347,13 @@ scored 261,167 tokens: BF16 PPL was 3.537131 and FP8 PPL was 3.536871. This is a
 difference, so the measured choice is capacity versus speed rather than a detectable aggregate
 quality loss on that corpus.
 
-Independent of KV format, Flash-Next QSA workspace planning now reserves its hierarchical
-candidate buffers only for the `tokens <= 16` route that allocates them. At prefill chunk 8,192 and
-maximum context 262,144 this removes 2,147,483,648 bytes from the startup workspace reservation
-without changing execution.
+Independent of KV format, Flash-Next QSA workspace planning now sizes the hierarchical candidate
+buffers only for the `tokens <= 16` route that allocates them, windows the prefill
+score/selection slabs (256 query tokens) and the attention/index slab (1,024 query tokens) over
+query tokens, and reserves the geometry-tagged capacity. At prefill chunk 8,192 and maximum context
+262,144 the 125B workspace is 552,288,256 bytes and the 35B workspace is 409,616,384 bytes; at the
+16,384-token chunk the 35B workspace is 722,092,032 bytes and the geometry-neutral maximum is
+998,981,632 bytes. The prefill logits are bitwise across chunk shapes.
 
 NInfer startup is 23.5–25.2 seconds for the measured profiles. About 21.6–23.1 seconds is artifact
 read/upload; the remaining time pins Host state/KV and prepares CUDA Graphs. The base MTP0

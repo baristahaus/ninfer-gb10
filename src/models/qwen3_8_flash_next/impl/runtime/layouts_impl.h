@@ -344,6 +344,18 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
         (void)layout.alloc_bytes(bytes);
     };
     const auto finish = [](const WorkspaceLayoutBuilder& layout) { return layout.peak_bytes(1); };
+    const auto qsa_capacity = [&](std::int32_t tokens) -> std::size_t {
+        if constexpr (Variant::flash_next) {
+            if constexpr (TextConfig::hidden == 2048) {
+                return ops::flash_next_qsa_workspace_capacity_bytes(
+                    ops::FlashNextQsaGeometry::Flash2048_16x2, tokens, plan.capacity);
+            } else {
+                return ops::flash_next_qsa_workspace_capacity_bytes(
+                    ops::FlashNextQsaGeometry::Flash2560_24x2, tokens, plan.capacity);
+            }
+        }
+        return std::size_t{0};
+    };
 
     const auto text_common_root = [&](WorkspaceLayoutBuilder& layout, std::int32_t tokens) {
         (void)workspace_recipe::text_prefill_roots<TextConfig>(
@@ -364,7 +376,7 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                                                                                phase, first, last));
         (void)workspace_recipe::text_attention_results<TextConfig>(layout, last);
         if constexpr (Variant::flash_next) {
-            scratch(layout, ops::flash_next_qsa_workspace_capacity_bytes(last, plan.capacity));
+            scratch(layout, qsa_capacity(last));
         } else {
             scratch(layout,
                     ops::causal_softmax_attention_workspace_capacity_bytes(
@@ -469,8 +481,7 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
             }
             {
                 auto nested = layout.scope();
-                scratch(layout,
-                        ops::flash_next_qsa_workspace_capacity_bytes(tokens, plan.capacity));
+                scratch(layout, qsa_capacity(tokens));
             }
             {
                 auto nested = layout.scope();
@@ -486,7 +497,7 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
         scratch(layout, Variant::mtp_attention_projection_workspace_capacity_bytes(tokens, tokens));
         (void)workspace_recipe::mtp_attention_results<TextConfig>(layout, tokens);
         if constexpr (Variant::flash_next) {
-            scratch(layout, ops::flash_next_qsa_workspace_capacity_bytes(tokens, plan.capacity));
+            scratch(layout, qsa_capacity(tokens));
         } else {
             scratch(layout,
                     ops::causal_softmax_attention_workspace_capacity_bytes(
@@ -536,7 +547,7 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
         matrix(layout, DType::I32, 3, 1);
         matrix(layout, DType::BF16, TextConfig::query_size, 1);
         if constexpr (Variant::flash_next) {
-            scratch(layout, ops::flash_next_qsa_workspace_capacity_bytes(1, plan.capacity));
+            scratch(layout, qsa_capacity(1));
         } else {
             scratch(layout,
                     ops::causal_softmax_attention_workspace_capacity_bytes(
@@ -624,8 +635,7 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                         Variant::mtp_attention_projection_workspace_capacity_bytes(tokens, tokens));
                 (void)workspace_recipe::mtp_attention_results<TextConfig>(layout, tokens);
                 if constexpr (Variant::flash_next) {
-                    scratch(layout,
-                            ops::flash_next_qsa_workspace_capacity_bytes(tokens, plan.capacity));
+                    scratch(layout, qsa_capacity(tokens));
                 } else {
                     scratch(layout, ops::causal_softmax_attention_workspace_capacity_bytes(
                                         {TextConfig::head_dim, TextConfig::query_heads,

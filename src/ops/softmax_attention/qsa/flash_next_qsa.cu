@@ -65,6 +65,13 @@ constexpr int kIndexHeads  = 4;
 constexpr int kTopGroups   = 512;
 constexpr int kRatio       = 4;
 constexpr int kOutputWidth = kTopGroups * kRatio + kRatio - 1;
+// Prefill score/selection runs in query-token windows. Selection is independent per query
+// token, so the window only bounds the scores/selected-group slabs; every token produces the
+// same scores and selected indices as the full-chunk slab.
+constexpr int kQsaSelectWindow = 256;
+// Selection/score windows are small; the attention/index slab is drained in larger chunks so
+// the batched attention grid stays evenly spread over the SM count.
+constexpr int kQsaAttnWindow = 1024;
 static_assert(kOutputWidth == kFlashNextQsaSelectedTokens);
 constexpr float kTheta            = 1.0e7F;
 constexpr int kTopkBlockThreads   = 256;
@@ -85,10 +92,10 @@ struct QsaShape {
     static constexpr int kQuerySize  = QueryHeads * kHeadDim;
     static constexpr int kKvSize     = KvHeads * kHeadDim;
     static constexpr int kPackedRows = 2 * kQuerySize;
-    // BF16 workspace rows per token: packed query/gate projection output, query, gate,
-    // key, value, projected index-query, normalized query and key, index-key, prepared
-    // index-query, and the attention output.
-    static constexpr int kBf16Rows = 6 * kQuerySize + 3 * kKvSize + 9 * kIndexDim;
+    // Peak BF16 workspace rows per token: query, gate, normalized query and attention (the
+    // packed query/gate projection output is released before the last two are allocated), plus
+    // key, value, normalized key, projected index-query, index-key, and prepared index-query.
+    static constexpr int kBf16Rows = 4 * kQuerySize + 3 * kKvSize + 9 * kIndexDim;
     // The split-count heuristics keep four query heads per split block at every geometry.
     static constexpr int kSplitHeadGroups    = QueryHeads / 4;
     static constexpr int kSplitHeadsPerBlock = kHeadsPerKv;
@@ -96,9 +103,9 @@ struct QsaShape {
 
 using Qsa125B = QsaShape<2560, 24, 2>;
 using Qsa35B  = QsaShape<2048, 16, 2>;
-static_assert(Qsa125B::kPackedRows == 12288 && Qsa125B::kBf16Rows == 39552 &&
+static_assert(Qsa125B::kPackedRows == 12288 && Qsa125B::kBf16Rows == 27264 &&
               Qsa125B::kQuerySize % Qsa125B::kSplitHeadGroups == 0);
-static_assert(Qsa35B::kPackedRows == 8192 && Qsa35B::kBf16Rows == 27264 &&
+static_assert(Qsa35B::kPackedRows == 8192 && Qsa35B::kBf16Rows == 19072 &&
               Qsa35B::kHeadsPerKv == 8 && Qsa35B::kQuerySize % Qsa35B::kSplitHeadGroups == 0);
 
 using detail::qsa_prepare::append_cache_fp8_kernel;
@@ -250,24 +257,69 @@ constexpr int kScoreColumns       = 64;
 constexpr int kScoreTilesPerBlock = 8;
 constexpr int kScoreSharedBytes = (kScoreRows + kScoreColumns) * kIndexDim * sizeof(__nv_bfloat16);
 
-// Score one 64-group tile as Q[16,128] x K[128,64]. Only the first four padded
-// query rows are live; the warp reduces their ReLU'd MMA outputs into one score
-// per compressed group. This is the prefill geometry used by the fast NVIDIA
-// implementation and avoids scalar dot products at every query/group pair.
+// Score one 64-group tile as Q[16,128] x K[128,64]. Four query tokens are packed into the
+// 16 MMA rows (four index heads per token: rows 0..3 token 0, 4..7 token 1, 8..11 token 2,
+// 12..15 token 3), so one key tile is loaded and multiplied for four tokens instead of one.
+// The per-token head reduction keeps the exact (row 0..3) ReLU + shfl_down(4) + shfl_down(8)
+// tree, so the packed scores are bitwise the single-token scores.
 __launch_bounds__(64, 4) __global__
     void score_groups_mma_kernel(const __nv_bfloat16* query, const __nv_bfloat16* compressed_pages,
                                  const int* tables, int logical_pages, const int* cache_positions,
                                  const int* valid_columns, const int* table_rows, int width,
+                                 int tokens, int token_offset, int window_tokens, int lane_groups,
                                  int group_extent, int score_stride, float* scores) {
     constexpr int kNTiles = (kScoreColumns / 2) / 8;
     constexpr int kKSteps = kIndexDim / 16;
-    const int token       = static_cast<int>(blockIdx.y);
-    const int batch_lane  = token / width;
-    const int column      = token - batch_lane * width;
-    if (column >= valid_columns[batch_lane]) { return; }
+    int token_global[4];
+    int token_local[4];
+    bool token_valid[4];
+    if (lane_groups > 0) {
+        // Full-tensor launch: blocks are grouped inside one batch lane so the four packed
+        // tokens always share the lane's block table.
+        const int lane      = static_cast<int>(blockIdx.y) / lane_groups;
+        const int col_group = static_cast<int>(blockIdx.y) - lane * lane_groups;
+        const int col_base  = col_group * 4;
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int column = col_base + i;
+            const int t      = lane * width + column;
+            token_global[i]  = t;
+            token_local[i]   = t;
+            token_valid[i]   = column < width && t < tokens;
+        }
+    } else {
+        // Windowed prefill launch: blockIdx.y indexes 4-token groups in the current window.
+        const int local_base = static_cast<int>(blockIdx.y) * 4;
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int local = local_base + i;
+            const int t     = token_offset + local;
+            token_global[i] = t;
+            token_local[i]  = local;
+            token_valid[i]  = local < window_tokens && t < tokens;
+        }
+    }
+    const int batch_lane = token_global[0] / width;
+    const int table_row  = table_rows[batch_lane];
+    int groups[4];
+    int max_groups = 0;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        int g = 0;
+        if (token_valid[i]) {
+            const int lane_i = token_global[i] / width;
+            const int col_i  = token_global[i] - lane_i * width;
+            if (col_i < valid_columns[lane_i]) {
+                g = min((cache_positions[token_global[i]] + 1) / kRatio, group_extent);
+            } else {
+                token_valid[i] = false;
+            }
+        }
+        groups[i]  = g;
+        max_groups = max(max_groups, g);
+    }
     const int tile_base = static_cast<int>(blockIdx.x) * (kScoreColumns * kScoreTilesPerBlock);
-    const int groups    = min((cache_positions[token] + 1) / kRatio, group_extent);
-    if (tile_base >= groups) { return; }
+    if (max_groups <= 0 || tile_base >= max_groups) { return; }
 
     extern __shared__ __align__(16) __nv_bfloat16 shared[];
     __nv_bfloat16* query_shared  = shared;
@@ -277,10 +329,14 @@ __launch_bounds__(64, 4) __global__
     for (int vector = tid; vector < kScoreRows * kVectorsPerRow; vector += 64) {
         const int row              = vector / kVectorsPerRow;
         const int d                = (vector % kVectorsPerRow) * 8;
+        const int token_in_group   = row >> 2;
+        const int head             = row & 3;
         __nv_bfloat16* destination = query_shared + row * kIndexDim + qsa_swz(row, d);
-        if (row < kIndexHeads) {
+        if (token_valid[token_in_group]) {
             const __nv_bfloat16* source =
-                query + d + kIndexDim * (row + static_cast<std::int64_t>(kIndexHeads) * token);
+                query + d +
+                kIndexDim *
+                    (head + static_cast<std::int64_t>(kIndexHeads) * token_global[token_in_group]);
             cp_async<16, Cache::cg>(destination, source);
         } else {
             store_vec(destination, make_int4(0, 0, 0, 0));
@@ -307,17 +363,16 @@ __launch_bounds__(64, 4) __global__
     const unsigned k_a    = static_cast<unsigned>((b_k >> 3) << 4);
     const unsigned k_r    = static_cast<unsigned>(b_row << 4);
 
-    const int table_row = table_rows[batch_lane];
 #pragma unroll
     for (int tile = 0; tile < kScoreTilesPerBlock; ++tile) {
         const int tile_begin = tile_base + tile * kScoreColumns;
-        if (tile_begin >= groups) { break; }
+        if (tile_begin >= max_groups) { break; }
         for (int vector = tid; vector < kScoreColumns * kVectorsPerRow; vector += 64) {
             const int row              = vector / kVectorsPerRow;
             const int d                = (vector % kVectorsPerRow) * 8;
             __nv_bfloat16* destination = key_shared + row * kIndexDim + qsa_swz(row, d);
             const int group            = tile_begin + row;
-            if (group < groups) {
+            if (group < max_groups) {
                 const int position = group * kRatio + (kRatio - 1);
                 const int page     = physical_page(tables, logical_pages, table_row, position);
                 const std::int64_t offset =
@@ -367,22 +422,38 @@ __launch_bounds__(64, 4) __global__
 
 #pragma unroll
         for (int nt = 0; nt < kNTiles; ++nt) {
-            float score0 = gid < kIndexHeads ? fmaxf(accumulator[nt][0], 0.0F) : 0.0F;
-            float score1 = gid < kIndexHeads ? fmaxf(accumulator[nt][1], 0.0F) : 0.0F;
-            score0 += __shfl_down_sync(0xffffffffU, score0, 4);
-            score1 += __shfl_down_sync(0xffffffffU, score1, 4);
-            score0 += __shfl_down_sync(0xffffffffU, score0, 8);
-            score1 += __shfl_down_sync(0xffffffffU, score1, 8);
-            if (gid == 0) {
+            float sums[4][2];
+            sums[0][0] = gid < 4 ? fmaxf(accumulator[nt][0], 0.0F) : 0.0F;
+            sums[0][1] = gid < 4 ? fmaxf(accumulator[nt][1], 0.0F) : 0.0F;
+            sums[1][0] = gid >= 4 ? fmaxf(accumulator[nt][0], 0.0F) : 0.0F;
+            sums[1][1] = gid >= 4 ? fmaxf(accumulator[nt][1], 0.0F) : 0.0F;
+            sums[2][0] = gid < 4 ? fmaxf(accumulator[nt][2], 0.0F) : 0.0F;
+            sums[2][1] = gid < 4 ? fmaxf(accumulator[nt][3], 0.0F) : 0.0F;
+            sums[3][0] = gid >= 4 ? fmaxf(accumulator[nt][2], 0.0F) : 0.0F;
+            sums[3][1] = gid >= 4 ? fmaxf(accumulator[nt][3], 0.0F) : 0.0F;
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                sums[i][0] += __shfl_down_sync(0xffffffffU, sums[i][0], 4);
+                sums[i][1] += __shfl_down_sync(0xffffffffU, sums[i][1], 4);
+                sums[i][0] += __shfl_down_sync(0xffffffffU, sums[i][0], 8);
+                sums[i][1] += __shfl_down_sync(0xffffffffU, sums[i][1], 8);
+            }
+            if (gid == 0 || gid == 4) {
                 const int group0 = tile_begin + warp * 32 + nt * 8 + 2 * lid;
                 const int group1 = group0 + 1;
-                if (group0 < groups) {
-                    scores[group0 + static_cast<std::int64_t>(score_stride) * token] =
-                        score0 * rsqrtf(static_cast<float>(kIndexDim));
-                }
-                if (group1 < groups) {
-                    scores[group1 + static_cast<std::int64_t>(score_stride) * token] =
-                        score1 * rsqrtf(static_cast<float>(kIndexDim));
+                const int first  = gid == 0 ? 0 : 1;
+#pragma unroll
+                for (int step = 0; step < 2; ++step) {
+                    const int i = first + 2 * step;
+                    if (!token_valid[i]) { continue; }
+                    if (group0 < groups[i]) {
+                        scores[group0 + static_cast<std::int64_t>(score_stride) * token_local[i]] =
+                            sums[i][0] * rsqrtf(static_cast<float>(kIndexDim));
+                    }
+                    if (group1 < groups[i]) {
+                        scores[group1 + static_cast<std::int64_t>(score_stride) * token_local[i]] =
+                            sums[i][1] * rsqrtf(static_cast<float>(kIndexDim));
+                    }
                 }
             }
         }
@@ -394,10 +465,12 @@ __launch_bounds__(64, 4) __global__
 // only the threshold lets one block select a token without materializing a
 // second score buffer or capturing CUB's size-dependent graph topology.
 __global__ void select_top_groups_kernel(const float* scores, const int* cache_positions,
-                                         int score_stride, int group_extent, int* selected) {
-    const int token  = static_cast<int>(blockIdx.x);
-    const int groups = min((cache_positions[token] + 1) / kRatio, group_extent);
-    int* output      = selected + static_cast<std::int64_t>(kTopGroups) * token;
+                                         int token_offset, int score_stride, int group_extent,
+                                         int* selected) {
+    const int token       = static_cast<int>(blockIdx.x);
+    const int query_token = token + token_offset;
+    const int groups      = min((cache_positions[query_token] + 1) / kRatio, group_extent);
+    int* output           = selected + static_cast<std::int64_t>(kTopGroups) * token;
     // Every visible group is selected before the compressed history exceeds the budget.  Emit
     // those groups directly in causal order.  Routing the degenerate case through the atomic
     // threshold compaction below made their order CTA-scheduler dependent; the selected-attention
@@ -587,18 +660,21 @@ __global__ void hierarchical_top_groups_kernel(const float* input_scores, const 
 
 __global__ void expand_indices_batched_kernel(const int* selected_groups,
                                               const int* cache_positions, const int* valid_columns,
-                                              int width, int* output) {
-    const int token = static_cast<int>(blockIdx.y);
-    const int index = static_cast<int>(blockIdx.x) * blockDim.x + threadIdx.x;
+                                              int width, int token_offset, int output_token_offset,
+                                              int* output) {
+    const int token       = static_cast<int>(blockIdx.y);
+    const int query_token = token + token_offset;
+    const int index       = static_cast<int>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (index >= kOutputWidth) { return; }
-    const int batch_lane = token / width;
-    const int column     = token - batch_lane * width;
-    int* token_output    = output + static_cast<std::int64_t>(kOutputWidth) * token;
+    const int batch_lane = query_token / width;
+    const int column     = query_token - batch_lane * width;
+    int* token_output =
+        output + static_cast<std::int64_t>(kOutputWidth) * (token + output_token_offset);
     if (column >= valid_columns[batch_lane]) {
         token_output[index] = -1;
         return;
     }
-    const int sequence_length = cache_positions[token] + 1;
+    const int sequence_length = cache_positions[query_token] + 1;
     const int groups          = sequence_length / kRatio;
     const int selected_count  = min(groups, kTopGroups);
     const int selected_tokens = selected_count * kRatio;
@@ -929,10 +1005,14 @@ __device__ __forceinline__ void selected_attention_batched_body(
                 next_maximum0 > -INFINITY ? next_maximum0 * kScaleLog2 : 0.0F;
             const float scaled_maximum1 =
                 next_maximum1 > -INFINITY ? next_maximum1 * kScaleLog2 : 0.0F;
-            previous_scale0  = next_maximum0 > -INFINITY
+            // A tile with no live key is an exact identity: rescaling by
+            // exp2(fma(max, s, -max*s)) could round to a neighbour of 1 and drift the
+            // accumulators on every padded selection tile, which made the dense and
+            // selected routes differ by one ULP chain. Keep the scale exactly one.
+            previous_scale0  = block_maximum0 > -INFINITY
                                    ? exp2_approx(__fmaf_rn(maximum0, kScaleLog2, -scaled_maximum0))
                                    : 1.0F;
-            previous_scale1  = next_maximum1 > -INFINITY
+            previous_scale1  = block_maximum1 > -INFINITY
                                    ? exp2_approx(__fmaf_rn(maximum1, kScaleLog2, -scaled_maximum1))
                                    : 1.0F;
             float block_sum0 = 0.0F;
@@ -1426,12 +1506,13 @@ std::size_t qsa_workspace_capacity_bytes(std::int32_t tokens, std::uint32_t max_
     const std::uint64_t hierarchy = decode_rows * 2 *
                                     ((groups + kTopkBlockItems - 1) / kTopkBlockItems) *
                                     kTopGroups * (sizeof(float) + sizeof(std::int32_t));
+    const std::uint64_t select_rows =
+        static_cast<std::uint64_t>(std::min<std::int32_t>(tokens, kQsaSelectWindow));
     const std::uint64_t selection =
-        static_cast<std::uint64_t>(tokens) *
-            (groups * sizeof(float) + kTopGroups * sizeof(std::int32_t)) +
-        hierarchy;
-    const std::uint64_t indices =
-        static_cast<std::uint64_t>(tokens) * kOutputWidth * sizeof(std::int32_t);
+        select_rows * (groups * sizeof(float) + kTopGroups * sizeof(std::int32_t)) + hierarchy;
+    const std::uint64_t index_rows =
+        static_cast<std::uint64_t>(std::min<std::int32_t>(tokens, kQsaAttnWindow));
+    const std::uint64_t indices = index_rows * kOutputWidth * sizeof(std::int32_t);
     const std::uint64_t split_partials =
         decode_rows * kMaxDecodeAttentionSplits * G::kQueryHeads * (kHeadDim + 2) * sizeof(float);
     const std::uint64_t total = bf16 + indices + selection + split_partials + 16 * 256;
@@ -1764,53 +1845,60 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
         throw std::invalid_argument("flash_next_qsa: invalid visibility envelope");
     }
     Tensor attention          = workspace.alloc(DType::BF16, {G::kQuerySize, tokens});
-    const auto launch_batched = [&]<bool Fp8>(std::bool_constant<Fp8>, dim3 grid,
-                                              const int* indices, int num_splits,
-                                              float* partial_maximum, float* partial_denominator,
-                                              float* partial_numerator, __nv_bfloat16* output) {
+    const auto launch_batched = [&]<bool Fp8>(
+                                    std::bool_constant<Fp8>, dim3 grid, const int* indices,
+                                    int num_splits, float* partial_maximum,
+                                    float* partial_denominator, float* partial_numerator,
+                                    __nv_bfloat16* output, const __nv_bfloat16* query_data,
+                                    const int* cache_positions_data, const int* valid_columns_data,
+                                    const int* table_rows_data, int launch_width,
+                                    int launch_tokens) {
         if constexpr (Fp8) {
             static const cudaError_t configured = cudaFuncSetAttribute(
                 selected_attention_batched_fp8_kernel<G>,
                 cudaFuncAttributeMaxDynamicSharedMemorySize, kPrefillSharedBytes);
             CUDA_CHECK(configured);
             selected_attention_batched_fp8_kernel<G><<<grid, 128, kPrefillSharedBytes, stream>>>(
-                static_cast<const __nv_bfloat16*>(normalized_query.data),
-                static_cast<const std::uint8_t*>(cache.k_pages.data),
+                query_data, static_cast<const std::uint8_t*>(cache.k_pages.data),
                 static_cast<const std::uint8_t*>(cache.v_pages.data),
                 static_cast<const __half*>(cache.k_scale_pages.data),
                 static_cast<const __half*>(cache.v_scale_pages.data), indices,
                 static_cast<const int*>(cache.block_tables.data), logical_pages,
-                static_cast<const int*>(cache_positions.data),
-                static_cast<const int*>(valid_columns.data),
-                static_cast<const int*>(table_rows.data), width, tokens, num_splits,
-                partial_maximum, partial_denominator, partial_numerator, output);
+                cache_positions_data, valid_columns_data, table_rows_data, launch_width,
+                launch_tokens, num_splits, partial_maximum, partial_denominator, partial_numerator,
+                output);
         } else {
             static const cudaError_t configured = cudaFuncSetAttribute(
                 selected_attention_batched_bf16_kernel<G>,
                 cudaFuncAttributeMaxDynamicSharedMemorySize, kPrefillSharedBytes);
             CUDA_CHECK(configured);
             selected_attention_batched_bf16_kernel<G><<<grid, 128, kPrefillSharedBytes, stream>>>(
-                static_cast<const __nv_bfloat16*>(normalized_query.data),
-                static_cast<const __nv_bfloat16*>(cache.k_pages.data),
+                query_data, static_cast<const __nv_bfloat16*>(cache.k_pages.data),
                 static_cast<const __nv_bfloat16*>(cache.v_pages.data), indices,
                 static_cast<const int*>(cache.block_tables.data), logical_pages,
-                static_cast<const int*>(cache_positions.data),
-                static_cast<const int*>(valid_columns.data),
-                static_cast<const int*>(table_rows.data), width, tokens, num_splits,
-                partial_maximum, partial_denominator, partial_numerator, output);
+                cache_positions_data, valid_columns_data, table_rows_data, launch_width,
+                launch_tokens, num_splits, partial_maximum, partial_denominator, partial_numerator,
+                output);
         }
     };
-    const auto dispatch_batched = [&](dim3 grid, const int* indices, int num_splits,
-                                      float* partial_maximum, float* partial_denominator,
-                                      float* partial_numerator, __nv_bfloat16* output) {
-        if (fp8_cache) {
-            launch_batched(std::true_type{}, grid, indices, num_splits, partial_maximum,
-                           partial_denominator, partial_numerator, output);
-        } else {
-            launch_batched(std::false_type{}, grid, indices, num_splits, partial_maximum,
-                           partial_denominator, partial_numerator, output);
-        }
-    };
+    const auto dispatch_batched =
+        [&](dim3 grid, const int* indices, int num_splits, float* partial_maximum,
+            float* partial_denominator, float* partial_numerator, __nv_bfloat16* output,
+            const __nv_bfloat16* query_data, const int* cache_positions_data,
+            const int* valid_columns_data, const int* table_rows_data, int launch_width,
+            int launch_tokens) {
+            if (fp8_cache) {
+                launch_batched(std::true_type{}, grid, indices, num_splits, partial_maximum,
+                               partial_denominator, partial_numerator, output, query_data,
+                               cache_positions_data, valid_columns_data, table_rows_data,
+                               launch_width, launch_tokens);
+            } else {
+                launch_batched(std::false_type{}, grid, indices, num_splits, partial_maximum,
+                               partial_denominator, partial_numerator, output, query_data,
+                               cache_positions_data, valid_columns_data, table_rows_data,
+                               launch_width, launch_tokens);
+            }
+        };
     const auto launch_split = [&]<bool Fp8>(std::bool_constant<Fp8>, const int* indices,
                                             float* partial_maximum, float* partial_denominator,
                                             float* partial_numerator, int num_splits) {
@@ -1890,7 +1978,8 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
                 static_cast<const int*>(valid_columns.data), width, tokens,
                 static_cast<__nv_bfloat16*>(attention.data), num_splits);
     };
-    const bool within_budget = envelope.max_visible_keys <= kOutputWidth;
+    const bool within_budget        = envelope.max_visible_keys <= kOutputWidth;
+    bool batched_attention_launched = false;
     // Within the selection budget every causally visible key is selected, so index scoring and
     // top-k selection are skipped and attention reads positions directly: one batched kernel for
     // wide calls, the split kernel over each token's own sequence otherwise. A call that reuses
@@ -1898,8 +1987,31 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
     // the envelope, so a CUDA Graph executable must not mix envelopes across the budget.
     if (within_budget && (tokens > 16 || index_control.reused_indices == nullptr)) {
         if (tokens > 16) {
-            dispatch_batched(dim3(tokens, G::kKvHeads), nullptr, 1, nullptr, nullptr, nullptr,
-                             static_cast<__nv_bfloat16*>(attention.data));
+            batched_attention_launched = true;
+            if (tokens > kQsaAttnWindow) {
+                for (int lane = 0; lane < batch; ++lane) {
+                    for (int col0 = 0; col0 < width; col0 += kQsaAttnWindow) {
+                        const int count  = std::min(kQsaAttnWindow, width - col0);
+                        const int offset = lane * width + col0;
+                        dispatch_batched(
+                            dim3(count, G::kKvHeads), nullptr, 1, nullptr, nullptr, nullptr,
+                            static_cast<__nv_bfloat16*>(attention.data) + G::kQuerySize * offset,
+                            static_cast<const __nv_bfloat16*>(normalized_query.data) +
+                                G::kQuerySize * offset,
+                            static_cast<const int*>(cache_positions.data) + offset,
+                            static_cast<const int*>(valid_columns.data) + lane,
+                            static_cast<const int*>(table_rows.data) + lane, count, count);
+                        CUDA_CHECK(cudaGetLastError());
+                    }
+                }
+            } else {
+                dispatch_batched(dim3(tokens, G::kKvHeads), nullptr, 1, nullptr, nullptr, nullptr,
+                                 static_cast<__nv_bfloat16*>(attention.data),
+                                 static_cast<const __nv_bfloat16*>(normalized_query.data),
+                                 static_cast<const int*>(cache_positions.data),
+                                 static_cast<const int*>(valid_columns.data),
+                                 static_cast<const int*>(table_rows.data), width, tokens);
+            }
         } else {
             split_attention(nullptr,
                             dense_decode_attention_splits<G>(tokens, envelope.max_visible_keys));
@@ -1921,7 +2033,10 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
         } else if (index_control.selected_indices != nullptr) {
             indices = index_control.selected_indices->view({kOutputWidth, tokens});
         } else {
-            indices = workspace.alloc(DType::I32, {kOutputWidth, tokens});
+            // The windowed prefill path consumes each window's indices immediately, so the
+            // internal slab is [2051, min(tokens, window)]; external index tensors stay full.
+            const int index_rows = std::min(tokens, kQsaAttnWindow);
+            indices              = workspace.alloc(DType::I32, {kOutputWidth, index_rows});
         }
         const int score_stride =
             tokens == 1 ? std::max(1, logical_pages * kPagedKVPageSize / kRatio)
@@ -1929,109 +2044,170 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
         const int group_extent = std::max(1, static_cast<int>(envelope.max_visible_keys / kRatio));
         bool hierarchical_selection = false;
         if (index_control.reused_indices == nullptr) {
-            Tensor scores = workspace.alloc(DType::FP32, {score_stride, tokens});
+            // Selection is per query token; the scores and selected-group slabs are sized for
+            // a token window and reused across windows. The full indices slab stays [2051,tokens]
+            // because the batched attention launch consumes all columns together.
+            const int window_rows  = std::min(tokens, kQsaSelectWindow);
+            Tensor scores          = workspace.alloc(DType::FP32, {score_stride, window_rows});
+            Tensor selected_groups = workspace.alloc(DType::I32, {kTopGroups, window_rows});
             // The scalar warp scorer wins for short decode frontiers. Once the compressed frontier
             // is large, its FP32 dot products dominate token latency; the padded tensor-core scorer
             // amortizes its fixed staging cost and is substantially faster even for one query.
             const bool tensor_score = tokens > 16 || group_extent >= 8192;
-            if (tensor_score) {
-                static const cudaError_t score_configured = cudaFuncSetAttribute(
-                    score_groups_mma_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                    kScoreSharedBytes);
-                CUDA_CHECK(score_configured);
-                const int score_blocks = (group_extent + kScoreColumns * kScoreTilesPerBlock - 1) /
-                                         (kScoreColumns * kScoreTilesPerBlock);
-                score_groups_mma_kernel<<<dim3(score_blocks, tokens), 64, kScoreSharedBytes,
-                                          stream>>>(
-                    static_cast<const __nv_bfloat16*>(index_query.data),
-                    static_cast<const __nv_bfloat16*>(cache.auxiliary_pages[0].data),
-                    static_cast<const int*>(cache.block_tables.data), logical_pages,
-                    static_cast<const int*>(cache_positions.data),
-                    static_cast<const int*>(valid_columns.data),
-                    static_cast<const int*>(table_rows.data), width, group_extent, score_stride,
-                    static_cast<float*>(scores.data));
-            } else {
-                // Persistent wave cap: 3 blocks per SM of the active device
-                // (510 on the 5090). The kernel strides groups by gridDim.x,
-                // so any grid is correct.
-                const int score_blocks = std::min(3 * device_sm_count(), (group_extent + 7) / 8);
-                score_groups_batched_kernel<<<dim3(score_blocks, tokens), 256, 0, stream>>>(
-                    static_cast<const __nv_bfloat16*>(index_query.data),
-                    static_cast<const __nv_bfloat16*>(cache.auxiliary_pages[0].data),
-                    static_cast<const int*>(cache.block_tables.data), logical_pages,
-                    static_cast<const int*>(cache_positions.data),
-                    static_cast<const int*>(valid_columns.data),
-                    static_cast<const int*>(table_rows.data), width, tokens, group_extent,
-                    score_stride, static_cast<float*>(scores.data));
-            }
-            CUDA_CHECK(cudaGetLastError());
-            Tensor selected_groups = workspace.alloc(DType::I32, {kTopGroups, tokens});
-            hierarchical_selection = tokens <= 16 && group_extent >= 8192;
+            hierarchical_selection  = tokens <= 16 && group_extent >= 8192;
             // Persistent-top-k collection order is part of the multi-token
             // verification reduction profile. Single-token decode has no MTP
             // acceptance dependency on it and emits final indices directly.
             const bool persistent_collection_order = tokens > 1 && tokens <= 16;
-            if (hierarchical_selection) {
-                const int candidate_capacity =
-                    ((group_extent + kTopkBlockItems - 1) / kTopkBlockItems) * kTopGroups;
-                Tensor candidate_scores[2] = {
-                    workspace.alloc(DType::FP32, {candidate_capacity, tokens}),
-                    workspace.alloc(DType::FP32, {candidate_capacity, tokens}),
-                };
-                Tensor candidate_indices[2] = {
-                    workspace.alloc(DType::I32, {candidate_capacity, tokens}),
-                    workspace.alloc(DType::I32, {candidate_capacity, tokens}),
-                };
-                const float* current_scores = static_cast<const float*>(scores.data);
-                const int* current_indices  = nullptr;
-                int current_count           = group_extent;
-                int current_stride          = score_stride;
-                int stage                   = 0;
-                while (current_count > kTopGroups) {
-                    const int blocks = (current_count + kTopkBlockItems - 1) / kTopkBlockItems;
-                    const int output_count = blocks * kTopGroups;
-                    const bool final       = blocks == 1;
-                    float* next_scores =
-                        final ? static_cast<float*>(scores.data)
-                              : static_cast<float*>(candidate_scores[stage & 1].data);
-                    int* next_indices =
-                        final ? static_cast<int*>(persistent_collection_order ? selected_groups.data
-                                                                              : indices.data)
-                              : static_cast<int*>(candidate_indices[stage & 1].data);
-                    const int output_stride = output_count;
-                    hierarchical_top_groups_kernel<<<dim3(blocks, tokens), kTopkBlockThreads, 0,
-                                                     stream>>>(
-                        current_scores, current_indices, current_count, current_stride, next_scores,
-                        next_indices, output_stride, static_cast<const int*>(cache_positions.data),
-                        static_cast<const int*>(valid_columns.data), width, stage,
-                        final && !persistent_collection_order);
-                    if (final) { break; }
-                    current_scores  = next_scores;
-                    current_indices = next_indices;
-                    current_count   = output_count;
-                    current_stride  = output_count;
-                    ++stage;
+            const auto run_score                   = [&](int offset, int count, int lane_groups) {
+                if (tensor_score) {
+                    static const cudaError_t score_configured = cudaFuncSetAttribute(
+                        score_groups_mma_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                        kScoreSharedBytes);
+                    CUDA_CHECK(score_configured);
+                    const int score_blocks =
+                        (group_extent + kScoreColumns * kScoreTilesPerBlock - 1) /
+                        (kScoreColumns * kScoreTilesPerBlock);
+                    const int grid_y = lane_groups > 0 ? batch * lane_groups : (count + 3) / 4;
+                    score_groups_mma_kernel<<<dim3(score_blocks, grid_y), 64, kScoreSharedBytes,
+                                              stream>>>(
+                        static_cast<const __nv_bfloat16*>(index_query.data),
+                        static_cast<const __nv_bfloat16*>(cache.auxiliary_pages[0].data),
+                        static_cast<const int*>(cache.block_tables.data), logical_pages,
+                        static_cast<const int*>(cache_positions.data),
+                        static_cast<const int*>(valid_columns.data),
+                        static_cast<const int*>(table_rows.data), width, tokens, offset, count,
+                        lane_groups, group_extent, score_stride, static_cast<float*>(scores.data));
+                } else {
+                    // Persistent wave cap: 3 blocks per SM of the active device
+                    // (510 on the 5090). The kernel strides groups by gridDim.x,
+                    // so any grid is correct. The scalar scorer is only reached for
+                    // short decode frontiers (tokens <= 16), so it is never windowed.
+                    const int score_blocks =
+                        std::min(3 * device_sm_count(), (group_extent + 7) / 8);
+                    score_groups_batched_kernel<<<dim3(score_blocks, count), 256, 0, stream>>>(
+                        static_cast<const __nv_bfloat16*>(index_query.data),
+                        static_cast<const __nv_bfloat16*>(cache.auxiliary_pages[0].data),
+                        static_cast<const int*>(cache.block_tables.data), logical_pages,
+                        static_cast<const int*>(cache_positions.data),
+                        static_cast<const int*>(valid_columns.data),
+                        static_cast<const int*>(table_rows.data), width, tokens, group_extent,
+                        score_stride, static_cast<float*>(scores.data));
+                }
+            };
+            if (tokens > kQsaSelectWindow) {
+                // Prefill windows are contiguous token ranges that never cross a batch lane.
+                // Selection runs in 256-token windows; the resulting indices fill one
+                // attention chunk (1024 tokens) whose attention launch runs once per chunk.
+                batched_attention_launched  = true;
+                const bool external_indices = index_control.selected_indices != nullptr;
+                for (int lane = 0; lane < batch; ++lane) {
+                    for (int col0 = 0; col0 < width; col0 += kQsaAttnWindow) {
+                        const int attn_count  = std::min(kQsaAttnWindow, width - col0);
+                        const int attn_offset = lane * width + col0;
+                        for (int sub = 0; sub < attn_count; sub += kQsaSelectWindow) {
+                            const int count  = std::min(kQsaSelectWindow, attn_count - sub);
+                            const int offset = attn_offset + sub;
+                            run_score(offset, count, 0);
+                            select_top_groups_kernel<<<count, 256, 0, stream>>>(
+                                static_cast<const float*>(scores.data),
+                                static_cast<const int*>(cache_positions.data), offset, score_stride,
+                                group_extent, static_cast<int*>(selected_groups.data));
+                            expand_indices_batched_kernel<<<dim3((kOutputWidth + 255) / 256, count),
+                                                            256, 0, stream>>>(
+                                static_cast<const int*>(selected_groups.data),
+                                static_cast<const int*>(cache_positions.data),
+                                static_cast<const int*>(valid_columns.data), width, offset,
+                                external_indices ? offset : sub, static_cast<int*>(indices.data));
+                            CUDA_CHECK(cudaGetLastError());
+                        }
+                        const int* window_indices =
+                            static_cast<const int*>(indices.data) +
+                            (external_indices
+                                 ? static_cast<std::int64_t>(kOutputWidth) * attn_offset
+                                 : 0);
+                        dispatch_batched(dim3(attn_count, G::kKvHeads), window_indices, 1, nullptr,
+                                         nullptr, nullptr,
+                                         static_cast<__nv_bfloat16*>(attention.data) +
+                                             G::kQuerySize * attn_offset,
+                                         static_cast<const __nv_bfloat16*>(normalized_query.data) +
+                                             G::kQuerySize * attn_offset,
+                                         static_cast<const int*>(cache_positions.data) +
+                                             attn_offset,
+                                         static_cast<const int*>(valid_columns.data) + lane,
+                                         static_cast<const int*>(table_rows.data) + lane,
+                                         attn_count, attn_count);
+                        CUDA_CHECK(cudaGetLastError());
+                    }
                 }
             } else {
-                select_top_groups_kernel<<<tokens, 256, 0, stream>>>(
-                    static_cast<const float*>(scores.data),
-                    static_cast<const int*>(cache_positions.data), score_stride, group_extent,
-                    static_cast<int*>(selected_groups.data));
-            }
-            CUDA_CHECK(cudaGetLastError());
-            if (!hierarchical_selection || persistent_collection_order) {
-                if (persistent_collection_order) {
-                    order_groups_like_persistent_topk_kernel<<<tokens, kTopkBlockThreads, 0,
-                                                               stream>>>(
-                        static_cast<int*>(selected_groups.data),
-                        static_cast<const int*>(cache_positions.data), group_extent);
+                const int lane_groups = (width + 3) / 4;
+                run_score(0, tokens, lane_groups);
+                CUDA_CHECK(cudaGetLastError());
+                if (hierarchical_selection) {
+                    const int candidate_capacity =
+                        ((group_extent + kTopkBlockItems - 1) / kTopkBlockItems) * kTopGroups;
+                    Tensor candidate_scores[2] = {
+                        workspace.alloc(DType::FP32, {candidate_capacity, tokens}),
+                        workspace.alloc(DType::FP32, {candidate_capacity, tokens}),
+                    };
+                    Tensor candidate_indices[2] = {
+                        workspace.alloc(DType::I32, {candidate_capacity, tokens}),
+                        workspace.alloc(DType::I32, {candidate_capacity, tokens}),
+                    };
+                    const float* current_scores = static_cast<const float*>(scores.data);
+                    const int* current_indices  = nullptr;
+                    int current_count           = group_extent;
+                    int current_stride          = score_stride;
+                    int stage                   = 0;
+                    while (current_count > kTopGroups) {
+                        const int blocks = (current_count + kTopkBlockItems - 1) / kTopkBlockItems;
+                        const int output_count = blocks * kTopGroups;
+                        const bool final       = blocks == 1;
+                        float* next_scores =
+                            final ? static_cast<float*>(scores.data)
+                                  : static_cast<float*>(candidate_scores[stage & 1].data);
+                        int* next_indices =
+                            final ? static_cast<int*>(persistent_collection_order
+                                                          ? selected_groups.data
+                                                          : indices.data)
+                                  : static_cast<int*>(candidate_indices[stage & 1].data);
+                        const int output_stride = output_count;
+                        hierarchical_top_groups_kernel<<<dim3(blocks, tokens), kTopkBlockThreads, 0,
+                                                         stream>>>(
+                            current_scores, current_indices, current_count, current_stride,
+                            next_scores, next_indices, output_stride,
+                            static_cast<const int*>(cache_positions.data),
+                            static_cast<const int*>(valid_columns.data), width, stage,
+                            final && !persistent_collection_order);
+                        if (final) { break; }
+                        current_scores  = next_scores;
+                        current_indices = next_indices;
+                        current_count   = output_count;
+                        current_stride  = output_count;
+                        ++stage;
+                    }
+                } else {
+                    select_top_groups_kernel<<<tokens, 256, 0, stream>>>(
+                        static_cast<const float*>(scores.data),
+                        static_cast<const int*>(cache_positions.data), 0, score_stride,
+                        group_extent, static_cast<int*>(selected_groups.data));
                 }
-                expand_indices_batched_kernel<<<dim3((kOutputWidth + 255) / 256, tokens), 256, 0,
-                                                stream>>>(
-                    static_cast<const int*>(selected_groups.data),
-                    static_cast<const int*>(cache_positions.data),
-                    static_cast<const int*>(valid_columns.data), width,
-                    static_cast<int*>(indices.data));
+                CUDA_CHECK(cudaGetLastError());
+                if (!hierarchical_selection || persistent_collection_order) {
+                    if (persistent_collection_order) {
+                        order_groups_like_persistent_topk_kernel<<<tokens, kTopkBlockThreads, 0,
+                                                                   stream>>>(
+                            static_cast<int*>(selected_groups.data),
+                            static_cast<const int*>(cache_positions.data), group_extent);
+                    }
+                    expand_indices_batched_kernel<<<dim3((kOutputWidth + 255) / 256, tokens), 256,
+                                                    0, stream>>>(
+                        static_cast<const int*>(selected_groups.data),
+                        static_cast<const int*>(cache_positions.data),
+                        static_cast<const int*>(valid_columns.data), width, 0, 0,
+                        static_cast<int*>(indices.data));
+                }
             }
         }
         if (tokens <= 16 && within_budget) {
@@ -2050,7 +2226,11 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
                              static_cast<float*>(partial_maximum.data),
                              static_cast<float*>(partial_denominator.data),
                              static_cast<float*>(partial_numerator.data),
-                             static_cast<__nv_bfloat16*>(attention.data));
+                             static_cast<__nv_bfloat16*>(attention.data),
+                             static_cast<const __nv_bfloat16*>(normalized_query.data),
+                             static_cast<const int*>(cache_positions.data),
+                             static_cast<const int*>(valid_columns.data),
+                             static_cast<const int*>(table_rows.data), width, tokens);
             reduce_selected_attention_splits_kernel<G>
                 <<<dim3(G::kQueryHeads, tokens), kReduceWarps * 32, 0, stream>>>(
                     static_cast<const float*>(partial_maximum.data),
@@ -2058,10 +2238,13 @@ void flash_next_qsa_impl(const Tensor& input, const Tensor& cache_positions,
                     static_cast<const float*>(partial_numerator.data),
                     static_cast<const int*>(valid_columns.data), width, tokens,
                     static_cast<__nv_bfloat16*>(attention.data), num_splits);
-        } else {
+        } else if (!batched_attention_launched) {
             dispatch_batched(dim3(tokens, G::kKvHeads), static_cast<const int*>(indices.data), 1,
-                             nullptr, nullptr, nullptr,
-                             static_cast<__nv_bfloat16*>(attention.data));
+                             nullptr, nullptr, nullptr, static_cast<__nv_bfloat16*>(attention.data),
+                             static_cast<const __nv_bfloat16*>(normalized_query.data),
+                             static_cast<const int*>(cache_positions.data),
+                             static_cast<const int*>(valid_columns.data),
+                             static_cast<const int*>(table_rows.data), width, tokens);
         }
     }
     Tensor attention_heads = attention.view({kHeadDim, G::kQueryHeads, tokens});

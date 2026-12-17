@@ -16,7 +16,7 @@ using namespace ninfer;
 using namespace ninfer::test;
 
 constexpr int kHeadDim    = 256;
-constexpr int kCachePages = 33;
+constexpr int kCachePages = 64;
 
 // One fused-route instance under test: the Flash-Next 125B-A6B geometry and the
 // Qwen4-35B-A3B sibling (hidden 2048, QSA 16/2, ratio 8). The head width, the indexer
@@ -84,16 +84,20 @@ int run(const QsaTestGeometry& geometry, int kPrefillTokens) {
     const int kQueryRows                               = geometry.query_rows();
     const int kKvRows                                  = geometry.kv_rows();
     const std::string geo                              = std::string("[") + geometry.name + "] ";
-    constexpr std::size_t kFullContextPrefillWorkspace = 2909048832ULL;
-    // The geometry-neutral capacity is the maximum over the registered instances and is
-    // the historical 125B value; the tagged 35B requirement is strictly smaller.
+    constexpr std::size_t kFullContextPrefillWorkspace = 552288256ULL;
+    // The geometry-neutral capacity is the maximum over the registered instances (the 125B
+    // value); the tagged 35B requirement is strictly smaller. The windowed selection slab
+    // keeps a full-context prefill workspace for the 35B geometry below 1 GiB even at the
+    // 16,384-token chunk ceiling.
     const auto tagged125 = ops::flash_next_qsa_workspace_capacity_bytes(
         ops::FlashNextQsaGeometry::Flash2560_24x2, 8192, 262144);
     const auto tagged35 = ops::flash_next_qsa_workspace_capacity_bytes(
         ops::FlashNextQsaGeometry::Flash2048_16x2, 8192, 262144);
+    const auto prefill35 = ops::flash_next_qsa_workspace_capacity_bytes(
+        ops::FlashNextQsaGeometry::Flash2048_16x2, 16384, 262144);
     if (tagged125 != kFullContextPrefillWorkspace ||
         ops::flash_next_qsa_workspace_capacity_bytes(8192, 262144) != tagged125 ||
-        !(tagged35 < tagged125)) {
+        !(tagged35 < tagged125) || prefill35 > (std::size_t{1} << 30)) {
         std::cerr << geo + "Flash-Next QSA full-context prefill workspace regressed\n";
         return 1;
     }
@@ -696,7 +700,8 @@ int main() {
         return 77;
     }
     try {
-        int failures = run(kQsa125B, 17) + run(kQsa125B, 18) + run(kQsa35B, 17) + run(kQsa35B, 18);
+        int failures = run(kQsa125B, 17) + run(kQsa125B, 18) + run(kQsa35B, 17) + run(kQsa35B, 18) +
+                       run(kQsa35B, 257);
         // Both geometries run the FP8 packed query/gate: the 125B instantiation
         // <12288,2560,6144> and the Qwen4-35B-A3B <8192,2048,4096>. T=1 takes the fused decode
         // launcher; T=3 takes the ops::linear fallback, which is the registered 8192x2048 shape.

@@ -57,7 +57,10 @@ __device__ float reduce_sum(float value, float* partial) {
         if (lane == 0) { partial[0] = value; }
     }
     __syncthreads();
-    return partial[0];
+    const float result = partial[0];
+    // All threads must consume the broadcast before a subsequent reduction can reuse partial[0].
+    __syncthreads();
+    return result;
 }
 
 template <int kHidden, int kHyper>
@@ -367,12 +370,17 @@ void ple_impl(const Tensor& hyper, const Tensor& gathered, const FlashNextPleWei
         }
     }
     const int tokens = hyper.ne[1];
+    // The PLE key/value projections are the 35B artifact's only BF16 dense weights at prefill
+    // widths. Keep them on the registered fixed-reduction BF16 kernels instead of the cuBLAS
+    // vendor route: cuBLAS GEMM is not bitwise-reproducible run-to-run, and these two shapes
+    // (8192x2048, 2048x2048) have exact registered MMA/small-T kernels.
+    (void)bf16_gemm;
     auto scope       = workspace.scope();
     Tensor embedding = stage_embedding<Hidden>(gathered, weights, workspace, stream);
     Tensor key       = workspace.alloc(DType::BF16, {hyper_width, tokens});
     Tensor value     = workspace.alloc(DType::BF16, {Hidden, tokens});
-    linear(embedding, weights.key_projection, key, stream, bf16_gemm);
-    linear(embedding, weights.value_projection, value, stream, bf16_gemm);
+    linear(embedding, weights.key_projection, key, stream);
+    linear(embedding, weights.value_projection, value, stream);
     Tensor gated = workspace.alloc(DType::BF16, {hyper_width, tokens});
     gate_kernel<Hidden, hyper_width>
         <<<dim3(kStreams, static_cast<unsigned int>(tokens)), 256, 0, stream>>>(
@@ -418,12 +426,14 @@ void ple_batch_update_impl(const Tensor& hyper, const Tensor& gathered,
     validate(hyper, gathered, weights, states.slice(2, 0, 1).view({hyper_width, kState}),
              destination, Hidden, hyper_width);
     const int tokens = width * batch;
+    // Same deterministic registered BF16 route as the prefill PLE path (no cuBLAS vendor GEMM).
+    (void)bf16_gemm;
     auto scope       = workspace.scope();
     Tensor embedding = stage_embedding<Hidden>(gathered, weights, workspace, stream);
     Tensor key       = workspace.alloc(DType::BF16, {hyper_width, tokens});
     Tensor value     = workspace.alloc(DType::BF16, {Hidden, tokens});
-    linear(embedding, weights.key_projection, key, stream, bf16_gemm);
-    linear(embedding, weights.value_projection, value, stream, bf16_gemm);
+    linear(embedding, weights.key_projection, key, stream);
+    linear(embedding, weights.value_projection, value, stream);
     Tensor gated = workspace.alloc(DType::BF16, {hyper_width, tokens});
     gate_kernel<Hidden, hyper_width>
         <<<dim3(kStreams, static_cast<unsigned int>(tokens)), 256, 0, stream>>>(

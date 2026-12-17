@@ -224,7 +224,8 @@ void Variant::mtp_post_mixer(const Tensor& hidden, const MtpPostMixerWeights& we
 
 std::size_t Variant::mtp_attention_projection_workspace_capacity_bytes(std::int32_t first,
                                                                        std::int32_t last) {
-    return ops::flash_next_qsa_workspace_capacity_bytes(last, static_cast<std::uint32_t>(last));
+    return ops::flash_next_qsa_workspace_capacity_bytes(ops::FlashNextQsaGeometry::Flash2560_24x2,
+                                                        last, static_cast<std::uint32_t>(last));
 }
 
 std::size_t Variant::mtp_kv_projection_workspace_capacity_bytes(std::int32_t, std::int32_t) {

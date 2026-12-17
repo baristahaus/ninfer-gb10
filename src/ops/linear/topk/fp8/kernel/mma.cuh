@@ -106,9 +106,8 @@ __launch_bounds__(MmaSchedule<TileColumns, kBlockK>::kThreads, 2) void fp8_mma_l
                     &mainloop.activations[column][common::swizzle_xor_64(column, k8 * 8)];
                 if (column < live_columns) {
                     common::cp_async<16, Cache::ca>(
-                        destination, hidden +
-                                         static_cast<std::int64_t>(column) * KHidden +
-                                         k_begin + k8 * 8);
+                        destination,
+                        hidden + static_cast<std::int64_t>(column) * KHidden + k_begin + k8 * 8);
                 } else {
                     common::cp_async_zfill<16, Cache::ca>(destination, hidden + k_begin + k8 * 8,
                                                           0);
@@ -124,8 +123,7 @@ __launch_bounds__(MmaSchedule<TileColumns, kBlockK>::kThreads, 2) void fp8_mma_l
                 const int chunk     = item - local_row * (kBlockK / 16);
                 common::cp_async<16, Cache::cg>(
                     &mainloop.codes[local_row][chunk * 16],
-                    weight_codes +
-                        static_cast<std::int64_t>(row_begin + local_row) * KHidden +
+                    weight_codes + static_cast<std::int64_t>(row_begin + local_row) * KHidden +
                         k_begin + chunk * 16);
             }
         };

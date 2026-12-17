@@ -42,8 +42,7 @@ std::uint64_t next_random(std::uint64_t& state) {
     return state >> 33;
 }
 
-struct Fixture
-{
+struct Fixture {
     DeviceBuffer payload;
     DeviceBuffer hidden;
     Weight head{};
@@ -71,37 +70,36 @@ Fixture make_fixture(std::uint64_t seed) {
         for (auto& code : codes) code = static_cast<std::uint8_t>(code % 0x7Fu);
         std::vector<std::uint16_t> scales(static_cast<std::size_t>(kRows));
         for (auto& scale : scales) {
-            scale = __bfloat16_as_ushort(
-                __float2bfloat16_rn(0.05F + 0.31F * static_cast<float>(next_random(state) % 1024) /
-                                              1024.0F));
+            scale = __bfloat16_as_ushort(__float2bfloat16_rn(
+                0.05F + 0.31F * static_cast<float>(next_random(state) % 1024) / 1024.0F));
         }
         fixture.payload.copy_from_host(codes.data(), codes.size());
         fixture.payload.copy_from_host(scales.data(), scales.size() * 2, scale_offset);
     }
-    fixture.head.device          = fixture.payload.device();
-    fixture.head.payload         = fixture.payload.data();
-    fixture.head.payload_bytes   = fixture.payload.size();
+    fixture.head.device           = fixture.payload.device();
+    fixture.head.payload          = fixture.payload.data();
+    fixture.head.payload_bytes    = fixture.payload.size();
     fixture.head.high_plane_bytes = 0;
-    fixture.head.qtype           = QType::FP8_E4M3FN_ROW_BF16;
-    fixture.head.group_size      = kHidden;
-    fixture.head.shape[0]        = kRows;
-    fixture.head.shape[1]        = kHidden;
-    fixture.head.padded_shape[0] = kRows;
-    fixture.head.padded_shape[1] = kHidden;
-    fixture.head.ndim            = 2;
-    fixture.head.qdata           = fixture.payload.data();
-    fixture.head.qhigh           = nullptr;
-    fixture.head.scales          = fixture.payload.data() + scale_offset;
-    fixture.head.n               = kRows;
-    fixture.head.k               = kHidden;
-    fixture.head.group           = kHidden;
-    fixture.head.layout          = QuantLayout::RowScale;
-    fixture.head.scale_dtype     = DType::BF16;
-    fixture.head.scale_ne[0]     = kRows;
-    fixture.head.scale_nb[0]     = 2;
-    fixture.head.scale_nb[1]     = static_cast<std::int64_t>(kRows) * 2;
-    fixture.head.scale_nb[2]     = fixture.head.scale_nb[1];
-    fixture.head.scale_nb[3]     = fixture.head.scale_nb[1];
+    fixture.head.qtype            = QType::FP8_E4M3FN_ROW_BF16;
+    fixture.head.group_size       = kHidden;
+    fixture.head.shape[0]         = kRows;
+    fixture.head.shape[1]         = kHidden;
+    fixture.head.padded_shape[0]  = kRows;
+    fixture.head.padded_shape[1]  = kHidden;
+    fixture.head.ndim             = 2;
+    fixture.head.qdata            = fixture.payload.data();
+    fixture.head.qhigh            = nullptr;
+    fixture.head.scales           = fixture.payload.data() + scale_offset;
+    fixture.head.n                = kRows;
+    fixture.head.k                = kHidden;
+    fixture.head.group            = kHidden;
+    fixture.head.layout           = QuantLayout::RowScale;
+    fixture.head.scale_dtype      = DType::BF16;
+    fixture.head.scale_ne[0]      = kRows;
+    fixture.head.scale_nb[0]      = 2;
+    fixture.head.scale_nb[1]      = static_cast<std::int64_t>(kRows) * 2;
+    fixture.head.scale_nb[2]      = fixture.head.scale_nb[1];
+    fixture.head.scale_nb[3]      = fixture.head.scale_nb[1];
     return fixture;
 }
 
@@ -122,8 +120,8 @@ void check_bitwise(const char* what, const std::vector<std::int32_t>& got_ids,
                    const std::vector<float>& ref_scores) {
     std::size_t bad = 0;
     for (std::size_t i = 0; i < got_ids.size(); ++i) {
-        const auto got_bits    = __builtin_bit_cast(std::uint32_t, got_scores[i]);
-        const auto ref_bits    = __builtin_bit_cast(std::uint32_t, ref_scores[i]);
+        const auto got_bits = __builtin_bit_cast(std::uint32_t, got_scores[i]);
+        const auto ref_bits = __builtin_bit_cast(std::uint32_t, ref_scores[i]);
         if (got_ids[i] != ref_ids[i] || got_bits != ref_bits) {
             if (bad < 8) {
                 std::cerr << what << " [" << i << "] ids " << got_ids[i] << " vs " << ref_ids[i]
@@ -174,9 +172,9 @@ void run_fused_cases(const Fixture& fixture, const std::vector<__nv_bfloat16>& h
                          execution);
         cuda_synchronize();
 
-        const auto ref_ids_host = from_device<std::int32_t>(ref_ids.data(), ref_ids.size() / 4);
+        const auto ref_ids_host    = from_device<std::int32_t>(ref_ids.data(), ref_ids.size() / 4);
         const auto ref_scores_host = from_device<float>(ref_scores.data(), ref_scores.size() / 4);
-        const auto ids_host = from_device<std::int32_t>(fused_ids.data(), fused_ids.size() / 4);
+        const auto ids_host    = from_device<std::int32_t>(fused_ids.data(), fused_ids.size() / 4);
         const auto scores_host = from_device<float>(fused_scores.data(), fused_scores.size() / 4);
         check_bitwise("fused eager", ids_host, scores_host, ref_ids_host, ref_scores_host);
         if (workspace.used() != 0 || workspace.peak_used() > exact) {
@@ -196,8 +194,8 @@ void run_fused_cases(const Fixture& fixture, const std::vector<__nv_bfloat16>& h
             Tensor replay_ids_tensor(replay_ids.span(), DType::I32, {kTopK, columns});
             Tensor replay_scores_tensor(replay_scores.span(), DType::FP32, {kTopK, columns});
             MemoryArena replay_workspace(replay_scratch.span());
-            ops::linear_topk(hidden, fixture.head, kRows, replay_ids_tensor,
-                             replay_scores_tensor, replay_workspace, context.execution_view());
+            ops::linear_topk(hidden, fixture.head, kRows, replay_ids_tensor, replay_scores_tensor,
+                             replay_workspace, context.execution_view());
         });
         DecodeGraphExecutable graph;
         graph.instantiate(definition);
@@ -268,13 +266,12 @@ void run_wide_replay_cases(const Fixture& fixture, const std::vector<__nv_bfloat
 void run_swiglu_rungs() {
     constexpr int kIntermediate = 12288;
     constexpr int kInput        = 2048;
-    using OldSchedule = ninfer::ops::detail::Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
-    using New8        = ninfer::ops::detail::Q8A16MmaSchedule<32, 8, 64, 16, 8, 2, 3>;
-    using New16       = ninfer::ops::detail::Q8A16MmaSchedule<32, 16, 64, 16, 8, 2, 3>;
+    using OldSchedule           = ninfer::ops::detail::Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
+    using New8                  = ninfer::ops::detail::Q8A16MmaSchedule<32, 8, 64, 16, 8, 2, 3>;
+    using New16                 = ninfer::ops::detail::Q8A16MmaSchedule<32, 16, 64, 16, 8, 2, 3>;
 
-    const std::size_t code_bytes = static_cast<std::size_t>(kIntermediate) * kInput;
-    const std::size_t scale_bytes =
-        static_cast<std::size_t>(kIntermediate) * (kInput / 32) * 2;
+    const std::size_t code_bytes  = static_cast<std::size_t>(kIntermediate) * kInput;
+    const std::size_t scale_bytes = static_cast<std::size_t>(kIntermediate) * (kInput / 32) * 2;
     DeviceBuffer weight_payload(ninfer::test::cuda_environment().context.device(),
                                 code_bytes + scale_bytes);
     {
@@ -329,15 +326,17 @@ void run_swiglu_rungs() {
         Tensor x(input.span(), DType::BF16, {kInput, tokens});
         Tensor out_old(old_out.span(), DType::BF16, {kIntermediate, tokens});
         Tensor out_new(new_out.span(), DType::BF16, {kIntermediate, tokens});
-        ninfer::ops::detail::launch_q8_swiglu_mma<OldSchedule>(x, weight, out_old, execution.stream());
+        ninfer::ops::detail::launch_q8_swiglu_mma<OldSchedule>(x, weight, out_old,
+                                                               execution.stream());
         if (tokens <= 8) {
             ninfer::ops::detail::launch_q8_swiglu_mma<New8>(x, weight, out_new, execution.stream());
         } else {
-            ninfer::ops::detail::launch_q8_swiglu_mma<New16>(x, weight, out_new, execution.stream());
+            ninfer::ops::detail::launch_q8_swiglu_mma<New16>(x, weight, out_new,
+                                                             execution.stream());
         }
         cuda_synchronize();
-        const auto a = from_device<std::uint16_t>(old_out.data(), old_out.size() / 2);
-        const auto b = from_device<std::uint16_t>(new_out.data(), new_out.size() / 2);
+        const auto a    = from_device<std::uint16_t>(old_out.data(), old_out.size() / 2);
+        const auto b    = from_device<std::uint16_t>(new_out.data(), new_out.size() / 2);
         std::size_t bad = 0;
         for (std::size_t i = 0; i < a.size(); ++i) {
             if (a[i] != b[i]) {
@@ -349,8 +348,8 @@ void run_swiglu_rungs() {
             }
         }
         if (bad) {
-            std::cerr << "swiglu small-T rung tokens " << tokens << ": " << bad << "/"
-                      << a.size() << " words differ\n";
+            std::cerr << "swiglu small-T rung tokens " << tokens << ": " << bad << "/" << a.size()
+                      << " words differ\n";
             failures += 1;
         }
     }

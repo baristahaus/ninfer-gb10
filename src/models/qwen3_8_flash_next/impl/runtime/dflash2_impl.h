@@ -168,16 +168,16 @@ void propose_dflash2_batch_impl(DFlashBatchContext& state,
         Tensor proposal_hidden          = work.alloc(DType::BF16, {Config::hidden, mask_columns});
         ops::rmsnorm_pack_tail(residual, state.execution.model.dflash2->final_norm, proposal_hidden,
                                state.execution.device.execution_view());
-        Tensor candidates = frame.proposal_candidates.slice(2, 0, batch_size);
-        Tensor scores     = frame.proposal_scores.slice(2, 0, batch_size);
+        Tensor candidates         = frame.proposal_candidates.slice(2, 0, batch_size);
+        Tensor scores             = frame.proposal_scores.slice(2, 0, batch_size);
         const Weight& output_head = state.execution.model.output_head;
-        if (output_head.qtype == QType::FP8_E4M3FN_ROW_BF16 && output_head.n == TextConfig::output_rows &&
-            output_head.k == Config::hidden) {
+        if (output_head.qtype == QType::FP8_E4M3FN_ROW_BF16 &&
+            output_head.n == TextConfig::output_rows && output_head.k == Config::hidden) {
             // The registered fused FP8 draft-head top-k: the projection and the per-column top-16
             // in one launch (the same K order and BF16 score rounding as the linear+column_topk
             // pair, bitwise), without materializing the 248,320-row logits.
-            Tensor candidate_flat = candidates.view(
-                {static_cast<std::int32_t>(candidates.ne[0]), mask_columns});
+            Tensor candidate_flat =
+                candidates.view({static_cast<std::int32_t>(candidates.ne[0]), mask_columns});
             Tensor score_flat =
                 scores.view({static_cast<std::int32_t>(scores.ne[0]), mask_columns});
             ops::linear_topk(proposal_hidden, output_head, TextConfig::output_rows, candidate_flat,

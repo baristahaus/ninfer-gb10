@@ -10,6 +10,11 @@
 namespace ninfer::ops::detail::flash_next {
 
 Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t) {
+    // (48, 2560) is listed for completeness only: the small-T table has no entry for that
+    // geometry, and ops::linear never reaches this dispatcher with it — the projection BF16
+    // dispatch (ops/linear/projection/bf16) intercepts 48x2560 with its own launcher. A direct
+    // caller at t <= 16 would select launch_bf16_small_t with no registered launcher; only the
+    // MMA GEMM (t > 16) is instantiated for the shape.
     const bool flash_next_problem =
         (n == 320 && k == 10240) || (n == 48 && k == 2560) || (n == 10240 && k == 320) ||
         // The Qwen4-35B-A3B HyperConnection down/up pair on the same routes.
@@ -50,10 +55,10 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
     // schedule note in bf16_config.h).
     if (n == 2048 && k == 2048) { return t == 1 ? launch_bf16_decode : launch_bf16_mma; }
     // The decode (T=1) and the multi-token verify share the small-T exact path, so the
-    // committed-token numerics are the width-1 decode's at every width. The GEMV decode
-    // route stays for the dense-route problems above.
+    // committed-token numerics are the width-1 decode's at every width. The dense-route
+    // problems above never reach this line: their early return already selects the MMA GEMM
+    // (there is no GEMV decode route for them, and their small-T table has no rows).
     if (flash_next_problem && t <= 16) { return launch_bf16_small_t; }
-    if (t == 1) { return launch_bf16_decode; }
 
     return launch_bf16_mma;
 }

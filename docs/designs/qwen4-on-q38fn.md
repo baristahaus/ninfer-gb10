@@ -177,6 +177,18 @@ The edges, and where each side sits:
 gate's wait sits after its shared Q8 row because that row is the only producer-independent work
 in the chain; hiding it is the whole busy-time saving of that edge.
 
+**The h2048 router -> select edge is retired.** The cycle-5 class-boundary closure replaced the
+decode vector router with the token-tile router and one select path at every width, and the
+h2048 shape policy now sets `.programmatic = false` on the router plan: for the NVFP4 h2048
+recipe the router -> select edge in the table above is an ordinary serialized launch at every
+token width. This is numeric-neutral — the router's trigger and the select's acquire are both
+compiled out on that edge — and every speed quoted in this document and in the cycle-5 evidence
+reports was measured with the edge off. The integer recipe's router -> select edge (the q4g64
+lane) and the remaining h2048 edges (select -> gate, gate -> down) are unchanged. The overlap
+intent for the h2048 router -> select edge is documented as retired: restoring it is a
+future-cycle item that needs a re-proven acquire and a re-measurement before any speed is
+re-quoted with it on.
+
 ### Which artifact classes take the fused routes
 
 The guards are per kernel and per geometry, not per recipe:
@@ -184,7 +196,7 @@ The guards are per kernel and per geometry, not per recipe:
 | Artifact class | Post-mixer | HyperConnection | GDN input block |
 |---|---|---|---|
 | `q4g64` (BF16 dense, groupwise-int experts) | integer `token_gate_up`/`token_down`; takes only the router -> select edge | BF16 weights -> unfused combine/norm, GEMV and `gate_mix_injection_decode` | BF16 dense -> the unfused trio |
-| combined NVFP4 experts + FP8 dense (the speed lane) | the fused h2048 NVFP4 chain, all three edges | FP8 row-scaled down and up at one token -> the two-launch block | FP8 row-scaled qkv/z with BF16 control rows at batch 1 -> `conv_control` |
+| combined NVFP4 experts + FP8 dense (the speed lane) | the fused h2048 NVFP4 chain; the router -> select edge is retired (see the PDL note), the other two edges hold | FP8 row-scaled down and up at one token -> the two-launch block | FP8 row-scaled qkv/z with BF16 control rows at batch 1 -> `conv_control` |
 | 125B (2560) | the h2560 block-scaled `control_shared` path, or the EXL3 `sparse_moe` route | 2560/320 -> its existing route (the block is instantiated for 2048/256 only) | 2560 geometry -> its existing route |
 
 The q4g64 lane takes the router -> select edge because the routing dispatch is shared between

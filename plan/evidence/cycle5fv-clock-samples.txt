@@ -1,0 +1,94 @@
+2557 MHz, 29, 70.33 W
+06:16:16 GLOBAL-START
+2557 MHz, 29, 70.33 W
+06:16:16 E1-bare-cold-eager START
+2557 MHz, 30, 74.79 W
+06:16:16 E1-bare-cold-eager END
+2557 MHz, 30, 75.61 W
+06:16:16 E2-fence-cold-eager START
+2557 MHz, 30, 84.27 W
+06:16:17 E2-fence-cold-eager END
+2557 MHz, 30, 84.61 W
+06:16:17 E3-bare-delay5 START
+2557 MHz, 29, 85.53 W
+06:16:17 E3-bare-delay5 END
+2557 MHz, 30, 85.53 W
+06:16:17 E3-bare-delay10 START
+2557 MHz, 29, 90.44 W
+06:16:17 E3-bare-delay10 END
+2557 MHz, 29, 90.44 W
+06:16:17 E3-bare-delay20 START
+2557 MHz, 30, 88.40 W
+06:16:18 E3-bare-delay20 END
+2557 MHz, 30, 88.40 W
+06:16:18 E3-bare-delay50 START
+2557 MHz, 30, 87.86 W
+06:16:18 E3-bare-delay50 END
+2557 MHz, 30, 87.40 W
+06:16:18 E3-bare-delay100 START
+2557 MHz, 29, 85.97 W
+06:16:18 E3-bare-delay100 END
+2557 MHz, 29, 85.97 W
+06:16:18 E3-bare-delay200 START
+2557 MHz, 29, 83.65 W
+06:16:19 E3-bare-delay200 END
+2557 MHz, 29, 83.65 W
+06:16:19 E4-fence-delay20 START
+2557 MHz, 30, 84.36 W
+06:16:19 E4-fence-delay20 END
+2557 MHz, 30, 85.32 W
+06:16:19 E4-fence-delay100 START
+2557 MHz, 29, 86.14 W
+06:16:20 E4-fence-delay100 END
+2557 MHz, 29, 86.14 W
+06:16:20 E5-bare-graph START
+2557 MHz, 29, 87.44 W
+06:16:20 E5-bare-graph END
+2557 MHz, 29, 87.44 W
+06:16:20 E6-bare-mix START
+2557 MHz, 29, 88.33 W
+06:16:20 E6-bare-mix END
+2557 MHz, 29, 88.33 W
+06:16:20 E7-bare-evict256 START
+2550 MHz, 33, 236.83 W
+06:16:21 E7-bare-evict256 END
+2550 MHz, 33, 236.83 W
+06:16:21 E7-fence-evict256 START
+2557 MHz, 32, 247.69 W
+06:16:22 E7-fence-evict256 END
+2557 MHz, 32, 247.69 W
+06:16:22 E8-nowait START
+2557 MHz, 30, 166.10 W
+06:16:22 E8-nowait END
+2557 MHz, 30, 166.10 W
+06:16:22 E8-waitctl START
+2557 MHz, 30, 127.71 W
+06:16:23 E8-waitctl END
+2557 MHz, 30, 127.71 W
+06:16:23 E9-bare-delay100-evict START
+2557 MHz, 33, 164.65 W
+06:16:23 E9-bare-delay100-evict END
+2557 MHz, 33, 164.65 W
+06:16:23 E10-bare-blocking START
+2557 MHz, 31, 171.38 W
+06:16:24 E10-bare-blocking END
+2557 MHz, 31, 163.58 W
+06:16:24 E11-fence-blocking START
+2557 MHz, 30, 163.51 W
+06:16:24 E11-fence-blocking END
+2557 MHz, 30, 163.51 W
+06:16:24 E13-bare-delay500 START
+2557 MHz, 29, 81.99 W
+06:16:25 E13-bare-delay500 END
+2557 MHz, 29, 81.99 W
+06:16:25 E14-bare-tiny-matrix START
+2557 MHz, 30, 91.03 W
+06:16:25 E14-bare-tiny-matrix END
+2557 MHz, 30, 91.03 W
+06:16:25 E14b-bare-tiny-delay START
+2557 MHz, 30, 92.19 W
+06:16:25 E14b-bare-tiny-delay END
+2557 MHz, 30, 92.19 W
+06:16:25 GLOBAL-END
+2557 MHz, 37
+2557 MHz, 38

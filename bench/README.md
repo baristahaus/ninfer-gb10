@@ -982,7 +982,7 @@ term) on the registered block-scaled MoE geometries. `--shape h2560` is the 125B
 shared term, `--format nvfp4|fp8`); `--shape h2048` is the Qwen4-35B-A3B leaf, whose shared
 expert is the Q8 group-32 row-split FFN the loader builds, and it accepts `--format nvfp4` only.
 `--operation routed|routed-shared|complete|route|shared` selects the Op, and `--shared-intermediate N`
-overrides the shape's shared width. At `h2048` and fewer than 8 tokens the `routed-shared` and
+overrides the shape's shared width. At `h2048` and 16 tokens or fewer the `routed-shared` and
 `complete` rows run the fused shared-expert kernels (the shared gate rides the routed gate grid
 and the shared down folds into the routed down epilogue); `complete` adds the router and select
 launches.

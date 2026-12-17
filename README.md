@@ -32,6 +32,17 @@ matches its answer quality and reaches 91.8% of its decode speed. The largest re
 the attention core's reduction order: the port that closes it is 4.4% faster but costs about 1.5
 score points, so it stays out (see [docs/performance.md](docs/performance.md)).
 
+Cycle 5 kept that decode rate and moved everything around it. Tool-calling requests used to
+decode at 136 tokens/s, because the engine planned one token per round. The round now drafts
+at its normal width and re-checks only the grammar-constrained rows, so tool rows run at
+**476.7 tokens/s** (406.2 on the real tool workload) — 1.4× faster, with the benchmark score
+unchanged (92.087 vs 92.107, n=24 trials per lane). Prefill rose from 10.0k to **15.5k
+tokens/s at 8K**, and long contexts gained too: 13,298 vs 12,870 tokens/s at 253K (+3.3%).
+The prefill is also now deterministic — its logits are bitwise identical run-to-run and
+across chunk shapes. That determinism made the benchmark scores reproducible: the
+speculative stage scored 91.827 with a standard deviation of **0.000** across 12 trials,
+while the old base spread 0.858. The old spread was the nondeterminism.
+
 Both artifacts are validated on the RTX 5090 and on the GB10. On the GB10 the speed artifact
 scores 92.3 ± 2.5, and its unprofiled decode is 65–66.5 tokens/s. The GB10 reads its unified
 memory pool at 237 GB/s sustained, which puts this artifact's ceiling near 80 tokens/s, so the

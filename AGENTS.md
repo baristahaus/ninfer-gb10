@@ -284,7 +284,19 @@ them, but must update the corresponding active authorities and affected implemen
   `conv_control` input block, the fused QSA decode prepare, and the fused QSA decode projection
   set (one narrow launch in place of four, with the packed query/gate as its programmatic
   dependent) — remain implemented under
-  `src/ops` and are guarded by artifact format and geometry. The package aliases and instantiates
+  `src/ops` and are guarded by artifact format and geometry. Since cycle 5 the post-mixer
+  serves one kernel class at every token width — the W4A16 vector path and the Vector shared
+  algorithm through 16 tokens, the TokenTile router below 47 tokens, and one select path — so
+  the width-1 decode and the multi-token verify are bitwise at the op level, and the h2048
+  router → select PDL edge is retired (`.programmatic = false`). The constrained decode
+  contract is owned by the Program: the DFlash round proposes at its normal width for
+  grammar-constrained lanes and the Program re-runs the accept for exactly those rows with
+  per-column grammar masks built from the live draft prefix, so the committed sequence is the
+  greedy constrained decode. The prefill contract is deterministic: the PLE BF16 projections
+  take the registered fixed-reduction kernels rather than cuBLAS, the down product writes BF16
+  token-major pair rows with an assignment-order combine above 128 tokens, the QSA selection
+  and attention slabs are windowed (256/1,024 tokens), and an omitted `--prefill-chunk`
+  auto-fits from the post-weights budget (resident-expert ceiling 16,384). The package aliases and instantiates
   the Flash-Next family runtime types; it does not own a copied Program, Text/Vision/speculative
   schedule, workspace composition, state transaction, or graph-capture algorithm.
 - `src/runtime` owns common contracts, generated-token transaction/publication policy, and the

@@ -8,6 +8,7 @@
 #include "ninfer/ops/linear.h"
 #include "ninfer/ops/linear_split.h"
 #include "ninfer/ops/linear_swiglu.h"
+#include "ninfer/ops/linear_topk.h"
 #include "ninfer/ops/column_topk.h"
 #include "ninfer/ops/prepare_masked_block.h"
 #include "ninfer/ops/rmsnorm.h"
@@ -169,15 +170,28 @@ void propose_dflash2_batch_impl(DFlashBatchContext& state,
                                state.execution.device.execution_view());
         Tensor candidates = frame.proposal_candidates.slice(2, 0, batch_size);
         Tensor scores     = frame.proposal_scores.slice(2, 0, batch_size);
-        Tensor logits     = work.alloc(DType::BF16, {TextConfig::output_rows, mask_columns});
-
-        // The BF16 draft head has no fused linear_topk profile; project the logits and take the
-        // top candidates per column.
-        ops::linear(proposal_hidden, state.execution.model.output_head, logits,
-                    state.execution.device.execution_view());
-        ops::column_topk(
-            logits.view({TextConfig::output_rows, static_cast<std::int32_t>(k), batch_size}),
-            candidates, scores, state.execution.device.execution_view());
+        const Weight& output_head = state.execution.model.output_head;
+        if (output_head.qtype == QType::FP8_E4M3FN_ROW_BF16 && output_head.n == TextConfig::output_rows &&
+            output_head.k == Config::hidden) {
+            // The registered fused FP8 draft-head top-k: the projection and the per-column top-16
+            // in one launch (the same K order and BF16 score rounding as the linear+column_topk
+            // pair, bitwise), without materializing the 248,320-row logits.
+            Tensor candidate_flat = candidates.view(
+                {static_cast<std::int32_t>(candidates.ne[0]), mask_columns});
+            Tensor score_flat =
+                scores.view({static_cast<std::int32_t>(scores.ne[0]), mask_columns});
+            ops::linear_topk(proposal_hidden, output_head, TextConfig::output_rows, candidate_flat,
+                             score_flat, work, state.execution.device.execution_view());
+        } else {
+            Tensor logits = work.alloc(DType::BF16, {TextConfig::output_rows, mask_columns});
+            // The BF16 draft head has no fused linear_topk profile; project the logits and take
+            // the top candidates per column.
+            ops::linear(proposal_hidden, output_head, logits,
+                        state.execution.device.execution_view());
+            ops::column_topk(
+                logits.view({TextConfig::output_rows, static_cast<std::int32_t>(k), batch_size}),
+                candidates, scores, state.execution.device.execution_view());
+        }
         Tensor projected = work.alloc(DType::BF16, {Config::selector_rank, mask_columns});
         ops::linear(proposal_hidden, state.execution.model.dflash2->selector_hidden_projection,
                     projected, state.execution.device.execution_view());

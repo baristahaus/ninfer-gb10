@@ -18,13 +18,13 @@
 namespace ninfer::ops::detail {
 namespace {
 
-template <int Capacity, class Schedule>
+template <int Capacity, class Schedule, int KHidden, bool RoundThroughBf16 = false>
 __global__
 __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_grouped_ksplit_topk_kernel(
     const __nv_bfloat16* __restrict__ hidden, const std::uint8_t* __restrict__ weight_codes,
     const __nv_bfloat16* __restrict__ row_scales, std::int32_t valid_rows,
     std::uint64_t* __restrict__ partial_keys, std::int32_t producer_groups, int columns) {
-    constexpr int kHidden    = Fp8N248320K5120::kInputRows;
+    constexpr int kHidden    = KHidden;
     constexpr int kTileK     = Schedule::kTileKPerWarp;
     constexpr int kWarps     = Schedule::kKWarps;
     constexpr int kRows      = Schedule::kBlockRows;
@@ -215,8 +215,8 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_groupe
             }
         }
         __syncthreads();
-        grouped_ksplit_topk_consume<Capacity, kTileCols, kWarps>(partial, topk, row_begin,
-                                                                 valid_rows, columns);
+        grouped_ksplit_topk_consume<Capacity, kTileCols, kWarps, RoundThroughBf16>(
+            partial, topk, row_begin, valid_rows, columns);
     }
 
     grouped_ksplit_topk_publish(topk, partial_keys, producer_groups, columns);

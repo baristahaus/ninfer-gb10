@@ -8,7 +8,7 @@ void launch_tile(const Tensor& hidden, const Weight& head, const Tensor*,
                  const LinearTopKWorkspace& workspace, cudaStream_t stream) {
     constexpr int valid_rows = kLinearTopKFullValidRows;
     using Schedule           = Fp8A16SlicedKMmaSchedule<8, Capacity, 2>;
-    fp8_grouped_ksplit_topk_kernel<Capacity, Schedule>
+    fp8_grouped_ksplit_topk_kernel<Capacity, Schedule, Fp8N248320K5120::kInputRows>
         <<<workspace.producer_groups, Schedule::kThreads, 0, stream>>>(
             static_cast<const __nv_bfloat16*>(hidden.data),
             static_cast<const std::uint8_t*>(head.qdata),

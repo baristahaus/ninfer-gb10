@@ -27,7 +27,7 @@ grouped_ksplit_topk_initialize(GroupedKSplitTopKStorage<Capacity, Warps>& storag
     __syncthreads();
 }
 
-template <int Capacity, int TileColumns, int Warps>
+template <int Capacity, int TileColumns, int Warps, bool RoundThroughBf16 = false>
 __device__ __forceinline__ void
 grouped_ksplit_topk_consume(const float* scores, GroupedKSplitTopKStorage<Capacity, Warps>& storage,
                             std::int32_t row_begin, std::int32_t valid_rows, int columns) {
@@ -38,7 +38,13 @@ grouped_ksplit_topk_consume(const float* scores, GroupedKSplitTopKStorage<Capaci
         if (lane < kLinearTopK) {
             const int row = row_begin + lane;
             if (row < valid_rows) {
-                key[0] = common::score_id_order_key(scores[lane * TileColumns + column], row);
+                float value = scores[lane * TileColumns + column];
+                if constexpr (RoundThroughBf16) {
+                    // The shipped draft head materializes BF16 logits and ranks those; rounding
+                    // here reproduces that ranking exactly (same accumulation, same rounding).
+                    value = __bfloat162float(__float2bfloat16(value));
+                }
+                key[0] = common::score_id_order_key(value, row);
             }
         } else {
             key[0] = storage.top_keys[column][lane - kLinearTopK];

@@ -19,7 +19,7 @@ void execute(const Tensor& hidden, const Weight& head, detail::LinearTopKProfile
             throw std::invalid_argument("linear_topk: activation/output belongs to another device");
         }
     }
-    detail::validate_topk_io(hidden, ids, scores);
+    detail::validate_topk_io(hidden, ids, scores, profile);
     detail::validate_topk_head(head, profile, id_map);
     for (int first = 0; first < hidden.ne[1];) {
         const int columns  = std::min(detail::kLinearTopKMaxChunkColumns, hidden.ne[1] - first);
@@ -47,9 +47,14 @@ std::size_t linear_topk_workspace_capacity_bytes(QType type, std::int32_t rows, 
 void linear_topk(const Tensor& hidden, const Weight& head, std::int32_t valid_rows, Tensor& ids,
                  Tensor& scores, MemoryArena& workspace, CudaExecutionView execution) {
     const auto profile = detail::select_linear_topk_profile(head.qtype, head.n, head.k);
-    if (profile == detail::LinearTopKProfile::Q4Mapped ||
-        valid_rows != detail::kLinearTopKFullValidRows)
+    // The 248320x5120 heads rank their 248077 valid vocabulary rows; the 2048-hidden head is a
+    // complete 248320-row vocabulary and ranks every row.
+    const std::int32_t expected_valid = profile == detail::LinearTopKProfile::Fp8FullK2048
+                                            ? head.n
+                                            : detail::kLinearTopKFullValidRows;
+    if (valid_rows != expected_valid) {
         throw std::invalid_argument("linear_topk: invalid full-head profile or valid_rows");
+    }
     execute(hidden, head, profile, nullptr, ids, scores, workspace, execution);
 }
 

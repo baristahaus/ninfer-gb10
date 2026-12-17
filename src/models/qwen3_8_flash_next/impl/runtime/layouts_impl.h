@@ -16,6 +16,7 @@
 #include "ninfer/ops/gdn_input_proj.h"
 #include "ninfer/ops/linear_add.h"
 #include "ninfer/ops/linear_swiglu.h"
+#include "ninfer/ops/linear_topk.h"
 #include "ninfer/ops/sampling.h"
 #include "ninfer/ops/sliding_window_attention.h"
 #include "ninfer/ops/softmax_attention.h"
@@ -731,6 +732,11 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                     scratch(layout, ops::linear_workspace_capacity_bytes(
                                         QType::BF16, TextConfig::output_rows, DFlashConfig::hidden,
                                         ops::LinearPolicy::A16Only, mask_columns, mask_columns));
+                    // The fused FP8 draft-head top-k (the 2048-hidden 35B head); reserved beside
+                    // the logits path because the head's quant is an artifact property.
+                    scratch(layout, ops::linear_topk_workspace_capacity_bytes(
+                                        QType::FP8_E4M3FN_ROW_BF16, TextConfig::output_rows,
+                                        DFlashConfig::hidden, mask_columns, mask_columns));
                     matrix(layout, DType::BF16, DFlashConfig::selector_rank, mask_columns);
                     scratch(layout, ops::linear_workspace_capacity_bytes(
                                         QType::Q8_G32_FP16, DFlashConfig::selector_rank,

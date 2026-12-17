@@ -53,13 +53,13 @@ union alignas(16) Fp8MmaReusableStorage {
     Fp8MmaReductionStorage<TileColumns, kBlockK> reduction;
 };
 
-template <int TileColumns, int kBlockK = 128>
+template <int TileColumns, int kBlockK = 128, int KHidden = kLinearTopKHidden>
 __global__
 __launch_bounds__(MmaSchedule<TileColumns, kBlockK>::kThreads, 2) void fp8_mma_linear_topk_kernel(
     const __nv_bfloat16* __restrict__ hidden, const std::uint8_t* __restrict__ weight_codes,
     const __nv_bfloat16* __restrict__ row_scales, std::int32_t valid_rows,
     std::uint64_t* __restrict__ partial_keys, std::int32_t producer_groups, std::int32_t columns) {
-    constexpr int kKTiles       = kLinearTopKHidden / kBlockK;
+    constexpr int kKTiles       = KHidden / kBlockK;
     constexpr int kBlockRows    = 64;
     constexpr int kSortItems    = 2;
     constexpr int kWarps        = MmaSchedule<TileColumns, kBlockK>::kWarps;
@@ -73,7 +73,7 @@ __launch_bounds__(MmaSchedule<TileColumns, kBlockK>::kThreads, 2) void fp8_mma_l
     auto& reusable = *reinterpret_cast<Fp8MmaReusableStorage<TileColumns, kBlockK>*>(shared_bytes);
     const int column_begin = static_cast<int>(blockIdx.y) * TileColumns;
     const int live_columns = min(TileColumns, columns - column_begin);
-    hidden += static_cast<std::int64_t>(column_begin) * kLinearTopKHidden;
+    hidden += static_cast<std::int64_t>(column_begin) * KHidden;
 
     auto& mainloop = reusable.mainloop;
 
@@ -107,7 +107,7 @@ __launch_bounds__(MmaSchedule<TileColumns, kBlockK>::kThreads, 2) void fp8_mma_l
                 if (column < live_columns) {
                     common::cp_async<16, Cache::ca>(
                         destination, hidden +
-                                         static_cast<std::int64_t>(column) * kLinearTopKHidden +
+                                         static_cast<std::int64_t>(column) * KHidden +
                                          k_begin + k8 * 8);
                 } else {
                     common::cp_async_zfill<16, Cache::ca>(destination, hidden + k_begin + k8 * 8,
@@ -125,7 +125,7 @@ __launch_bounds__(MmaSchedule<TileColumns, kBlockK>::kThreads, 2) void fp8_mma_l
                 common::cp_async<16, Cache::cg>(
                     &mainloop.codes[local_row][chunk * 16],
                     weight_codes +
-                        static_cast<std::int64_t>(row_begin + local_row) * kLinearTopKHidden +
+                        static_cast<std::int64_t>(row_begin + local_row) * KHidden +
                         k_begin + chunk * 16);
             }
         };

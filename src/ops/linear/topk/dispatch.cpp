@@ -5,6 +5,10 @@
 namespace ninfer::ops::detail {
 LinearTopKProfile select_linear_topk_profile(QType qtype, std::int32_t head_rows,
                                              std::int32_t input_rows) {
+    if (head_rows == kLinearTopKFullRows && input_rows == 2048 &&
+        qtype == QType::FP8_E4M3FN_ROW_BF16) {
+        return LinearTopKProfile::Fp8FullK2048;
+    }
     if (input_rows != kLinearTopKHidden) {
         throw std::invalid_argument("linear_topk: unsupported head profile");
     }
@@ -33,6 +37,9 @@ LinearTopKPlan select_linear_topk(LinearTopKProfile profile, int columns) {
     case LinearTopKProfile::Q4Mapped:
         if (columns <= 16) return {select_topk_q4_n131072_k5120_sliced(columns), 16};
         return select_topk_q4_n131072_k5120_mma(columns);
+    case LinearTopKProfile::Fp8FullK2048:
+        if (columns <= 24) return {select_topk_fp8_n248320_k2048_sliced(columns), 128};
+        return select_topk_fp8_n248320_k2048_mma(columns);
     }
     throw std::logic_error("linear_topk: unknown profile");
 }

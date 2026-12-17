@@ -201,7 +201,7 @@ using Bf16LinearDecodeSchedule = typename Bf16LinearDecodeScheduleSelector<Geome
 
 template <class Geometry, int ActiveTokens>
 struct Bf16LinearSmallTProductionSchedule {
-    static_assert(ActiveTokens >= 2 && ActiveTokens <= 32);
+    static_assert(ActiveTokens >= 1 && ActiveTokens <= 32);
     static constexpr bool kOutputProjectionGeometry =
         Geometry::kOutputRows == 5120 && Geometry::kInputRows == 6144;
     // Per-T winners from the complete production sweep. In particular, two rows per warp wins

@@ -180,7 +180,7 @@ template <class Geometry, int ActiveTokens, class Schedule, class OutputPolicy>
 __device__ __forceinline__ void bf16_small_t_inner_block(const __nv_bfloat16* __restrict__ x,
                                                          const __nv_bfloat16* __restrict__ weight,
                                                          const OutputPolicy& output, int block) {
-    static_assert(ActiveTokens >= 2 && ActiveTokens <= 32);
+    static_assert(ActiveTokens >= 1 && ActiveTokens <= 32);
     static_assert((Geometry::kOutputRows % Schedule::kRowsPerCta) == 0);
 
     __shared__ Bf16SmallTSharedStorage<Schedule, ActiveTokens> shared;

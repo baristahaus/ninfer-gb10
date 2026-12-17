@@ -438,9 +438,6 @@ void finish_mix(const Tensor& normalized, const Tensor* partials,
     const bool fused_down_silu = fp8_down || (tokens <= 16 && !mxfp8_down);
     if (fp8_down) {
         detail::flash_next::launch_fp8_hc_down_silu<G>(normalized, weights.down, low_rank, stream);
-    } else if (tokens == 1 && !mxfp8_down) {
-        detail::flash_next::launch_bf16_hc_down_silu_decode(normalized, weights.down, low_rank,
-                                                            stream);
     } else if (fused_down_silu) {
         detail::flash_next::launch_bf16_hc_down_silu_small_t(normalized, weights.down, low_rank,
                                                              stream);

@@ -49,8 +49,11 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
     // serves every T above the decode route, which owns T=1 with a full-width GEMV grid (see the
     // schedule note in bf16_config.h).
     if (n == 2048 && k == 2048) { return t == 1 ? launch_bf16_decode : launch_bf16_mma; }
-    if (t == 1) { return launch_bf16_decode; }
+    // The decode (T=1) and the multi-token verify share the small-T exact path, so the
+    // committed-token numerics are the width-1 decode's at every width. The GEMV decode
+    // route stays for the dense-route problems above.
     if (flash_next_problem && t <= 16) { return launch_bf16_small_t; }
+    if (t == 1) { return launch_bf16_decode; }
 
     return launch_bf16_mma;
 }

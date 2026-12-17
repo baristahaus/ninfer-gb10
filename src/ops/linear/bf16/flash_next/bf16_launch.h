@@ -11,7 +11,7 @@ namespace ninfer::ops::detail::flash_next {
 
 // Keep the candidate domain separate from the measured production crossover so the two kernel
 // families remain directly comparable in the benchmark overlap.
-inline constexpr std::int32_t kBf16SmallTMinTokens         = 2;
+inline constexpr std::int32_t kBf16SmallTMinTokens         = 1;
 inline constexpr std::int32_t kBf16SmallTMaxTokens         = 32;
 inline constexpr std::int32_t kBf16LinearSmallTDispatchEnd = 27;
 

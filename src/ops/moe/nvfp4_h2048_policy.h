@@ -25,25 +25,32 @@ inline constexpr int kGroupedRouterFirst = 47;
 
 inline void select_block_scaled(kernel::block_scaled::h2048_i512_e256_k8::Plan& plan, int tokens) {
     const int columns = tokens <= 16 ? 8 : tokens <= 128 ? 32 : 64;
-    plan = {.format                = QType::NVFP4,
-            .gate_columns          = tokens >= 3584 ? 128 : columns,
-            .down_columns          = columns,
-            .vector                = tokens == 1,
+    plan = {.format       = QType::NVFP4,
+            .gate_columns = tokens >= 3584 ? 128 : columns,
+            .down_columns = columns,
+            // The decode and the multi-token verify must produce the same per-token MoE
+            // numerics: the vector path is the W4A16 class the one-token decode uses, and it
+            // processes assignments/tokens independently, so extending it over the decode and
+            // verify widths (<= 16) keeps every token bitwise the width-1 result. Larger
+            // token counts (prefill, batched serving) keep the grouped A4 path.
+            .vector                = tokens <= 16,
             .atomic_output         = tokens >= 128,
             .single_block_grouping = tokens <= 64,
-            .shared_algorithm      = tokens < 8 ? kernel::block_scaled::SharedAlgorithm::Vector
-                                                : kernel::block_scaled::SharedAlgorithm::Mma,
+            .shared_algorithm      = tokens <= 16 ? kernel::block_scaled::SharedAlgorithm::Vector
+                                                  : kernel::block_scaled::SharedAlgorithm::Mma,
             .queued_ctas_per_sm    = 6};
 }
 
 // Unlike the fused-control h2560 path, this shape routes through the routing
 // op, so the router plan is part of the shape policy.
 inline void select_router(kernel::routing::RouterPlan& router, int tokens) {
-    router = {.algorithm    = tokens == 1 ? kernel::routing::RouterAlgorithm::Vector
-                              : tokens >= kGroupedRouterFirst
-                                  ? kernel::routing::RouterAlgorithm::Mma
-                                  : kernel::routing::RouterAlgorithm::TokenTile,
-              .programmatic = true};
+    // The one-token decode and the multi-token verify share the token-tile router so the
+    // verify's routing scores, ids and coefficients are the width-1 decode's. Larger batches
+    // keep the MMA router.
+    router = {.algorithm    = tokens < kGroupedRouterFirst
+                                  ? kernel::routing::RouterAlgorithm::TokenTile
+                                  : kernel::routing::RouterAlgorithm::Mma,
+              .programmatic = false};
 }
 
 } // namespace ninfer::ops::detail::moe_nvfp4_h2048

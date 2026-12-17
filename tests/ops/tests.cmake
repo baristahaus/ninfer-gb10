@@ -22,6 +22,15 @@ ninfer_add_test(ninfer_hyperconnection_math_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/hyperconnection_math_test.cu"
   LIBRARIES ninfer_ops ninfer_core CUDA::cudart)
 set_tests_properties(ninfer_hyperconnection_math_test PROPERTIES SKIP_RETURN_CODE 77)
+# The DFlash2 draft-head contracts: the fused FP8 linear_topk profile at 248320x2048 must be
+# bitwise the separate linear + column_topk route across the sliced producer's extents (and
+# replay-stable beyond them), and the draft MLP's small-token Q8 MMA rungs must be bitwise the
+# 64-token tile. Both comparisons instantiate the kernel schedules directly. Compiled as a .cu;
+# skips without a device.
+ninfer_add_test(ninfer_dflash_head_contract_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/dflash_head_contract.cu"
+  LIBRARIES ninfer_ops ninfer_core CUDA::cudart)
+set_tests_properties(ninfer_dflash_head_contract_test PROPERTIES SKIP_RETURN_CODE 77)
 include("${CMAKE_CURRENT_LIST_DIR}/dynamic_grouped_conv/tests.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/gated_residual/tests.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/linear_attention/tests.cmake")

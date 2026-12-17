@@ -10,7 +10,7 @@ inline void select_block_scaled(kernel::block_scaled::h2048_i512_e256_k8::Plan& 
             // processes assignments/tokens independently, so extending it over the decode and
             // verify widths (<= 16) keeps every token bitwise the width-1 result. Larger
             // token counts (prefill, batched serving) keep the grouped A4 path.
-            .vector       = tokens <= 16,
+            .vector = tokens <= 16,
             // The down product writes one row per (assignment, output) and the combine folds
             // the top-k coefficients in assignment order. Per-output atomicAdd was 8-way
             // contended on the same line and its arrival order was schedule-dependent; this

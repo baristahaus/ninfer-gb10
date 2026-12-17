@@ -26,8 +26,8 @@ void require_matrix(const Tensor& tensor, DType dtype, std::int32_t rows, std::i
 }
 
 void validate_io(const Tensor& hidden, const Tensor& candidate_ids,
-                 const Tensor& candidate_scores) {
-    if (hidden.dtype != DType::BF16 || hidden.ne[0] != detail::kLinearTopKHidden ||
+                 const Tensor& candidate_scores, std::int32_t input_rows) {
+    if (hidden.dtype != DType::BF16 || hidden.ne[0] != input_rows ||
         hidden.ne[1] <= 0 || hidden.ne[2] != 1 || hidden.ne[3] != 1 || !hidden.is_contiguous() ||
         !common::operand::aligned(hidden.data, 16)) {
         throw std::invalid_argument("linear_topk: invalid hidden");
@@ -119,8 +119,9 @@ void require_scratch_nonoverlap(const Tensor& hidden, const Tensor& candidate_id
 
 } // namespace
 
-void validate_topk_io(const Tensor& hidden, const Tensor& ids, const Tensor& scores) {
-    validate_io(hidden, ids, scores);
+void validate_topk_io(const Tensor& hidden, const Tensor& ids, const Tensor& scores,
+                      std::int32_t input_rows) {
+    validate_io(hidden, ids, scores, input_rows);
 }
 
 void validate_topk_head(const Weight& head, LinearTopKProfile profile, const Tensor* id_map) {

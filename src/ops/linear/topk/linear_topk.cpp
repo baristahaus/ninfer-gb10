@@ -19,7 +19,10 @@ void execute(const Tensor& hidden, const Weight& head, detail::LinearTopKProfile
             throw std::invalid_argument("linear_topk: activation/output belongs to another device");
         }
     }
-    detail::validate_topk_io(hidden, ids, scores);
+    const std::int32_t input_rows =
+        profile == detail::LinearTopKProfile::Fp8Narrow ? detail::kLinearTopKNarrowHidden
+                                                        : detail::kLinearTopKHidden;
+    detail::validate_topk_io(hidden, ids, scores, input_rows);
     detail::validate_topk_head(head, profile, id_map);
     for (int first = 0; first < hidden.ne[1];) {
         const int columns  = std::min(detail::kLinearTopKMaxChunkColumns, hidden.ne[1] - first);
@@ -47,8 +50,10 @@ std::size_t linear_topk_workspace_capacity_bytes(QType type, std::int32_t rows, 
 void linear_topk(const Tensor& hidden, const Weight& head, std::int32_t valid_rows, Tensor& ids,
                  Tensor& scores, MemoryArena& workspace, CudaExecutionView execution) {
     const auto profile = detail::select_linear_topk_profile(head.qtype, head.n, head.k);
-    if (profile == detail::LinearTopKProfile::Q4Mapped ||
-        valid_rows != detail::kLinearTopKFullValidRows)
+    const std::int32_t required_valid_rows =
+        profile == detail::LinearTopKProfile::Fp8Narrow ? detail::kLinearTopKNarrowValidRows
+                                                        : detail::kLinearTopKFullValidRows;
+    if (profile == detail::LinearTopKProfile::Q4Mapped || valid_rows != required_valid_rows)
         throw std::invalid_argument("linear_topk: invalid full-head profile or valid_rows");
     execute(hidden, head, profile, nullptr, ids, scores, workspace, execution);
 }

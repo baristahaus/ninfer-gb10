@@ -17,6 +17,11 @@ namespace ninfer::ops {
                                                                std::int32_t min_columns,
                                                                std::int32_t max_columns);
 
+// The 248320x2048 profile's column limit: it is bitwise the dense vocabulary route's sliced-K
+// ladder, which ends at 40 tokens; wider calls have no bitwise dense counterpart and the
+// callers that need exactness fall back to the separate linear + column_topk route.
+[[nodiscard]] constexpr std::int32_t linear_topk_narrow_max_columns() noexcept { return 40; }
+
 /**
  * scores[:,t], ids[:,t] = top16({(W[v,:] * hidden[:,t], v) : v < valid_rows}).
  *

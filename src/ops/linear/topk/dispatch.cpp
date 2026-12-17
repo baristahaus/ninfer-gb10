@@ -5,16 +5,20 @@
 namespace ninfer::ops::detail {
 LinearTopKProfile select_linear_topk_profile(QType qtype, std::int32_t head_rows,
                                              std::int32_t input_rows) {
-    if (input_rows != kLinearTopKHidden) {
-        throw std::invalid_argument("linear_topk: unsupported head profile");
+    if (input_rows == kLinearTopKHidden) {
+        if (head_rows == kLinearTopKFullRows && qtype == QType::Q8_G32_FP16) {
+            return LinearTopKProfile::Q8Full;
+        }
+        if (head_rows == kLinearTopKFullRows && qtype == QType::FP8_E4M3FN_ROW_BF16) {
+            return LinearTopKProfile::Fp8Full;
+        }
     }
-    if (head_rows == kLinearTopKFullRows && qtype == QType::Q8_G32_FP16) {
-        return LinearTopKProfile::Q8Full;
+    if (input_rows == kLinearTopKNarrowHidden && head_rows == kLinearTopKFullRows &&
+        qtype == QType::FP8_E4M3FN_ROW_BF16) {
+        return LinearTopKProfile::Fp8Narrow;
     }
-    if (head_rows == kLinearTopKFullRows && qtype == QType::FP8_E4M3FN_ROW_BF16) {
-        return LinearTopKProfile::Fp8Full;
-    }
-    if (head_rows == kLinearTopKMappedRows && qtype == QType::Q4_G64_FP16) {
+    if (input_rows == kLinearTopKHidden && head_rows == kLinearTopKMappedRows &&
+        qtype == QType::Q4_G64_FP16) {
         return LinearTopKProfile::Q4Mapped;
     }
     throw std::invalid_argument("linear_topk: unsupported head profile");
@@ -30,6 +34,10 @@ LinearTopKPlan select_linear_topk(LinearTopKProfile profile, int columns) {
     case LinearTopKProfile::Fp8Full:
         if (columns <= 24) return {select_topk_fp8_n248320_k5120_sliced(columns), 128};
         return select_topk_fp8_n248320_k5120_mma(columns);
+    case LinearTopKProfile::Fp8Narrow:
+        if (columns > kLinearTopKNarrowMaxColumns)
+            throw std::invalid_argument("linear_topk: narrow-profile column extent unsupported");
+        return {select_topk_fp8_n248320_k2048_sliced(columns), 128};
     case LinearTopKProfile::Q4Mapped:
         if (columns <= 16) return {select_topk_q4_n131072_k5120_sliced(columns), 16};
         return select_topk_q4_n131072_k5120_mma(columns);

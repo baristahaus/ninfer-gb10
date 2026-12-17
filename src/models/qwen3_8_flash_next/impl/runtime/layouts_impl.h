@@ -22,6 +22,7 @@
 #include "ninfer/ops/speculative_round.h"
 #include "ninfer/ops/candidate_selector.h"
 #include "ninfer/ops/linear.h"
+#include "ninfer/ops/linear_topk.h"
 #include "ninfer/ops/dynamic_grouped_conv.h"
 
 
@@ -727,10 +728,23 @@ WorkspacePlan build_workspace_plan(const SequencePlanImpl& plan) {
                     const std::int32_t mask_columns = drafts * batch;
                     matrix(layout, DType::BF16, DFlashConfig::hidden, mask_columns);
                     matrix(layout, DType::FP32, DFlashConfig::selector_top_k, mask_columns);
-                    matrix(layout, DType::BF16, TextConfig::output_rows, mask_columns);
-                    scratch(layout, ops::linear_workspace_capacity_bytes(
-                                        QType::BF16, TextConfig::output_rows, DFlashConfig::hidden,
-                                        ops::LinearPolicy::A16Only, mask_columns, mask_columns));
+                    // The draft head runs one of two routes: the BF16 head projects logits and
+                    // takes column_topk; the FP8 head takes the fused linear_topk profile.
+                    // Sibling scopes keep the reservation at the larger of the two.
+                    {
+                        auto separate = layout.scope();
+                        matrix(layout, DType::BF16, TextConfig::output_rows, mask_columns);
+                        scratch(layout, ops::linear_workspace_capacity_bytes(
+                                            QType::BF16, TextConfig::output_rows,
+                                            DFlashConfig::hidden, ops::LinearPolicy::A16Only,
+                                            mask_columns, mask_columns));
+                    }
+                    {
+                        auto fused = layout.scope();
+                        scratch(layout, ops::linear_topk_workspace_capacity_bytes(
+                                            QType::FP8_E4M3FN_ROW_BF16, TextConfig::output_rows,
+                                            DFlashConfig::hidden, mask_columns, mask_columns));
+                    }
                     matrix(layout, DType::BF16, DFlashConfig::selector_rank, mask_columns);
                     scratch(layout, ops::linear_workspace_capacity_bytes(
                                         QType::Q8_G32_FP16, DFlashConfig::selector_rank,

@@ -24,6 +24,8 @@ using Fp8N14336K5120  = Fp8Geometry<14336, 5120>;
 using Fp8N16384K5120  = Fp8Geometry<16384, 5120>;
 using Fp8N34816K5120  = Fp8Geometry<34816, 5120>;
 using Fp8N248320K5120 = Fp8Geometry<248320, 5120>;
+// The 35B DFlash2 draft head: the same vocabulary row count at the 2048 draft width.
+using Fp8N248320K2048 = Fp8Geometry<248320, 2048>;
 using Fp8N5120K6144   = Fp8Geometry<5120, 6144>;
 using Fp8N5120K17408  = Fp8Geometry<5120, 17408>;
 // One rank's half of the fused FP8 objects the 27B binds at tensor-parallel width 2.

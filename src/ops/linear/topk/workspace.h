@@ -16,6 +16,12 @@ inline constexpr std::int32_t kLinearTopKFullRows        = 248320;
 inline constexpr std::int32_t kLinearTopKFullValidRows   = 248077;
 inline constexpr std::int32_t kLinearTopKMappedRows      = 131072;
 inline constexpr std::int32_t kLinearTopKHidden          = 5120;
+// The 35B DFlash2 draft head: the same 248320-row vocabulary at the 2048 draft width. Every
+// row is scorable for the draft (Variant::draft_head_valid_rows), so the producer scans the
+// full head, not a valid prefix.
+inline constexpr std::int32_t kLinearTopKNarrowHidden    = 2048;
+inline constexpr std::int32_t kLinearTopKNarrowValidRows = 248320;
+inline constexpr std::int32_t kLinearTopKNarrowMaxColumns = 40;
 
 struct LinearTopKWorkspace {
     Tensor partial_keys;

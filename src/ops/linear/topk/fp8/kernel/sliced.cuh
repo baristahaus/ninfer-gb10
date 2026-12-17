@@ -10,6 +10,8 @@
 #include "ops/linear/kernels/fp8/fp8_schedule.cuh"
 #include "ops/linear/topk/grouped_ksplit_topk.cuh"
 
+#include <cuda_bf16.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,13 +20,14 @@
 namespace ninfer::ops::detail {
 namespace {
 
-template <int Capacity, class Schedule>
+template <int Capacity, class Schedule, int KHidden = Fp8N248320K5120::kInputRows,
+          bool RoundScoreToBf16 = false>
 __global__
 __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_grouped_ksplit_topk_kernel(
     const __nv_bfloat16* __restrict__ hidden, const std::uint8_t* __restrict__ weight_codes,
     const __nv_bfloat16* __restrict__ row_scales, std::int32_t valid_rows,
     std::uint64_t* __restrict__ partial_keys, std::int32_t producer_groups, int columns) {
-    constexpr int kHidden    = Fp8N248320K5120::kInputRows;
+    constexpr int kHidden    = KHidden;
     constexpr int kTileK     = Schedule::kTileKPerWarp;
     constexpr int kWarps     = Schedule::kKWarps;
     constexpr int kRows      = Schedule::kBlockRows;
@@ -204,13 +207,30 @@ __launch_bounds__(Schedule::kThreads, Schedule::kMinBlocksPerSm) void fp8_groupe
                     sum.w += value.w;
                 }
                 const int column0 = token_mma * 8 + 2 * lid;
+                // RoundScoreToBf16 reproduces the separate route's contract exactly: the head
+                // GEMM stores __float2bfloat16_rn(sum * scale) logits and column_topk ranks
+                // those BF16 words, so the fused producer must pack its keys from the same
+                // BF16-rounded score to keep the candidate set and the published scores
+                // bitwise identical to linear + column_topk.
+                const auto store_score = [&](int column, float value) {
+                    partial[gid * kTileCols + column] =
+                        RoundScoreToBf16
+                            ? __bfloat162float(__float2bfloat16_rn(value))
+                            : value;
+                };
                 if (column0 < Capacity) {
-                    partial[gid * kTileCols + column0]       = sum.x * top_scale;
-                    partial[(gid + 8) * kTileCols + column0] = sum.z * bot_scale;
+                    store_score(column0, sum.x * top_scale);
+                    partial[(gid + 8) * kTileCols + column0] =
+                        RoundScoreToBf16
+                            ? __bfloat162float(__float2bfloat16_rn(sum.z * bot_scale))
+                            : sum.z * bot_scale;
                 }
                 if (column0 + 1 < Capacity) {
-                    partial[gid * kTileCols + column0 + 1]       = sum.y * top_scale;
-                    partial[(gid + 8) * kTileCols + column0 + 1] = sum.w * bot_scale;
+                    store_score(column0 + 1, sum.y * top_scale);
+                    partial[(gid + 8) * kTileCols + column0 + 1] =
+                        RoundScoreToBf16
+                            ? __bfloat162float(__float2bfloat16_rn(sum.w * bot_scale))
+                            : sum.w * bot_scale;
                 }
             }
         }

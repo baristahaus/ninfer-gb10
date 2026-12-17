@@ -89,6 +89,30 @@ originality. No source code from these projects is present in the tree.
 | ExLlamaV3 source | the EXL3 evaluation and the dense-FP8 decision |
 | lkarlslund | the FP8 projection experiment |
 | [Niko1221/Strata](https://github.com/Niko1221/Strata) | tiered-expert design direction (cited in the fork strategy) |
+| [jesdga95/basalt](https://github.com/jesdga95/basalt) | the NVFP4 down-product row-per-(assignment, output) + combine structure — our h2048 policy shipped `atomic_output = false` after our atomicAdd anti-pattern was identified against theirs (no code taken); the prefill chunk auto-fit design; the round-cost and peer-rate reference points our guidance was measured against |
+| [GodGMN/tintero](https://github.com/GodGMN/tintero) | the field evidence that the RadixArk DFlash2 drafter (395M GGUF) works from a from-scratch CUDA engine, and the tap-sensitivity measurement (the residual-mean tap 35.5% acceptance vs the learned-mixture tap 60.1%) that prioritized our tap work |
+| [winjw7/llama.cpp](https://github.com/winjw7/llama.cpp) (`eba0494f`) | the learned-mixture hidden-state feed for the DFlash2 drafter (vs the residual-stream mean) — the design fact our tap implements; reached us via Tintero's DFlash2 documentation |
+| DeepSeek-V4.1-Flash-1214 (our review tool, the dsv41.tf4 provider on the MiaAI FP8 serve) | the kernel-review findings that sourced the prefill determinism fix (#1: the cuBLAS PLE BF16 projections + the barrier), the QSA workspace windowing (#5), the 4-token score packing (#6), and the round mechanisms (#7/#8/#10 — implemented, then NO-SHIPped on the score gate); the full record in `docs/designs/cycle6-candidates.md`. Its finding #4 (the fence race) was REFUTED by our two-model consensus (the ACQBULK argument + the 21,165-run positive control) — recorded in `plan/evidence/cycle5-fence-verify.md` |
+
+### 6.1 The idea lineage of the 2026-12 cycles
+
+The improvements of December 2026 trace to four sources, each verified before landing:
+
+1. **The peer engines' public behavior** — Basalt's rate table, Tintero's GB10/acceptance
+   measurements, and the official's DFlash2 numbers were measured against our own runs before
+   any design was adopted (the like-for-like validation in `docs/performance.md`, the peer
+   landscape section). The DFlash2 feature itself is Neroued's design, reimplemented from scratch.
+2. **The AI kernel reviews of our own corpus** — the DeepSeek-V4.1-Flash-1214 review
+   produced the prefill determinism, workspace, and packing fixes above; every finding was
+   probe-verified before implementation, and its one wrong claim (#4, the fence race) was
+   caught and refuted by the two-model consensus (the 1214 proposes, GLM-5.3-Flash disposes).
+3. **Our own differential captures** — the tool-row drafting gap, the MoE class boundary,
+   and the PLE gather defect were found by measuring our tree against itself and the official,
+   not by reading anyone's code.
+4. **The pre-registered score gates** — every speed idea had to clear the TEB hardmode gate
+   (seed 42, interleaved, both orderings pooled) regardless of its source; two landed-class
+   improvements were refused by it (the QSA core port, the round stage) and are recorded as
+   rejections in `docs/performance.md`.
 
 ## 7. What this fork gives back
 

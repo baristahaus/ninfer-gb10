@@ -30,7 +30,8 @@ void speculative_accept_greedy_drafts(const Tensor& target_tokens, const Tensor&
                                       Tensor& lengths, Tensor& anchors, Tensor& licensed_tokens,
                                       Tensor& licensed_counts, Tensor& accepted,
                                       std::int32_t token_domain, const SamplingConfig* configs,
-                                      MemoryArena& workspace, CudaExecutionView execution) {
+                                      MemoryArena& workspace, CudaExecutionView execution,
+                                      const std::int32_t* active_rows) {
     if (workspace.device() != execution.device()) {
         throw std::invalid_argument(
             "speculative_accept_greedy_drafts: workspace belongs to another device");
@@ -70,13 +71,18 @@ void speculative_accept_greedy_drafts(const Tensor& target_tokens, const Tensor&
     if (configs == nullptr) {
         throw std::invalid_argument("speculative_accept_greedy_drafts: configs must be non-null");
     }
+    if (active_rows != nullptr) {
+        common::operand::tensor(
+            Tensor(const_cast<std::int32_t*>(active_rows), execution.device(), DType::I32, {batch}),
+            DType::I32, {batch}, 1, op, "active_rows", execution.device());
+    }
     auto scratch_scope       = workspace.scope();
     const auto plan          = greedy_drafts_detail::select_plan(token_domain, k + 1);
     const std::size_t bytes  = plan.workspace.bytes * static_cast<std::size_t>(batch);
     const MemorySpan scratch = bytes == 0 ? MemorySpan{} : workspace.alloc_bytes(bytes);
     greedy_drafts_detail::launch(target_tokens, logits, drafts, current_extents, lengths, anchors,
                                  licensed_tokens, licensed_counts, accepted, token_domain, configs,
-                                 plan, scratch, stream);
+                                 active_rows, plan, scratch, stream);
 }
 
 } // namespace ninfer::ops

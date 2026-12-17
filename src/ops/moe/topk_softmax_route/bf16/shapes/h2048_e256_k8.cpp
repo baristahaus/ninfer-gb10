@@ -9,9 +9,10 @@ constexpr std::array kBoundaries{2, kMmaFirst};
 } // namespace
 
 RouterPlan select_h2048_e256_k8(int tokens) {
-    return {tokens == 1          ? RouterAlgorithm::Vector
-            : tokens < kMmaFirst ? RouterAlgorithm::TokenTile
-                                 : RouterAlgorithm::Mma,
+    // The one-token decode and the multi-token verify share the token-tile router so the
+    // verify's routing scores, ids and coefficients are the width-1 decode's. The token-tile
+    // kernel is parameterised over the token count (1..63); larger batches keep the MMA router.
+    return {tokens < kMmaFirst ? RouterAlgorithm::TokenTile : RouterAlgorithm::Mma,
             tokens > 1 && tokens < kMmaFirst, false};
 }
 

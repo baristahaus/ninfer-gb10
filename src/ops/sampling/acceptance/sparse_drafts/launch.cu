@@ -47,7 +47,7 @@ void launch(const Tensor& target_tokens, const Tensor& logits, const Tensor& dra
             static_cast<const __nv_bfloat16*>(logits.data),
             static_cast<const std::int32_t*>(drafts.data),
             static_cast<const std::int32_t*>(current_extents.data), configs, token_domain,
-            logits.ne[0], cols, k, scratch, layout.bytes);
+            logits.ne[0], cols, k, scratch, layout.bytes, nullptr);
     CUDA_CHECK(cudaGetLastError());
 
     const dim3 group_grid(static_cast<unsigned int>(groups), static_cast<unsigned int>(cols),
@@ -65,7 +65,7 @@ void launch(const Tensor& target_tokens, const Tensor& logits, const Tensor& dra
             static_cast<std::int32_t*>(licensed_tokens.data),
             static_cast<std::int32_t*>(licensed_counts.data),
             static_cast<std::int32_t*>(accepted_drafts.data), configs, token_domain, cols,
-            partial_blocks, groups, scratch, layout.bytes);
+            partial_blocks, groups, scratch, layout.bytes, nullptr);
 
     CUDA_CHECK(cudaGetLastError());
 }

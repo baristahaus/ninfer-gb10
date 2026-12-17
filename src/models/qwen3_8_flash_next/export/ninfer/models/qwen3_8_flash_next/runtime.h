@@ -959,12 +959,20 @@ public:
     [[nodiscard]] PendingBatch<Variant> decode(std::span<const SequenceHandle<Variant>> sequences,
                                                std::span<const runtime::RoundBudget> budgets,
                                                runtime::ExecutionTiming* failed_timing = nullptr);
+    // Refine a speculative round whose rows were planned with a grammar constraint. The drafts
+    // are already on the Program's host side; `masks` builds the per-verify-column masks from
+    // the request's grammar state, and only the constrained rows are re-accepted. Unconstrained
+    // rows keep the round's committed result and consume no extra RNG or occurrence counts.
+    void refine_masked_dflash_round(std::span<const SequenceHandle<Variant>> sequences,
+                                    const runtime::GrammarMaskSource& masks);
     // Stage one packed vocabulary mask (constrained decoding) for the lane of `sequence`, before
     // its next sampling round. The device buffer address is graph-stable; only contents change.
     void stage_grammar_mask(SequenceHandle<Variant> sequence, std::span<const std::uint32_t> words);
     // Packed-vocabulary row stride (one bit per sampling token_domain) of the grammar mask
     // buffer; the grammar's tokenizer-domain mask is padded to this width when staged.
     [[nodiscard]] std::size_t grammar_mask_stride() const noexcept;
+    // Verify columns carried by one lane's mask slab: the speculative round width.
+    [[nodiscard]] std::size_t grammar_mask_columns() const noexcept;
     // Advance each live sequence with its exact target-owned token row. This does not sample or
     // advance sampler RNG/occurrence state; callers own output publication and budget accounting.
     // Each optional execution split is relative to its row's forced-token span.

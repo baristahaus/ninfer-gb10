@@ -528,6 +528,19 @@ PendingBatch<Variant> Program<Variant>::decode(std::span<const SequenceHandle<Va
 }
 
 template <>
+void Program<Variant>::refine_masked_dflash_round(
+    std::span<const SequenceHandle<Variant>> sequences, const runtime::GrammarMaskSource& masks) {
+    std::array<std::uint32_t, kMaximumConcurrency> lanes{};
+    if (sequences.size() > lanes.size()) {
+        throw std::invalid_argument("masked DFlash refine batch exceeds the lane capacity");
+    }
+    for (std::size_t row = 0; row < sequences.size(); ++row) {
+        lanes[row] = detail::RuntimeContractAccess<Variant>::lane(sequences[row]).value;
+    }
+    impl_->refine_masked_dflash_round(std::span(lanes.data(), sequences.size()), masks);
+}
+
+template <>
 void Program<Variant>::stage_grammar_mask(SequenceHandle<Variant> sequence,
                                           std::span<const std::uint32_t> words) {
     impl_->stage_grammar_mask(detail::RuntimeContractAccess<Variant>::lane(sequence).value, words);
@@ -536,6 +549,11 @@ void Program<Variant>::stage_grammar_mask(SequenceHandle<Variant> sequence,
 template <>
 std::size_t Program<Variant>::grammar_mask_stride() const noexcept {
     return impl_->grammar_mask_stride();
+}
+
+template <>
+std::size_t Program<Variant>::grammar_mask_columns() const noexcept {
+    return impl_->grammar_mask_columns();
 }
 
 template <>

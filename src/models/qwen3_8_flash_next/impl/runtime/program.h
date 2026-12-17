@@ -762,6 +762,11 @@ public:
     std::optional<PinnedHostBuffer> dflash_host;
     qwen3_8_flash_next::DFlashDecodeIngress* dflash_host_ingress = nullptr;
     qwen3_8_flash_next::DFlashDecodeEgress* dflash_host_egress   = nullptr;
+    // The round's live draft prefix, copied from the device frame before the round's wait so the
+    // Engine can build per-column masks after the proposal without a second device readback.
+    std::array<std::int32_t, kMaximumConcurrency * kDFlashDecodeMaximumDrafts> dflash_host_drafts{};
+    // Padded mask slab used by the post-round masked accept; sized once, reused per round.
+    std::vector<std::uint32_t> dflash_mask_scratch;
 
     std::size_t workspace_logical_peak_bytes = 0;
     std::size_t vision_handoff_peak_bytes    = 0;
@@ -1280,6 +1285,11 @@ public:
     // Per-verify-column form: `words` holds `columns` packed masks (column zero first) for the
     // lane's speculative round. Columns beyond the staged set admit nothing.
     void stage_grammar_masks(std::uint32_t lane, std::span<const std::uint32_t> words);
+    // Post-round masked acceptance for constrained speculative rows. The Engine supplies the
+    // per-column masks (from the drafts this round proposed); the Program restores the round's
+    // base lengths, re-runs the accept for those rows only, and republishes the round's egress.
+    void refine_masked_dflash_round(std::span<const std::uint32_t> lanes,
+                                    const runtime::GrammarMaskSource& masks);
 
     [[nodiscard]] std::size_t grammar_mask_stride() const noexcept {
         return static_cast<std::size_t>((TextConfig::token_domain + 31) / 32);

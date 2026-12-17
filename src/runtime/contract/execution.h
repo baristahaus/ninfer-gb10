@@ -108,6 +108,17 @@ struct BatchedGeneratedRound {
     ExecutionTiming timing;
 };
 
+// Engine-owned grammar mask production for a speculative round whose drafts are only known
+// after the round's proposal. `fill` receives the lane, the row's live draft prefix, and the
+// lane's packed mask slab (one row of `grammar_mask_stride()` words per verify column); it
+// fills the first (drafts+1) columns, zeroes the remaining columns, and returns the dead-position
+// bitmap. The Program calls it after the proposal and before the masked accept.
+struct GrammarMaskSource {
+    void* context                                         = nullptr;
+    std::uint32_t (*fill)(void* context, std::uint32_t lane, std::span<const std::int32_t> drafts,
+                          std::span<std::uint32_t> words) = nullptr;
+};
+
 struct PrefillStepResult {
     BeginSummary summary;
     GeneratedRound round;

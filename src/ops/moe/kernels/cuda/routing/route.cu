@@ -215,11 +215,10 @@ void launch_route_shape(const Tensor& x, const Weight& control, const ExpertRout
                 CUDA_CHECK(cudaGetLastError());
             }
         };
-        if (plan.network_topk || tokens == 1) {
-            // The decode select takes the fixed-indices local sort (a full bitonic order, so the
-            // selection is the one the insertion path produces) and one gpu-scope fence per CTA
-            // carried by the barrier: the reference decode kernel's form, measured 3.69 -> 1.66
-            // us/call with the same ids and coefficients.
+        // The one-token decode and the multi-token verify share one select path: the
+        // fixed-indices decode sort is faster but its coefficient rounding is not the verify's,
+        // and the strict token contract needs the same ids and coefficients at every width.
+        if (plan.network_topk) {
             launch_select(select_routes<S, false, true, SelectAcquire::PerCta>);
         } else {
             launch_select(select_routes<S, false, false, SelectAcquire::PerThread>);

@@ -150,6 +150,70 @@ now takes a pair label and writes unique names, and the pooled number from the t
 pairs is the record. The kernel-level saving is not in doubt: the nsys captures show the
 −96.0 µs/token union saving independently of the end-to-end pair.
 
+### The cycle-5 ladder
+
+Cycle 4 landed the DFlash2 speculative round end to end: 393.1 tok/s on the Stage-2c coding
+set at k=5 (+21.0% over the 324.9 non-spec baseline), with the TEB hardmode seed-42 gate
+passing at 92.508 vs base 91.707. Cycle 5 then moved the three product paths around that
+core. The prefill stages left the decode/verify chain untouched: their CLI k=5 ids, counters
+and acceptance (code A 1.993, all A 1.954) are bitwise the base's on all 8 prompts, and the
+serve plain rate differences are inside run noise (484.6 vs 488.1 tok/s). The one documented
+non-spec delta is the class-closure stage itself: extending the exact small-T MMA path to T=1
+changed the width-1 numerics — non-spec CLI 307.4 tok/s (~5% off the GEMV route), serve plain
+472.9 → 483.8 tok/s with the acceptance A holding at ≈ 2.41.
+
+| Stage | What landed | Measured |
+|---|---|---|
+| Tool rows: masked drafting (`f95bdbaee`) | A constrained row is no longer planned at extent zero. The DFlash round proposes at its normal width; the Engine builds the per-column grammar masks from the live draft prefix; the Program re-runs the accept for exactly the constrained rows. The committed sequence is the greedy constrained decode by construction. | 8-prompt tool rows 136.0 → 437.2 tok/s per-request mean (1028/2176); every tool call parses, error rate 0.0, acceptance A ≈ 2.3–2.5 |
+| MoE class-boundary closure (`7eaef2dbd`) | The width-1 decode and the multi-token verify now share one W4A16 vector expert class, the TokenTile router and one select path. The router scores are 0/1028 differing and the layer-0 MoE output is bitwise between width 1 and width 6; the constrained 48-token stream is bitwise end to end. | Tool rows 476.7 tok/s (1072/2247); the real TEB workload 406.2 tok/s per-request mean (the n=24 gate campaigns measured 404.8 overall); TEB hardmode seed-42, n=24 trials/lane, both orderings pooled: stage 92.087 (95% CI [91.510, 92.664]) vs base 92.107, Δ −0.020, CI [−0.848, +0.808] — the score unchanged, the speed 1.4× |
+| Prefill stage 1: chunk auto-fit + non-atomic down product (`e06ea738b`) | An omitted/`default` `--prefill-chunk` is auto-fitted from the post-weights budget (resident-expert ceiling 16,384). The prefill down product writes BF16 token-major pair rows with an assignment-order combine instead of 16.8 M `atomicAdd`s per layer per 1,024-token chunk. | 10,006 → 15,458 tok/s @ 8K (1.545×) and 15,928 @ 16K (1.570×); the down rewrite is up to 1.18× at 16K at the op level and 0.6–2.5% end to end; h2048 oracle 104/104, graph replay bitwise |
+| Prefill stage 2: determinism + workspace + packing (`918fbeda1`) | The PLE projections leave cuBLAS for the registered BF16 kernels and the `reduce_sum` broadcast race is barriered; the QSA selection/attention slabs are windowed (256/1,024 tokens); four query tokens share the 16 MMA rows in the prefill score kernel. | Prefill logits bitwise run-to-run AND across chunk shapes (a first for the program); 253K 13,298 vs 12,870 tok/s (+3.3%); the score kernel 2.83× at the 253K anchor and bitwise; total GPU workspace 6.14 → 1.86 GiB; the ≥25k @ 8K target is honestly missed — the mechanisms are long-context (see the ledger) |
+| The headline (`a4acbcf5a`) | The deterministic prefill makes the TEB scores reproducible. | Stage 91.827, **sd 0.000** (n=12, 8 fresh-server ABAB campaigns) vs base 91.106, **sd 0.858**; Δ +0.721, Welch 95% CI [+0.176, +1.266], p = 0.0141 — the base spread WAS the nondeterminism perturbing the answers |
+
+The tool-row quality gate is a conditional pass carried from the tool-row report: the
+pre-registered interleaved n=12 block passed by 0.086 points (stage 91.386, sd 1.320, Δ
++0.160, CI [−1.225, +1.545]) while the non-interleaved control block failed (90.545 vs
+92.067); the n=24 closure gate above is the robust reading. Cycle 5's two score failures are
+both on the speculative stage (the round stage's n=24 gate and the tool-row control block);
+the non-spec prefill path's gate is clean. The round stage is a NO-SHIP — see the rejected
+levers — and its candidates live in
+[cycle6-candidates.md](designs/cycle6-candidates.md).
+
+### The peer landscape
+
+Three peer engines were reviewed against this lane during cycles 3–5
+(`plan/evidence/cycle3-engines-survey.md` plus the Basalt, Tintero and Gauss8D reviews).
+What they run, and what each taught this program:
+
+**Basalt** — the closest peer: the same model, the same NVFP4 weight class, on an RTX 5090
+at a 400 W cap of the 575 W spec (our measurements run at stock, so the cap favors us), int8
+KV, 262K context, one stream. Their published table: no drafting **313**, MTP **392**,
+DFlash2 (their default) **445** conversation; structured output 313 / 529 / **1,080**; prose
+313 / 346 / 369. Prompt reading 32,715 tok/s at 16K. The 116 self-reported community runs
+give a 24–32 GB class median of 456 conversation (quartiles 254/456/582) and a 1,100
+structured median; the 16 GB class spreads 98–395 because spilled experts stream from system
+memory (our 32 GB card keeps everything resident). Their 1,080 structured row validates the
+round-cost model — the high-acceptance class makes the round nearly flat. On the plain
+decode row we are at parity: 325.1 vs 313.
+
+**Tintero** (`GodGMN/tintero`, MIT, a from-scratch engine) — measured on the GB10: 64 tok/s
+plain (Q4_K_M), 89 MTP, **102 DFlash2** — +59% over plain and above our corrected ~80 tok/s
+memory ceiling for this artifact on that box, the third-party proof that native speculative
+decode beats the bandwidth bound on our exact hardware. The lesson that shaped cycle 4: the
+hidden-state tap is the whole ballgame. The stock mean-over-streams tap feeds DFlash2 35.5%
+acceptance; the learned mixture that feeds attention gives 60.1% and flips the DFlash2 lane
+from losing to winning. Their table has no RTX 5090 Qwen4 row.
+
+**Gauss8D** (InVRAM Labs) — the 12 GB niche: a 12 GB RTX 3060 plus 16 GB DDR4 serving the
+full 1M context at ~2.13 bpw experts, with the N-gram table and the KV cache spilling to
+system RAM. 86.5 avg tok/s (32 floor, 136 peak), 11.03 GiB peak VRAM at 1,048,000 tokens,
+verbatim needle recall 6/6 to 1.047M. The lesson is in their own receipts: the truncation
+split — LiveCodeBench 38.9 overall vs 79.2 non-truncated, AIME 33.3 vs 58.8 — shows a
+too-aggressive quant long before the mean moves. Our NVFP4/FP8 packs keep the TEB ≥ 91.3
+precisely by refusing that trade. Their second finding: spec-decode economics are
+hardware-local — on the 3060 with tiny expert round-trips, drafting is a wash on code
+generation. No one else's number transfers; only our gates on our hardware count.
+
 ### Where the lane sits among other engines
 
 The non-speculative, batch-1, RTX 5090 field around this lane:
@@ -181,10 +245,10 @@ time, the HC down is 0.03 µs/block from it, the GDN body is a NO-GO with a meas
 the attention core port is a NO-GO on the score gate. 325.1 tok/s is 91.8% of the official's
 354.
 
-The next step is speculative decoding, not another kernel-rate pass. Cycle 4 scopes the DFlash2
-port (a drafter artifact, the hidden-state tap, the verify/bundle kernels and the scheduling);
-its costed plan is a separate document, and this page records no speculative rate for this
-artifact until that work lands.
+The next step was speculative decoding, not another kernel-rate pass. Cycle 4 scoped the DFlash2
+port (a drafter artifact, the hidden-state tap, the verify/bundle kernels and the scheduling)
+and landed it at 393.1 tok/s on the Stage-2c coding set; the cycle-5 ladder above carries the
+tool rows, the prefill and the deterministic-prefill headline from there.
 
 ### Score measurement and the chaos finding
 
@@ -279,6 +343,10 @@ Each of these has a measured root cause. Do not re-try them:
 | The parallel QSA merge (D3) | NO-GO by decision: the remaining measured levers' best case is about 332 tok/s (the merge's remaining 0.08 ms, the split-D body 0.046 ms and the HC up to official parity 0.042 ms off 3.1756 ms/token), below the 336 tok/s target; and the lever carries the −1.76 draw that already failed the bar (p = 0.0136) | The merge's remaining 0.08 ms needs a reduction-order change, so the lever is numerics-visible; its −1.76 draw is a sampler re-roll that three trials cannot separate from churn. Only the pre-registered ≥12-trials-per-lane protocol can re-open it. |
 | GDN `conv_control` body (cycle 3, L4) | in-model work 18.26 µs/call (the brief's 18.5 bar is met on work) but official parity is worth 1.14 µs × 30 = +1.08% decode, below the +1.5% gate; the 4-CTA occupancy variant moved the in-model kernel by −0.1 µs and was reverted | The body is at the reference's rate within the PDL acquire (0.7 µs) and about 0.44 µs of body. The class gap is the 2.2 µs PDL wait (overlap, not wall) plus 0.015 ms of recurrent/norm/outproj outside the lever; removing the acquire would lose the PDL edge (net +1.69 µs/layer). |
 | QSA attention core port (cycle 3, S2) | the official's split-D + dimension-merge body ran 22.14 → 9.46 µs/layer in-model and decode 325.4 → 339.8 tok/s (+4.43%), but TEB hardmode at 12 trials/lane measured 90.59 ± 1.32 against the base's 92.11 ± 1.76: Δ −1.52, 95% CI [−2.84, −0.20], p = 0.026. NO-GO on both pre-registered clauses; reverted, branch kept as evidence | The tensor-core reduction order costs about 1.5 TEB points. The port stages K/V more precisely (FP16 against our BF16) and accumulates in FP32 either way, but the harness prefers our per-lane BF16 path. A later cycle could try BF16 `mma_bf16` staging or run the port only where the score cannot see it. |
+| PDL acquire fences on the HC down→up edge (the 1214 kernel review's finding #4, 2026-12-17) | REFUTED. The HC down→up bare `cudaGridDependencySynchronize()` is correct as shipped. NVIDIA's contract is unconditional: the wait "returns only when the producer grid has completed and all of its memory operations have been made visible" (CUDA 13.5 guide §4.6.2 Table 14; PTX ISA 9.7.15.14's "in flight" qualifier selects which grids are tracked, not whether visibility is established). On sm_120a the wait compiles to `ACQBULK` — the acquire is in the wait. A `__threadfence()` after it cannot be the correctness boundary: it orders only the executing thread's own accesses, so it is redundant if the wait acquires and ineffective if it does not. The reference tree ships the bare wait on this exact edge, as does CUTLASS's `wait_on_dependent_grids()`. Empirically: 21,165 perturbed bare-form runs of the dedicated stress (`plan/evidence/cycle5fv_hc_up_stress.cu`) — spin sweep × three producer shapes × consumer-delay 0–500 µs × concurrent L2 eviction × graph/eager/mix × `CUDA_LAUNCH_BLOCKING`, bitwise compare per run — 0 stale reads, with the no-wait control failing 824/1,125 (the harness detects the race class) | The finding's premise traced to an incorrect comment in `src/core/pdl.cuh`, not to the contract. The 0.83% decode fence cost is not restored. Full analysis: `plan/evidence/cycle5-fence-verify.md` |
+| The DFlash2 round fixed-cost stage (`feat/cycle5-round2`, not merged) | The fused FP8 draft-head top-k and the draft MLP small-token ladder are bitwise (ids and drafted/accepted/rounds counters 8/8; a new contract test passes) and remove ~0.85 ms of fixed cost per round (7427 → 6520–6601 µs; CLI k=5 391.6 → 444.3 tok/s; serve plain 485.5 → 555.8). But the pre-registered TEB hardmode seed-42 gate FAILED the delta criterion: stage 91.687 (sd 1.400) vs base 92.849 (sd 1.278), Δ −1.162, Welch 95% CI [−1.941, −0.383], p = 0.0043 (the mean cleared 91.3 at the point estimate; the Δ CI is entirely negative). NO-SHIP: the branch stays unmerged as evidence | The spec-path score cliff at our operating point: both cycle-5 score failures are the speculative stage (this gate and the tool-row control block above), while the non-spec prefill path's gate was clean (Δ +0.721, CI strictly positive). The speed is real; the score is not, at this operating point. Do not re-merge without a re-proven gate. Decomposition: `plan/evidence/cycle5-round-report.md` |
+| The round's split-graph/deferred-commit/emit-in-shadow restructure (Basalt S2) | Probe-refuted before building: the in-graph PLE wait spin's median is 1.3–65 µs (p90 ≤ 136 µs) — already hidden behind verify layer 0; the post-sync host tail is 21–31 µs; and draft→verify is a true data dependency (the verify scores the draft's tokens). The Basalt study's ~0.6 ms mailbox and ~0.4 ms overlap estimates do not exist on this engine | The remaining round fixed cost is structural: the verify body (~5.6 ms at width 6) plus the verify's own full-vocabulary head GEMM (308 µs, at bandwidth). Probe evidence: `plan/evidence/cycle5-round-report.md` §1 |
+| Prefill ≥ 25k tok/s @ 8K (the cycle-5 ladder target) | Missed: 15,458 tok/s after the auto-fit (stage 1) and 14,790 on the final tree (base 15,151). The 1,024-token attention chunks pay ~1–3% on short prompts; 253K gains +3.3% (13,298 vs 12,870) | The mechanisms that shipped are determinism, workspace relief and long-context score throughput, not a short-prompt speedup. The remaining 8K gap is per-token kernel efficiency (the kernel review's finding #11), not the chunk shape or the atomics. The official's 37.3k @ 8K remains ahead |
 
 ## Reading the results
 

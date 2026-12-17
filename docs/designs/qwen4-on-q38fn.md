@@ -88,8 +88,14 @@ into the routed gate and down instead of being launched as its own pair:
 
 The fusion is the `SharedQ8` template parameter of the two kernels; the separate
 `shared_vector_gate`/`shared_vector_down` launches are gone (80 fewer launches per token). It
-requires the FP32 Vector shared algorithm, which the h2048 shape policy selects below 8 tokens;
-larger token counts keep the separate shared kernels.
+requires the FP32 Vector shared algorithm, which the h2048 shape policy selects at 16 tokens
+and below; larger token counts keep the separate shared kernels. Since the cycle-5
+class-boundary closure, the same plan serves the width-1 decode and the multi-token verify
+with one class at every width: the routed experts take the W4A16 vector path for `tokens <=
+16`, the router runs the TokenTile algorithm below 47 tokens, and one select path serves all
+widths — the router scores, ids and coefficients and the layer-0 MoE output are bitwise
+between the width-1 decode and the width-6 verify. The width-8 shared-expert cliff the policy
+used to carry at `tokens < 8` is gone with it.
 
 The down's routed dot takes the reference's BF16 product path (`cvt.rn.bf16x2.e2m1x2` plus
 `mul.rn.bf16x2`) and loads the FP32 activation as four 16-byte vectors instead of sixteen
@@ -188,6 +194,29 @@ lane) and the remaining h2048 edges (select -> gate, gate -> down) are unchanged
 intent for the h2048 router -> select edge is documented as retired: restoring it is a
 future-cycle item that needs a re-proven acquire and a re-measurement before any speed is
 re-quoted with it on.
+
+The bare acquire on the HC down -> up edge is the settled form, re-verified in cycle 5 against
+the 1214 kernel review's finding #4: the bare `cudaGridDependencySynchronize()` is the acquire
+(on sm_120a it compiles to `ACQBULK`), 21,165 perturbed stress runs of the dedicated harness
+produced 0 stale reads with the no-wait control failing 824/1,125, and the fence stays off
+(the rejected-lever ledger in [performance.md](../performance.md) carries the full rebuttal).
+
+### The cycle-5 prefill state
+
+The prefill path of this variant is deterministic as of `918fbeda1`: the logits are bitwise
+run-to-run and across chunk shapes (1,024 through 16,384 on the 8K prompt; 1,024 vs 16,384 at
+253K). Three mechanisms carry it: the PLE BF16 projections run the registered fixed-reduction
+kernels instead of cuBLAS and the PLE `reduce_sum` broadcast race is barriered; the QSA
+selection runs in 256-token windows and the attention in 1,024-token chunks, which caps the
+35B QSA workspace at 0.673 GiB at the 253K anchor (total model GPU workspace 6.14 → 1.86 GiB)
+and lets the auto-fit reach the 16,384 resident-expert ceiling; and the prefill score kernel
+packs four query tokens into the 16 MMA rows, bitwise, 2.83× at the 253K anchor. The prefill
+down product writes BF16 token-major pair rows with an assignment-order combine at `tokens >
+128` instead of accumulating with atomics.
+
+The open items from the 1214 kernel review — including the round structure, the remaining
+decode↔verify class boundaries, the capture traps and the structure debt — are tracked, with
+their cycle-5 dispositions, in [cycle6-candidates.md](cycle6-candidates.md).
 
 ### Which artifact classes take the fused routes
 

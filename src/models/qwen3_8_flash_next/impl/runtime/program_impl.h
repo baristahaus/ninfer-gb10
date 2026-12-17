@@ -13360,6 +13360,9 @@ ProgramImplCore::decode_dflash_batch(std::span<const std::uint32_t> lanes,
             device.synchronize();
         } catch (...) {}
         timing.end_wait();
+        // The gather thread stays armed until the next begin_round otherwise; end it here as the
+        // MTP catch does, so a failed DFlash submit cannot leave it polling through the failure.
+        if (ple_gather_stage) { ple_gather_stage->end_round(); }
         clear_execution_failure_lanes(lanes);
         throw;
     }

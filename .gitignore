@@ -67,23 +67,13 @@ profiles/
 # Local GB10 run configuration (tools/gb10/config.example.sh is the template)
 tools/gb10/config.local.sh
 
-# Beads / Dolt files (added by bd init)
-.dolt/
-.beads-credential-key
-.beads/proxieddb/
-*.gate.lock*
-
 # Local startup configuration; keep the complete reference in version control.
 *.toml
 !/ninfer.example.toml
 runs/
 
-# CTest scratch and the beads gate lock are machine-local state.
+# CTest scratch is machine-local state.
 Testing/
-.beads.gate.lock
-
-# Beads / Dolt files (added by bd init)
-*.db
 
 # Per-position scoring diagnostics written by the score_w2 test; scratch, never committed.
 .score-data/

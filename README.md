@@ -62,16 +62,22 @@ breakdown: [docs/designs/qwen4-on-q38fn.md](docs/designs/qwen4-on-q38fn.md) and
 
 ### Serving notes (field-proven, read before the first launch)
 
-- **Copy the artifact to local disk first.** The loader uses direct I/O and blocks
-  uninterruptibly if the artifact sits on NFS or other network storage. A hung load
-  looks like a silent hang with no error. Local NVMe only.
+- **Avoid NFS for artifacts if you can; if you must stage over the network, copy to
+  local NVMe first.** The loader uses direct I/O and blocks uninterruptibly on network
+  storage — a hung load looks like a silent hang with no error. Local disk only.
 - **The DFlash2 lane** (tool rows at ~477 tok/s, prefill 15.5k) needs the
-   artifact and  on the
-  command line. The plain  artifact runs without a spec flag (MTP comes from
-  the artifact itself; see  below).
+  `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2.ninfer` artifact and `--spec dflash2` on the
+  command line. The plain `nvfp4_fp8` artifact needs no spec flag (its MTP comes from the
+  artifact itself; see `--spec mtp` below).
+- **The 35B artifacts are text-only to date.** Their component manifest declares
+  `text` (plus `dflash2` on the DFlash2 lane) and no vision tower; passing `--vision`
+  fails the load with a missing-component error. Vision input today means the
+  Qwen3.8-Flash-Next-125B artifacts. (A vision-inclusive 35B rebuild is tracked separately.)
 - **Check the GPU is free before launching.** A leftover server from an earlier run holds
   memory and the new one fails late with an opaque error.
-- Validate a fresh server in two steps:  returns the model id, then a
+- `--model` is positional only (no `--model` alias); `--max-concurrency` accepts 1..8
+  (its range currently lives in `docs/serving.md`).
+- Validate a fresh server in two steps: `GET /v1/models` returns the model id, then a
   one-token chat completion round-trips before you wire clients up.
 
 

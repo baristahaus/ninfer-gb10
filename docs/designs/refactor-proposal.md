@@ -22,10 +22,10 @@
 | **Bankable now** (zero-negotiation dead deletions, one commit) | **≈11.7k (11,657–11,717) ≈ 4.0% of src/** | Sum of Tier-0 rows 0.1–0.10 — every item verified zero-caller (the digest's "~13.3k" label is a +2k jump, not rounding; see §2 Tier-0) |
 | **Sum of all-in per-scope ceilings** (`src/` only, lossless) | **≈28,501 all-in ≈ 9.7% of src/** (row sum 11,911–28,501 = 4.0–9.7%) | Derived from the §5 A1–A6 maxima: 3,331+3,200+12,570+5,350+3,300+750 = 28,501; A4 cross-check: `src/ops` would need to shed 60–70k to hit 30% |
 | **Multi-cycle defensible band** (Phases 1–5, pre-30%, tree terms) | **~60–80k ≈ 12–16% of tree** | Landscape F15 (L5); this is NOT one cycle — see next row |
-| **One-cycle defensible band** (Phases 1–3, tree terms) | **≈27.5–30.8k ≈ 5.6–6.3% of tree; ≈9.3–10.4% of src/** | Sum of corrected Phase 1–3 (§4); the "one cycle = ~15%" framing was an overpromise — the 60–80k band's largest components (restored generation, test dedup) are Phase-5 items |
+| **One-cycle defensible band** (Phases 1–3, tree terms) | **≈27.5–30.7k ≈ 5.6–7.1% of tree; ≈9.3–10.4% of src/** | Sum of corrected Phase 1–3 (§4); the "one cycle = ~15%" framing was an overpromise — the 60–80k band's largest components (restored generation, test dedup) are Phase-5 items |
 | **30%** | **30% of tree = 130,416 on the 434,720 base / 147,146 on the 490,485 base (≈130–147k)** | **ONLY multi-cycle (2–4), and ONLY conditional on all four of:** (a) legacy-engine retirement (~9k, gated on qwen3_5+qwen4_exp migration); (b) model-pair/family collapse (−25k…−65k, HIGHEST risk); (c) convert-package recipe-core rewrite (3–5k, a rewrite not a refactor); (d) test/bench dedup with golden baselines (−20k…−65k, the single biggest lever — and the only way to reach 30% per L1/L5) |
 
-**Recommended band for the next cycle: ≈5.6–6.3% of tree one-cycle (Phases 1–3 ≈ 27.5–30.8k), with a per-cycle deletion quota.** The ~60–80k ≈ 12–16% band is multi-cycle (Phases 1–5, pre-30%), not a single cycle. If the coordinator requires a single number for `src/` alone in one cycle: **≈4.0% bankable (≈11.7k), ≈9.7% as the lossless all-in ceiling (≈28.5k)**. Per-area honest targets: moe 21–26%, linear 25% lossless / 17% one-cycle, models ~4% (1.2–5.2%), runtime 1–8%, serve 2.4–5.1% (360–750 of 14,721), tests ~5k, tools/docs 4.7–15% (3,809–12,196 of 81,273).
+**Recommended band for the next cycle: ≈5.6–7.1% of tree one-cycle (Phases 1–3 ≈ 27.5–30.7k), with a per-cycle deletion quota.** The ~60–80k ≈ 12–16% band is multi-cycle (Phases 1–5, pre-30%), not a single cycle. If the coordinator requires a single number for `src/` alone in one cycle: **≈4.0% bankable (≈11.7k), ≈9.7% as the lossless all-in ceiling (≈28.5k)**. Per-area honest targets: moe 21–26%, linear 25% lossless / 17% one-cycle, models ~4% (1.2–5.2%), runtime 1–8%, serve 2.4–5.1% (360–750 of 14,721), tests ~5k, tools/docs 4.7–15% (3,809–12,196 of 81,273).
 
 **Honesty clause (demanded by the brief):** reaching 30% *without* losing the per-geometry tuning the score gates depend on is impossible within a refactor pass. Every route to 30% runs through either deleting tuned kernels, deleting a live registered model, deleting the gates (tests), or a 2–4-cycle migration program. We say so plainly.
 
@@ -130,7 +130,7 @@ No orphan `__global__` in `src/ops/moe` or `softmax_attention` (all 12 entry poi
 
 **Phase 1 — the zero-negotiation batch (one commit, ≈11.7k = 11,657–11,717, sum of Tier-0 rows):** Tier 0 items 0.1–0.10. Gate: build + full `ctest` (251 battery) + `check_duplicate_kernels.py` + doc-link check. No behavior change anywhere; every file verified zero-caller. Institutionalize: "code nothing uses is deleted in its own commit" (landscape F3 — peer deletion practice is small, named, and continuous; the backlog is ours, not theirs).
 
-**Phase 2 — low-risk consolidation (rest of cycle 1, ≈6.3–8.1k net, sum of Tier-1 rows 1.1–1.6 = 6,280–8,150):** Tier 1 items 1.1–1.6, sequenced: exhaustiveness test → selector tables; assertion header → bench migration; wire/causal-score; helper dedup; shape-policy table (kills the 52–128 and 33/47 drifts); convert pair. Gate: NEW exhaustiveness test, `--help` smoke, 251 battery, convert pytest.
+**Phase 2 — low-risk consolidation (rest of cycle 1, ≈6.3–8.0k net, sum of Tier-1 rows 1.1–1.6 = 6,280–8,030):** Tier 1 items 1.1–1.6, sequenced: exhaustiveness test → selector tables; assertion header → bench migration; wire/causal-score; helper dedup; shape-policy table (kills the 52–128 and 33/47 drifts); convert pair. Gate: NEW exhaustiveness test, `--help` smoke, 251 battery, convert pytest.
 
 **Phase 3 — medium-risk consolidation (cycle 1–2, ≈9.6–10.9k net, sum of Tier-2 rows 2.1–2.8 = 9,565–10,940; 8.7–10.2k at 2.2's history low):** Tier 2 items 2.1–2.8, sequenced so prerequisites land first: 35B load-plan test (2.3), 12/2 oracle-matrix row (2.2), serve driver test (2.7), T1 order test (3.5's cheaper half). Gate per item as listed; SASS/register diffs for kernel merges; bitwise decode A/B for causal.
 
@@ -157,19 +157,19 @@ Per-scope honest numbers (30% of scope vs achievable), from code digest Axis 4, 
 | A7 tests+bench | 142,206 | — | **~5,084 (3.6%)** in-cycle | — | tests are the gates, not the arithmetic; 30% = deleting the gates (3.10 is dedup, multi-cycle) |
 | A8 include/tools/docs/build | 81,273 | 24,382 | **3,809 → 5,109 → 9,748 → 12,196** | 5–15% | docs have no line-level duplication; amputation required beyond 15% |
 | **src/ total** | **≈294,866** | **≈88,460** | **≈11,911–28,501** | **4.0–9.7%** | sum of the A1–A6 achievable column (2,795+1,108+5,980+1,253+415+360 low; 3,331+3,200+12,570+5,350+3,300+750 high); the all-in ceiling ≈28,500 = 9.7% of 294,866 |
-| **Tree total** | **≈434,720–490,485** | **≈130,400–147,146** | **≈27,500–30,800 defensible in one cycle (Phases 1–3); ≈60,000–80,000 multi-cycle (Phases 1–5)** | **one-cycle ≈5.6–6.3%; multi-cycle ≈12–16%** | landscape F15 convergent band; % of tree stated against the 434,720–490,485 range |
+| **Tree total** | **≈434,720–490,485** | **≈130,400–147,146** | **≈27,500–30,700 defensible in one cycle (Phases 1–3); ≈60,000–80,000 multi-cycle (Phases 1–5)** | **one-cycle ≈5.6–7.1%; multi-cycle ≈12–16%** | landscape F15 convergent band; % of tree stated against the 434,720–490,485 range |
 
 **Cumulative through the phases (re-derived from the item rows; tree % given against the 434,720–490,485 base range — low % on 490,485, high % on 434,720):**
 
 | Milestone | Cumulative LOC | Cumulative % |
 |---|---:|---:|
 | Phase 1 (zero-negotiation batch) | ≈11,657–11,717 | ≈2.4–2.7% tree / ≈4.0% of src |
-| + Phase 2 (low-risk, 6,280–8,150) | ≈18,000–19,900 | ≈3.7–4.6% tree / ≈6.1–6.7% of src |
-| + Phase 3 (medium-risk, 9,565–10,940; 8.7–10.2k at 2.2's history low) | ≈27,500–30,800 | ≈5.6–6.3% tree / ≈9.3–10.4% of src (the lossless ceiling) |
-| + Phase 4 (conditional tranches, +6.0–10.1k) | ≈33,500–40,900 | ≈6.8–9.4% tree / ≈11.4–13.9% of src |
+| + Phase 2 (low-risk, 6,280–8,030) | ≈18,000–19,700 | ≈3.7–4.5% tree / ≈6.1–6.7% of src |
+| + Phase 3 (medium-risk, 9,565–10,940; 8.7–10.2k at 2.2's history low) | ≈27,500–30,700 | ≈5.6–7.1% tree / ≈9.3–10.4% of src (the lossless ceiling) |
+| + Phase 4 (conditional tranches, +6.0–10.1k) | ≈33,500–40,800 | ≈6.8–9.4% tree / ≈11.4–13.9% of src |
 | + Phase 5 in full (incl. model collapse at midpoint + test dedup at midpoint, gross of the §2 overlap ledger) | ≈130,000–147,000 | **30% — 130,416 of the 434,720 tree count; 147,146 of the 490,485 count — only here, only multi-cycle** |
 
-**The verdict in one sentence:** 30% is reachable only as a 2–4-cycle program conditional on legacy-engine retirement (~9k), model-pair/family collapse (−25k…−65k), the convert recipe-core rewrite (3–5k), and test/bench dedup with golden baselines (−20k…−65k) — the honest refactor-pass number is **≈4.0% of `src/` bankable now (≈11.7k)**, a **≈9.7% lossless all-in ceiling (≈28.5k)**, and **≈5.6–6.3% of tree in one cycle (Phases 1–3 ≈ 27.5–30.8k)** — with ~60–80k ≈ 12–16% of tree defensible only across Phases 1–5, and any attempt to hit 30% faster necessarily deletes the per-geometry tuning the score gates are fitted on.
+**The verdict in one sentence:** 30% is reachable only as a 2–4-cycle program conditional on legacy-engine retirement (~9k), model-pair/family collapse (−25k…−65k), the convert recipe-core rewrite (3–5k), and test/bench dedup with golden baselines (−20k…−65k) — the honest refactor-pass number is **≈4.0% of `src/` bankable now (≈11.7k)**, a **≈9.7% lossless all-in ceiling (≈28.5k)**, and **≈5.6–7.1% of tree in one cycle (Phases 1–3 ≈ 27.5–30.7k)** — with ~60–80k ≈ 12–16% of tree defensible only across Phases 1–5, and any attempt to hit 30% faster necessarily deletes the per-geometry tuning the score gates are fitted on.
 
 ---
 

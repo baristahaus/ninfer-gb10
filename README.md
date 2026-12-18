@@ -60,19 +60,37 @@ How the numbers were produced, what was rejected along the way, and the full per
 breakdown: [docs/designs/qwen4-on-q38fn.md](docs/designs/qwen4-on-q38fn.md) and
 [docs/performance.md](docs/performance.md).
 
+### The base deployment: text + DFlash2 (+ vision when you need images)
+
+The recommended base serving for the 35B is the DFlash2 lane — it is the fastest for
+real workloads (tool rows at ~477 tok/s, prefill 15.5k, decode 393+ tok/s) and, since
+the staged multimodal prefill landed, it composes with vision input in one server:
+
+```bash
+build/rtx5090-release/apps/ninfer-serve \
+  ~/ninfer-ckpt/qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2.ninfer \
+  --host 0.0.0.0 --port 8000 --max-context 32768 --kv-dtype fp8 \
+  --max-concurrency 4 --spec dflash2 --draft-tokens 7 --vision
+```
+
+- The `vision_dflash2` artifact carries text + vision + DFlash2 components: one server,
+  one port, text chat with thinking, tool calling, AND image input — all through the
+  DFlash2 staged prefill (validated: the image round-trip returns correct content with
+  7-token draft/verify rounds).
+- Text-only deployments use the same flags minus `--vision`.
+- On a GB10, use `build/dgx-spark-release` and the same flags; expect 63–66 tok/s
+  decode (the unified-memory ceiling is ~80).
+
 ### Serving notes (field-proven, read before the first launch)
 
-- **The 35B vision artifact is served on the vision lane.** A vision-inclusive
-  `qwen4-35b-a3b` artifact exists (image input verified end-to-end, 65.6 tok/s decode on
-  the GB10); serve it with `--vision` and no speculative backend. Note the constraint:
-  `--spec dflash2` and `--vision` cannot combine yet — the prefill path has no overload
-  carrying both the vision session and the DFlash feature sink (upstream engine work,
-  tracked). `--spec dflash2` text-only and `--spec mtp --vision` (after the 35B MTP
-  tensor name-mapping pass) are the current alternatives.
-- **The DFlash2 lane** (tool rows at ~477 tok/s, prefill 15.5k) needs the
-  `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2.ninfer` artifact and `--spec dflash2` on the
-  command line. The plain `nvfp4_fp8` artifact needs no spec flag (its MTP comes from the
-  artifact itself; see `--spec mtp` below).
+- **Copy the artifact to local disk first.** The loader uses direct I/O and blocks
+  uninterruptibly if the artifact sits on NFS or other network storage — a hung load
+  looks like a silent hang with no error. Local NVMe only. Split artifacts travel as a
+  `.ninfer` plus a `.part-0001` companion; both files must sit in the same directory.
+- **The 35B artifacts and their lanes**: `vision_dflash2` = the base (text + images +
+  DFlash2, recommended); `nvfp4_fp8_dflash2` = text + DFlash2; `q4g64` / plain
+  `nvfp4_fp8` = the MTP lanes (the `--spec mtp` flag). Do not pass `--vision` to an
+  artifact without the vision component — the load fails with a missing-component error.
 - **Check the GPU is free before launching.** A leftover server from an earlier run holds
   memory and the new one fails late with an opaque error.
 - `--model` is positional only (no `--model` alias); `--max-concurrency` accepts 1..8

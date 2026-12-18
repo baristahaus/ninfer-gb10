@@ -101,8 +101,8 @@ every token count, and that launch is already geometry-instantiated.
    quantization types were not inspected here: the accompanying conversion report is a 1.3 KB summary
    with no tensor inventory, so the first step of that verification is to read the artifact's own
    descriptor for that HC down/up pair and bind it.
-2. No post-change 125B timing. `bench/ops/flash_next_hc_bench` was updated for the new capacity
-   signature but not re-run; the 2560/320 code is the same instantiation and the 529-case mix suite
+2. No post-change 125B timing. `flash_next_hc_bench` was updated for the new capacity
+   signature but not re-run (the bench has since been deleted unregistered); the 2560/320 code is the same instantiation and the 529-case mix suite
    and the launcher suite both still cover it at their previous counts, which is an argument, not a
    measurement.
 3. The experimental `qwen4_exp` PLE tests and bench do not compile on this branch

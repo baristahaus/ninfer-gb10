@@ -3,7 +3,7 @@
 #include "core/arena.h"
 #include "core/tensor.h"
 #include "core/weight.h"
-#include "ops/linear/bf16/bf16_dispatch.h"
+#include "ops/linear/projection/bf16/bf16_dispatch.h"
 #include "ops/linear/exl3/exl3_dense_dispatch.h"
 #include "ops/linear/exl3/exl3_prefill.h"
 

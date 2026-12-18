@@ -60,6 +60,20 @@ How the numbers were produced, what was rejected along the way, and the full per
 breakdown: [docs/designs/qwen4-on-q38fn.md](docs/designs/qwen4-on-q38fn.md) and
 [docs/performance.md](docs/performance.md).
 
+### Serving notes (field-proven, read before the first launch)
+
+- **Copy the artifact to local disk first.** The loader uses direct I/O and blocks
+  uninterruptibly if the artifact sits on NFS or other network storage. A hung load
+  looks like a silent hang with no error. Local NVMe only.
+- **The DFlash2 lane** (tool rows at ~477 tok/s, prefill 15.5k) needs the
+   artifact and  on the
+  command line. The plain  artifact runs without a spec flag (MTP comes from
+  the artifact itself; see  below).
+- **Check the GPU is free before launching.** A leftover server from an earlier run holds
+  memory and the new one fails late with an opaque error.
+- Validate a fresh server in two steps:  returns the model id, then a
+  one-token chat completion round-trips before you wire clients up.
+
 
 ## What runs today
 

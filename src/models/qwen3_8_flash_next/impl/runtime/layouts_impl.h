@@ -884,7 +884,13 @@ void validate_target_options(DeviceContext& device, const EngineOptions& options
             throw std::invalid_argument("DFlash draft window is outside the target's range");
         }
         if (options.enable_vision) {
-            throw std::invalid_argument("DFlash and Vision cannot be enabled together");
+            // The staged multimodal prefill is available whenever this variant carries the
+            // DFlash feature sink: the TARGET prefill consumes the Vision embeddings and the
+            // sink keeps capturing the drafter's context. Variants without DFlash support
+            // still refuse the combination.
+            if constexpr (!Variant::supports_dflash && !Variant::supports_dflash2) {
+                throw std::invalid_argument("DFlash and Vision cannot be enabled together");
+            }
         }
         break;
     }

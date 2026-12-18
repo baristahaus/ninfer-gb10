@@ -1,12 +1,3 @@
-add_executable(load-probe load-probe/main.cpp)
-ninfer_internal_includes(load-probe)
-target_include_directories(load-probe PRIVATE
-  ${PROJECT_SOURCE_DIR}/third_party
-  ${PROJECT_SOURCE_DIR}/src/models/qwen4_35b_a3b/export
-  ${PROJECT_SOURCE_DIR}/src/models/qwen3_8_flash_next/export
-  ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
-target_link_libraries(load-probe PRIVATE ninfer_engine)
-
 add_executable(ninfer cli/main.cpp)
 ninfer_internal_includes(ninfer)
 target_link_libraries(ninfer PRIVATE

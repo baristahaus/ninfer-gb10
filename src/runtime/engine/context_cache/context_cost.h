@@ -17,22 +17,6 @@ namespace ninfer::runtime {
 
 inline constexpr std::uint64_t kContextCostQ32One = 1ULL << 32U;
 
-enum class MaterializationCopyPhase : std::uint8_t {
-    PressureToHost,
-    Candidate,
-};
-
-// Work already coalesced for one ordered copy phase and one direction. Distinct entries are serial;
-// callers merge work that shares both fields before asking the machine model to price it.
-struct TransferBatchWork {
-    MaterializationCopyPhase phase     = MaterializationCopyPhase::Candidate;
-    ContextTransferDirection direction = ContextTransferDirection::HostToDevice;
-    TransferWork work;
-
-    [[nodiscard]] friend constexpr bool operator==(TransferBatchWork,
-                                                   TransferBatchWork) noexcept = default;
-};
-
 // One machine-level transfer model. Resource type, model, KV dtype, and speculative backend do
 // not participate: their physical byte and copy-operation counts already capture the work.
 struct ContextTransferCost {
@@ -67,11 +51,6 @@ struct ContextMachineCostModel {
 
     [[nodiscard]] friend constexpr bool
     operator==(const ContextMachineCostModel&, const ContextMachineCostModel&) noexcept = default;
-
-    // Master-generation Flash-Next pricing: the same transfer_ns over materialization copy
-    // batches, coalesced per ordered phase and direction before pricing.
-    [[nodiscard]] std::uint64_t
-    transfer_batches_ns(std::span<const TransferBatchWork> batches) const noexcept;
 };
 
 [[nodiscard]] std::uint64_t price_context_transfer_requirements(
@@ -118,8 +97,6 @@ struct ResolvedContextMachineCost {
 
 [[nodiscard]] std::string context_cost_hardware_class(std::string_view gpu_name, int major,
                                                       int minor);
-[[nodiscard]] ContextMachineCostModel generic_context_machine_cost_model();
-
 [[nodiscard]] std::vector<ContextCostMachinePreset>
 parse_context_cost_presets(std::string_view json, std::string_view source_name);
 

@@ -25,12 +25,6 @@ constexpr bool is_registered_head_geometry(HeadCounts heads) {
     return false;
 }
 
-constexpr bool is_registered_kv_heads(int kv_heads) {
-    for (const auto registered : kRegisteredHeadCounts)
-        if (kv_heads == registered.kv) return true;
-    return false;
-}
-
 template <int QueryHeads, int KvHeads>
 struct HeadGeometry {
     static_assert(QueryHeads > 0 && KvHeads > 0 && QueryHeads % KvHeads == 0);

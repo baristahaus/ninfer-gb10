@@ -4,10 +4,6 @@
 #include "ops/linear/kernels/q4/q4_schedule.cuh"
 
 namespace ninfer::ops::detail::q4_instances {
-using GemvR4W1 =
-    Q4A16GemvSchedule<4, 1, 16, 1, Q4GemvActivationAccess::Direct, Q4GemvLaneMapping::PackedWord8,
-                      Q4GemvDecodeMode::Fp16Mantissa, Q4GemvCodeTransfer::AsyncVector16,
-                      Q4GemvScaleAccess::SharedPair32, Cache::ca, 0, 1>;
 using GemvR1W8K5120 =
     Q4A16GemvSchedule<1, 8, 16, 1, Q4GemvActivationAccess::Direct, Q4GemvLaneMapping::PackedByte2,
                       Q4GemvDecodeMode::ScalarInteger, Q4GemvCodeTransfer::SyncVector16,
@@ -16,10 +12,6 @@ using GemvR1W8K5120 =
 using MmaR32T64K64Wr16Wt32S2A2B2 =
     Q4A16MmaSchedule<32, 64, 64, 16, 32, 2, 2, Q4MmaFragmentPipeline::Serial, Cache::cg, Cache::cg,
                      Q4ScaleLoad::Pair32>;
-using GemvR1W8K6144 =
-    Q4A16GemvSchedule<1, 8, 16, 1, Q4GemvActivationAccess::Direct, Q4GemvLaneMapping::PackedByte2,
-                      Q4GemvDecodeMode::ScalarInteger, Q4GemvCodeTransfer::SyncVector16,
-                      Q4GemvScaleAccess::Scalar16Shuffle, Cache::ca, 6144 / 64, 1>;
 using MmaR32T32K64Wr16Wt16S3A3B2 =
     Q4A16MmaSchedule<32, 32, 64, 16, 16, 3, 2, Q4MmaFragmentPipeline::Serial, Cache::cg, Cache::cg,
                      Q4ScaleLoad::Pair32>;
@@ -33,9 +25,7 @@ using MmaR64T64K64Wr32Wt16S2A2B2 =
 
 using SlicedK5120T16 = Q4A16SlicedKMmaSchedule<16, 16, 8, 1, Cache::cg, Cache::ca, 6, 5120, 16>;
 using SlicedK5120T24 = Q4A16SlicedKMmaSchedule<16, 24, 8, 1, Cache::cg, Cache::ca, 6, 5120, 24>;
-using SlicedK2048T4  = Q4A16SlicedKMmaSchedule<16, 8, 8, 1, Cache::cg, Cache::ca, 6, 2048, 4>;
 
-using SlicedK5120T4 = Q4A16SlicedKMmaSchedule<16, 8, 8, 1, Cache::cg, Cache::ca, 6, 5120, 4>;
 
 using MmaR64T48K64Wr16Wt16S2A2B2 =
     Q4A16MmaSchedule<64, 48, 64, 16, 16, 2, 2, Q4MmaFragmentPipeline::Serial, Cache::cg, Cache::cg,
@@ -67,7 +57,6 @@ using MmaR64T128K64Wr64Wt32S2A2B1 =
                      Q4ScaleLoad::Pair32>;
 
 using SlicedR16T8W4S2      = Q4A16SlicedKMmaSchedule<16, 8, 4, 2, Cache::cg, Cache::ca, 2>;
-using SlicedR16T8Capacity4 = Q4A16SlicedKMmaSchedule<16, 8, 4, 2, Cache::cg, Cache::ca, 2, 0, 4>;
 using SlicedR16T16W4S2     = Q4A16SlicedKMmaSchedule<16, 16, 4, 2, Cache::cg, Cache::ca, 2>;
 using SlicedR16T16W2S2     = Q4A16SlicedKMmaSchedule<16, 16, 2, 2, Cache::cg, Cache::ca, 2>;
 using SlicedR16T32W4S2     = Q4A16SlicedKMmaSchedule<16, 32, 4, 2, Cache::cg, Cache::ca, 2>;
@@ -85,5 +74,4 @@ using MmaR64T64K128S2A1 = Q4A16MmaSchedule<64, 64, 128, 16, 32, 2, 2, Q4MmaFragm
 using MmaR32T128K64S2A2 = Q4A16MmaSchedule<32, 128, 64, 32, 32, 2, 2, Q4MmaFragmentPipeline::Serial,
                                            Cache::cg, Cache::cg, Q4ScaleLoad::Pair32, 2>;
 using SimtR4T4W2G8S2    = Q4A16SimtSchedule<4, 4, 2, 8, 2, Cache::ca, 1>;
-using SimtR4T1W2G8S2    = Q4A16SimtSchedule<4, 1, 2, 8, 2, Cache::ca, 1>;
 } // namespace ninfer::ops::detail::q4_instances

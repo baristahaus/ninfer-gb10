@@ -7,11 +7,6 @@ void launch_q4_a16_sliced_r16_t8_w4_s2(const Tensor& x, const Weight& w, Tensor&
     launch_q4_a16_sliced_instance<q4_instances::SlicedR16T8W4S2>(x, w, out, stream);
 }
 
-void launch_q4_a16_sliced_r16_t8_capacity4(const Tensor& x, const Weight& w, Tensor& out,
-                                           cudaStream_t stream) {
-    launch_q4_a16_sliced_instance<q4_instances::SlicedR16T8Capacity4>(x, w, out, stream);
-}
-
 void launch_q4_a16_sliced_r16_t16_w4_s2(const Tensor& x, const Weight& w, Tensor& out,
                                         cudaStream_t stream) {
     launch_q4_a16_sliced_instance<q4_instances::SlicedR16T16W4S2>(x, w, out, stream);
@@ -70,16 +65,6 @@ void launch_q4_a16_sliced_k5120_t16(const Tensor& x, const Weight& w, Tensor& ou
 void launch_q4_a16_sliced_k5120_t24(const Tensor& x, const Weight& w, Tensor& out,
                                     cudaStream_t stream) {
     launch_q4_a16_sliced_instance<q4_instances::SlicedK5120T24>(x, w, out, stream);
-}
-
-void launch_q4_a16_sliced_k5120_t4(const Tensor& x, const Weight& w, Tensor& out,
-                                   cudaStream_t stream) {
-    launch_q4_a16_sliced_instance<q4_instances::SlicedK5120T4>(x, w, out, stream);
-}
-
-void launch_q4_a16_sliced_k2048_t4(const Tensor& x, const Weight& w, Tensor& out,
-                                   cudaStream_t stream) {
-    launch_q4_a16_sliced_instance<q4_instances::SlicedK2048T4>(x, w, out, stream);
 }
 
 } // namespace ninfer::ops::detail

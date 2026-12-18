@@ -156,10 +156,4 @@ __global__ void expert_cache_adapt_kernel(ExpertCacheAdaptState state) {
 
 } // namespace
 
-void launch_expert_cache_adapt(const ExpertCacheAdaptState& state, cudaStream_t stream) {
-    if (state.layer_count == 0) { return; }
-    expert_cache_adapt_kernel<<<state.layer_count, state.experts, 0, stream>>>(state);
-    CUDA_CHECK(cudaGetLastError());
-}
-
 } // namespace ninfer::ops

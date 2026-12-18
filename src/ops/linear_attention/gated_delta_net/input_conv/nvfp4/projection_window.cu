@@ -41,9 +41,4 @@ constexpr auto kLaunchers = make_launchers(std::make_index_sequence<2 - 2 + 1>{}
 
 } // namespace
 
-void launch_nvfp4_gdn_input_small_t(const Tensor& x, const Weight& weight, Tensor& qkv, Tensor& z,
-                                    cudaStream_t stream) {
-    kLaunchers[x.ne[1] - 2](x, weight, qkv, z, stream);
-}
-
 } // namespace ninfer::ops::detail

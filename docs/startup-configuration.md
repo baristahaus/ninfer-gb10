@@ -10,8 +10,10 @@ and the comments list the alternative fields of mutually exclusive options. Git 
 ```bash
 cp ninfer.example.toml ninfer.local.toml
 # Edit model.path and the desired settings.
-./build/rtx5090-release/apps/ninfer --config ninfer.local.toml
-./build/rtx5090-release/apps/ninfer-serve --config ninfer.local.toml --port 8081
+# The examples use build/dgx-spark-release, the GB10 (DGX Spark) product preset.
+# On an RTX 5090: use rtx5090-release.
+./build/dgx-spark-release/apps/ninfer --config ninfer.local.toml
+./build/dgx-spark-release/apps/ninfer-serve --config ninfer.local.toml --port 8081
 ```
 
 Select one configuration file explicitly. You can also start entirely from the command line. By default the startup

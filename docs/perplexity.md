@@ -9,10 +9,12 @@ Only Text weights and resources are loaded; Vision and speculative components ar
 
 The repository includes `ninfer-ppl-1m-v1`, a fixed set of 16 independent UTF-8 streams covering
 English reference text, English long-form text, Chinese reference text, and NInfer C++/CUDA code.
-`full` selects all streams; `--quick` selects one stream from each domain.
+`full` selects all streams; `--quick` selects one stream from each domain. The commands use
+`build/dgx-spark-release`, the GB10 (DGX Spark) product preset. On an RTX 5090: use
+`rtx5090-release`.
 
 ```bash
-./build/rtx5090-release/apps/ninfer-perplexity models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer-perplexity models/qwen3_8_27b_nvfp4.ninfer \
   --corpus eval/corpora/perplexity-1m/manifest.json \
   --quick \
   --kv-dtype fp8
@@ -23,13 +25,13 @@ The default evaluation uses a 4,096-token context and a 2,048-token stride. Use 
 KV representations are `bf16`, `int8`, `fp8`, `nvfp4`, and `k8v4`.
 
 ```bash
-./build/rtx5090-release/apps/ninfer-perplexity models/qwen3_8_27b.ninfer \
+./build/dgx-spark-release/apps/ninfer-perplexity models/qwen3_8_27b.ninfer \
   --text notes.txt \
   --context 16384 --stride 8192 \
   --kv-dtype int8
 ```
 
-Run `./build/rtx5090-release/apps/ninfer-perplexity --help` for the complete command surface. The evaluator loads
+Run `./build/dgx-spark-release/apps/ninfer-perplexity --help` for the complete command surface. The evaluator loads
 the model once, reads and tokenizes every selected stream before scoring, and writes readable
 startup, corpus, scoring, and per-stream summaries to stderr. Interactive weight loading and
 scoring use one transient progress line; redirected scoring emits persistent progress every ten

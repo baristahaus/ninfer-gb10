@@ -1,6 +1,10 @@
 # Single-GPU serving performance
 
-Published measurements use one NVIDIA GeForce RTX 5090 through NInfer's public HTTP serving route.
+The product target is the GB10 (DGX Spark, `sm_121a`). Its serving record — the platform bandwidth
+re-measurement, the corrected decode ceiling and the headroom — is the
+[GB10 section](#gb10-sm_121a) below. The detailed per-model comparison measurements use one NVIDIA
+GeForce RTX 5090, the reference lane, through NInfer's public HTTP serving route. The
+[GB10 field report](gb10-field-report.md) carries the 125B measurements on the GB10 itself.
 Choose a model below for its detailed results, run conditions, output limitations, and reproduction
 commands. These are recorded measurements; a model/backend being supported does not
 mean every workload or concurrency has a published measurement.
@@ -47,7 +51,7 @@ Qwen4-35B-A3B ships as two artifacts with different trade-offs, measured on one 
 CUDA Graphs on, one lane, batch 1 and temperature 0. The speed lane is the cycle-3 record at
 revision `01b187822`; the quality lane's score campaign and both artifacts date from
 `782864805`. The scores are the six-trial hardmode scenario campaigns described below; the
-decode rates are no-profiler 200-token runs with a 1,616-token prompt, and each ladder below
+decode rates are no-profiler 200-token runs with a 1,616-token prompt, and each stage table below
 states its own run count and statistic.
 
 | Lane | Score (6-trial true mean) | Decode | Artifact |
@@ -57,7 +61,7 @@ states its own run count and statistic.
 | Official reference | 91.3 ± 2.1 | 354 tok/s | — |
 
 Decode is the median of four no-profiler 200-token runs per lane for the cycle-2 lanes; the
-cycle-3 items' run counts and statistics are in the ladder below. The official reference is the
+cycle-3 items' run counts and statistics are in the stage tables below. The official reference is the
 same harness and box on its own artifact. The quality lane also takes the cycle-2 reduce, MoE
 epilogue and decode-select items; stage A measured its decode at 186.6 → 194.9 tok/s (+4.4%) on
 a mid-cycle build, so the table keeps the campaign-measured 186.6 rather than a partial-tree
@@ -70,10 +74,10 @@ added 3.2% more. The HyperConnection down and the GDN input block are within a f
 the official's per-class times; the up is 0.48 µs/block slower (4.00 against 3.52). The MoE
 chain's GPU-busy union is 0.743 ms, below the official's device-time class (1.066 ms) though
 still above its wall-clock class (0.731 ms; the 0.334 ms difference is the sum of the
-official's dependency waits, not banked wall — see the overlap-depth row under rejected
-levers). The largest remaining piece of the decode gap to 354 is the attention core's reduction
-order: the port that closes it measured +4.43% but cost about 1.5 score points, so it was
-rejected (see the cycle-3 ladder and the rejected levers).
+official's dependency waits, not banked wall — see the overlap-depth row under the
+rejected-levers list). The largest remaining piece of the decode gap to 354 is the attention
+core's reduction order: the port that closes it measured +4.43% but cost about 1.5 score points, so it was
+rejected (see the cycle-3 stage table and the rejected-levers list).
 
 ### The cycle-2 decode ladder
 
@@ -241,13 +245,13 @@ not comparable to a no-speculation decode. That is the basis for cycle 4.
 The cycle-3 plan priced the four bitwise-safe levers at 0.210 ms/token, enough to reach the
 336 tok/s 95% target at point estimates. The campaign banked 0.101 ms of it, so the 95% target
 is about 0.10 ms away. The known-lever set is spent: the MoE down is at the official's work
-time, the HC down is 0.03 µs/block from it, the GDN body is a NO-GO with a measured bound, and
-the attention core port is a NO-GO on the score gate. 325.1 tok/s is 91.8% of the official's
+time, the HC down is 0.03 µs/block from it, the GDN body is rejected with a measured bound, and
+the attention core port is rejected on the score gate. 325.1 tok/s is 91.8% of the official's
 354.
 
 The next step was speculative decoding, not another kernel-rate pass. Cycle 4 scoped the DFlash2
 port (a drafter artifact, the hidden-state tap, the verify/bundle kernels and the scheduling)
-and landed it at 393.1 tok/s on the Stage-2c coding set; the cycle-5 ladder above carries the
+and landed it at 393.1 tok/s on the Stage-2c coding set; the cycle-5 stage table above carries the
 tool rows, the prefill and the deterministic-prefill headline from there.
 
 ### Score measurement and the chaos finding
@@ -294,7 +298,7 @@ a fused chain is not a time. The MoE chain's device sum is 1.52 ms against its 0
 the union and the token span are the honest numbers.
 
 Cycle 2 then took the lane to 3.176 ms/token (314.9 tok/s). The stage-A base lane's capture read
-3.671 ms/token, so the four stages removed 0.495 ms; the ladder above gives each stage's measured
+3.671 ms/token, so the four stages removed 0.495 ms; the stage tables above give each stage's measured
 items.
 
 ### GB10 (`sm_121a`)

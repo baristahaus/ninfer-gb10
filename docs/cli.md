@@ -1,16 +1,17 @@
 # NInfer CLI
 
-`build/rtx5090-release/apps/ninfer` runs one request against one v3 `.ninfer` artifact. Build NInfer and
+`build/dgx-spark-release/apps/ninfer` runs one request against one v3 `.ninfer` artifact. Build NInfer and
 download an artifact using the [project README](../README.md) before following this guide.
 
 The examples use Qwen3.8-27B NVFP4 with FP8 KV storage. The commands use
-`build/rtx5090-release`, the RTX 5090 product preset. Substitute your own preset directory if you
+`build/dgx-spark-release`, the GB10 (DGX Spark) product preset. On an RTX 5090: use
+`rtx5090-release`. Substitute your own preset directory if you
 configured another target.
 
 ## Text input
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --prompt "Summarize the difference between prefill and decode." \
   --max-context 32768 \
   --max-tokens 8192 \
@@ -32,7 +33,7 @@ ANSI escapes. `--log-level debug` exposes every startup phase. Option and local 
 failures remain direct command diagnostics:
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --prompt "Return one sentence." \
   --max-context 4096 \
   --max-tokens 64 \
@@ -44,7 +45,7 @@ failures remain direct command diagnostics:
 Changes to the file take effect after restarting NInfer:
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b.ninfer \
   --chat-template tools/chat_templates/qwen3_8.jinja --prompt "Hello"
 ```
 
@@ -52,7 +53,7 @@ Changes to the file take effect after restarting NInfer:
 
 ```bash
 printf 'root ::= "yes" | "no"\n' > answer.gbnf
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --prompt "Is 17 prime?" --no-thinking --grammar-file answer.gbnf --max-tokens 64
 ```
 
@@ -60,11 +61,11 @@ printf 'root ::= "yes" | "no"\n' > answer.gbnf
 `--regex PATTERN` constrains the complete answer to a regular expression:
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --prompt "Classify this review: the service was excellent." --no-thinking \
   --choice positive --choice neutral --choice negative
 
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --prompt "Return ticket TASK-0042." --no-thinking --regex '(BUG|TASK)-[0-9]{4}'
 ```
 
@@ -77,7 +78,7 @@ Schema. All output constraint options are mutually exclusive:
 
 ```bash
 printf '%s\n' '{"type":"object","properties":{"answer":{"type":"integer"}},"required":["answer"],"additionalProperties":false}' > answer.schema.json
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --prompt "Return the answer to 6 times 7 as JSON." --no-thinking \
   --json-schema-file answer.schema.json --max-tokens 64
 ```
@@ -116,7 +117,7 @@ For example, this allows at most 512 model-origin thinking tokens while retainin
 output capacity for the inserted suffix and the answer:
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --prompt "Explain speculative decoding, then give a concise conclusion." \
   --max-context 4096 \
   --max-tokens 1024 \
@@ -176,7 +177,7 @@ and an optional `tools` array.
 Run message files from the repository root when they contain repository-relative media paths:
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer \
   --messages examples/cli/messages/image_chart.json \
   --max-context 8192 \
   --max-tokens 128 \
@@ -213,7 +214,7 @@ may be combined with `--vision`.
 `--proposal-head optimized` selects the optimized proposal head and requires a selected backend.
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_6_35b_a3b.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_6_35b_a3b.ninfer \
   --prompt "Write a short explanation of speculative decoding." \
   --max-context 16384 \
   --max-tokens 512 \
@@ -225,7 +226,7 @@ may be combined with `--vision`.
 For DFlash:
 
 ```bash
-./build/rtx5090-release/apps/ninfer models/qwen3_6_35b_a3b.ninfer \
+./build/dgx-spark-release/apps/ninfer models/qwen3_6_35b_a3b.ninfer \
   --prompt "Write a short explanation of speculative decoding." \
   --max-context 16384 --max-tokens 512 \
   --kv-dtype fp8 \
@@ -293,7 +294,7 @@ Repeat `--stop-token-id`, `--stop`, or `--reasoning-stop` to add stop conditions
 `--raw-output` to expose the frontend's raw output stream and `--print-token-ids` to include
 generated token IDs in diagnostics.
 
-Run `./build/rtx5090-release/apps/ninfer --help` for the exact option contract.
+Run `./build/dgx-spark-release/apps/ninfer --help` for the exact option contract.
 
 ## Two-GPU lane validation
 
@@ -315,7 +316,7 @@ Enable it when a two-GPU load fails with a slicer message, or when a sharded wei
 wrong without an error. It prints to stderr and is off unless the variable is set.
 
 ```bash
-NINFER_DEBUG_SLICES=1 ./build/rtx5090-release/apps/ninfer-serve --devices 0,1 model.ninfer
+NINFER_DEBUG_SLICES=1 ./build/dgx-spark-release/apps/ninfer-serve --devices 0,1 model.ninfer
 ```
 
 ## CUDA synchronization
@@ -329,7 +330,7 @@ the decode performance cost depends on the host. `yield` yields the CPU while wa
 uses CUDA's scheduling heuristic, not an automatic performance benchmark.
 
 ```bash
-NINFER_CUDA_SYNC=blocking ./build/rtx5090-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer --prompt "Hello"
+NINFER_CUDA_SYNC=blocking ./build/dgx-spark-release/apps/ninfer models/qwen3_8_27b_nvfp4.ninfer --prompt "Hello"
 ```
 
 The Engine-ready log reports the selected mode. Empty or unrecognized values, or failure to apply

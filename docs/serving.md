@@ -1,9 +1,10 @@
 # HTTP serving
 
-`build/rtx5090-release/apps/ninfer-serve` loads one v3 `.ninfer` artifact and exposes OpenAI- and
+`build/dgx-spark-release/apps/ninfer-serve` loads one v3 `.ninfer` artifact and exposes OpenAI- and
 Anthropic-compatible HTTP endpoints over one resident NInfer Engine.
 
-The commands use `build/rtx5090-release`, the RTX 5090 product preset. Substitute your own preset
+The commands use `build/dgx-spark-release`, the GB10 (DGX Spark) product preset. On an RTX 5090:
+use `rtx5090-release`. Substitute your own preset
 directory if you configured another target.
 
 ## Start the server
@@ -11,7 +12,7 @@ directory if you configured another target.
 See [CUDA synchronization](cli.md#cuda-synchronization) for the shared `NINFER_CUDA_SYNC` setting.
 
 ```bash
-./build/rtx5090-release/apps/ninfer-serve models/qwen3_8_27b_nvfp4.ninfer \
+./build/dgx-spark-release/apps/ninfer-serve models/qwen3_8_27b_nvfp4.ninfer \
   --host 127.0.0.1 \
   --port 8080 \
   --max-context 240000 \
@@ -1148,7 +1149,7 @@ Backend pool and is consumed in physical page extents. `--no-prefix-reuse` selec
 mode and cannot be combined with any of the seven explicit context-cache capacity flags, including
 zero-valued flags.
 
-Run `./build/rtx5090-release/apps/ninfer-serve --help` for the exact option contract.
+Run `./build/dgx-spark-release/apps/ninfer-serve --help` for the exact option contract.
 
 ### Shutdown
 

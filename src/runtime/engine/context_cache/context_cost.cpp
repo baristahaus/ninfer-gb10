@@ -358,35 +358,6 @@ std::uint64_t ContextMachineCostModel::prefill_ns(PrefillWork work) const noexce
     return result;
 }
 
-std::uint64_t ContextMachineCostModel::transfer_batches_ns(
-    std::span<const TransferBatchWork> batches) const noexcept {
-    constexpr std::size_t kPhaseCount =
-        static_cast<std::size_t>(MaterializationCopyPhase::Candidate) + 1U;
-    constexpr std::size_t kDirectionCount = kContextTransferDirectionCount;
-    std::array<TransferWork, kPhaseCount * kDirectionCount> coalesced{};
-    for (const TransferBatchWork& batch : batches) {
-        const std::size_t phase     = static_cast<std::size_t>(batch.phase);
-        const std::size_t direction = static_cast<std::size_t>(batch.direction);
-        if (phase >= kPhaseCount || direction >= kDirectionCount) { continue; }
-        TransferWork& work = coalesced[phase * kDirectionCount + direction];
-        work.payload_bytes = saturating_add(work.payload_bytes, batch.work.payload_bytes);
-        const std::uint64_t operations =
-            static_cast<std::uint64_t>(work.copy_operations) + batch.work.copy_operations;
-        work.copy_operations = operations > std::numeric_limits<std::uint32_t>::max()
-                                   ? std::numeric_limits<std::uint32_t>::max()
-                                   : static_cast<std::uint32_t>(operations);
-    }
-    std::uint64_t total = 0;
-    for (std::size_t phase = 0; phase < kPhaseCount; ++phase) {
-        for (std::size_t direction = 0; direction < kDirectionCount; ++direction) {
-            total =
-                saturating_add(total, transfer_ns(static_cast<ContextTransferDirection>(direction),
-                                                  coalesced[phase * kDirectionCount + direction]));
-        }
-    }
-    return total;
-}
-
 PricedMaterializationMachineWork
 price_materialization_machine_work(const ContextMachineCostModel& model,
                                    const MaterializationMachineWork& work) noexcept {
@@ -487,11 +458,6 @@ std::string context_cost_hardware_class(std::string_view gpu_name, int major, in
     if (slug.empty()) { slug = "gpu"; }
     if (slug != "nvidia" && !slug.starts_with("nvidia-")) { slug.insert(0, "nvidia-"); }
     return slug + "-sm" + std::to_string(major) + std::to_string(minor);
-}
-
-ContextMachineCostModel generic_context_machine_cost_model() {
-    return ContextMachineCostModel{.transfer = generic_context_transfer_cost(),
-                                   .prefill  = generic_context_prefill_cost()};
 }
 
 std::vector<ContextCostMachinePreset> parse_context_cost_presets(std::string_view json,

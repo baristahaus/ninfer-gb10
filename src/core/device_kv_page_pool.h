@@ -167,10 +167,6 @@ public:
                        std::uint32_t count, cudaStream_t stream = nullptr) const;
     // The physical page a handle names, after validating the handle.
     [[nodiscard]] std::int32_t physical_page(DeviceKVPageHandle handle) const;
-    // The inverse: the handle addressing physical page `index`, minted at the page's current
-    // generation so a stale index is refused exactly like a stale handle. Owners that address pages
-    // by index (the Qwen3.5 context storage) use this to hand the mirror the handles it speaks.
-    [[nodiscard]] DeviceKVPageHandle page_handle(std::int32_t index) const;
 
 private:
     friend class DeviceKVPageLease;
@@ -201,15 +197,6 @@ private:
     std::uint32_t allocated_pages_          = 0;
     std::uint32_t reserved_pages_           = 0;
 };
-
-struct DeviceKVPageReservationRequest {
-    DeviceKVPagePool* pool = nullptr;
-    std::uint32_t pages    = 0;
-};
-
-// Reserves every distinct physical pool or leaves every pool unchanged.
-[[nodiscard]] std::vector<DeviceKVPageReservation>
-reserve_device_kv_page_bundle(std::span<const DeviceKVPageReservationRequest> requests);
 
 class KVExecutionRowHandle {
 public:

@@ -67,6 +67,5 @@ struct ExpertCacheAdaptState {
 // Tiers the tail fully covers — and untiered layers — only accumulate the warm-tier hit
 // rate; tail-limited layers additionally swap at most two experts per pass with hysteresis
 // (a newcomer must clear a minimum recent count and double the incumbent it evicts).
-void launch_expert_cache_adapt(const ExpertCacheAdaptState& state, cudaStream_t stream);
 
 } // namespace ninfer::ops

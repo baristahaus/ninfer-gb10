@@ -13,7 +13,7 @@
 // its launcher may submit independent token-tile slices when the whole grid cannot reside.
 
 #include "ops/common/math.cuh"
-#include "ops/common/rowsplit_mma.cuh"
+#include "ops/linear/kernels/rowsplit/rowsplit_mma.cuh"
 #include "ops/common/warp.cuh"
 
 #include <cuda_bf16.h>

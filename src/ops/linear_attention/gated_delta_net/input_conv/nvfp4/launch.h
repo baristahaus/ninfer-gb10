@@ -10,12 +10,6 @@ namespace ninfer::ops::detail {
 void launch_nvfp4_gdn_input_a16(const Tensor& x, const Weight& weight, Tensor& qkv, Tensor& z,
                                 cudaStream_t stream);
 
-void launch_nvfp4_gdn_input_decode(const Tensor& x, const Weight& weight, Tensor& qkv, Tensor& z,
-                                   cudaStream_t stream);
-
-void launch_nvfp4_gdn_input_small_t(const Tensor& x, const Weight& weight, Tensor& qkv, Tensor& z,
-                                    cudaStream_t stream);
-
 void launch_nvfp4_gdn_input_a4(const Tensor& x, const Weight& weight, Tensor& qkv, Tensor& z,
                                Nvfp4A4Workspace workspace, cudaStream_t stream);
 

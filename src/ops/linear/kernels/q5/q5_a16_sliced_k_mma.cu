@@ -21,11 +21,6 @@ void launch_q5_a16_sliced_r16_t32_w4_s2(const Tensor& x, const Weight& w, Tensor
     launch_q5_a16_sliced_k_mma_instance<q5_instances::SlicedR16T32W4S2>(x, w, out, stream);
 }
 
-void launch_q5_a16_sliced_r16_t8_capacity4(const Tensor& x, const Weight& w, Tensor& out,
-                                           cudaStream_t stream) {
-    launch_q5_a16_sliced_k_mma_instance<q5_instances::SlicedR16T8Capacity4>(x, w, out, stream);
-}
-
 void launch_q5_a16_sliced_r16_t8_w4_s2(const Tensor& x, const Weight& w, Tensor& out,
                                        cudaStream_t stream) {
     launch_q5_a16_sliced_k_mma_instance<q5_instances::SlicedR16T8W4S2>(x, w, out, stream);

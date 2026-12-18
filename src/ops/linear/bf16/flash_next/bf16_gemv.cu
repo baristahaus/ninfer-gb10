@@ -65,23 +65,6 @@ void launch_hc_down_silu_exact(const Tensor& x, const Weight& weight, Tensor& ou
 
 } // namespace
 
-void launch_bf16_hc_down_silu_decode(const Tensor& x, const Weight& weight, Tensor& out,
-                                     cudaStream_t stream) {
-    if (x.ne[1] != 1) {
-        throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: invalid exact problem");
-    }
-    if (weight.n == 320 && weight.k == 10240) {
-        return launch_hc_down_silu_exact<Bf16GemvGeometry<320, 10240>>(x, weight, out, stream);
-    }
-    if (weight.n == 256 && weight.k == 8192) {
-        return launch_hc_down_silu_exact<Bf16GemvGeometry<256, 8192>>(x, weight, out, stream);
-    }
-    throw std::invalid_argument("BF16 HyperConnection decode down-SiLU: unsupported exact problem "
-                                "(n=" +
-                                std::to_string(weight.n) + ", k=" + std::to_string(weight.k) +
-                                "); this route has (320, 10240) and (256, 8192)");
-}
-
 template <class Geometry>
 void launch_query_gate_decode_exact(const Tensor& x, const Weight& weight, Tensor& query,
                                     Tensor& gate, cudaStream_t stream) {

@@ -5,6 +5,4 @@
 #include "ops/linear/kernels/nvfp4/nvfp4_schedule.cuh"
 #include "ops/linear/kernels/nvfp4/nvfp4_template_launch.cuh"
 
-namespace ninfer::ops::detail {
-
-} // namespace ninfer::ops::detail
+namespace ninfer::ops::detail {} // namespace ninfer::ops::detail

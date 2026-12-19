@@ -25,8 +25,8 @@ using SlicedR32T32W4S2         = Q5A16SlicedKMmaSchedule<32, 32, 4, 2, Cache::cg
 using SlicedR32T32W4S1         = Q5A16SlicedKMmaSchedule<32, 32, 4, 1, Cache::cg, Cache::ca, 2>;
 using SlicedR32T64W2S2         = Q5A16SlicedKMmaSchedule<32, 64, 2, 2, Cache::cg, Cache::ca, 2>;
 using SlicedR32T64W2S1         = Q5A16SlicedKMmaSchedule<32, 64, 2, 1, Cache::cg, Cache::ca, 2>;
-using SlicedR16T24W4S2     = Q5A16SlicedKMmaSchedule<16, 24, 4, 2, Cache::cg, Cache::ca, 2>;
-using SlicedR32T16W4S2     = Q5A16SlicedKMmaSchedule<32, 16, 4, 2, Cache::cg, Cache::ca, 2>;
+using SlicedR16T24W4S2         = Q5A16SlicedKMmaSchedule<16, 24, 4, 2, Cache::cg, Cache::ca, 2>;
+using SlicedR32T16W4S2         = Q5A16SlicedKMmaSchedule<32, 16, 4, 2, Cache::cg, Cache::ca, 2>;
 using MmaR64T96K128S1A1 = Q5A16MmaSchedule<64, 96, 128, 32, 32, 1, 2, Q5MmaFragmentPipeline::Serial,
                                            Cache::cg, Cache::cg, Q5ScaleLoad::Pair32, 1>;
 using SlicedR16T16W2S2  = Q5A16SlicedKMmaSchedule<16, 16, 2, 2, Cache::cg, Cache::ca, 2>;

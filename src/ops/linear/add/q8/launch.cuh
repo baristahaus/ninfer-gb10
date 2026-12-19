@@ -9,10 +9,6 @@
 
 namespace ninfer::ops::detail {
 template <class Schedule>
-
-template <class Schedule>
-
-template <class Schedule>
 void launch_q8_add_sliced(const Tensor& x, const Weight& weight, Tensor& residual,
                           cudaStream_t stream) {
     const LinearBf16Output output{static_cast<__nv_bfloat16*>(residual.data), residual.ne[0]};

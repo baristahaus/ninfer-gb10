@@ -101,8 +101,6 @@ void launch_q5_add_collective(const Tensor& x, const Weight& w, Tensor& residual
                                 Q5LinearAddTileEpilogue{}, stream);
 }
 
-template <class Schedule>
-
 // One instantiation point per schedule. Both add/q5 shape files select the same sliced-K,
 // collective and pointwise schedules, so each template instantiation used to be emitted in both
 // translation units; with separable device compilation the module then registered the same

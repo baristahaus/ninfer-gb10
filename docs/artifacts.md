@@ -61,7 +61,8 @@ byte-for-byte from the a16-lineage artifact (recipe `qwen4_35b_a3b_a16`, same so
 revision), with `model_type` rewritten to `qwen3_8_flash_next_vision` and `uses` regenerated
 for the current binder. Build tool: `add_vision.py` (artifact-to-artifact, mirrors the repo's
 `dflash2_add.py`). Payload 34,059,475,635 bytes = base 33,778,901,920 + vision tower
-280,673,715. Full record: `REPORT.md` beside the artifact.
+280,673,715. Full record: `REPORT.md` beside the artifact; a copy with a status note is in the
+repository — [designs/qwen4-vision-artifact-report.md](designs/qwen4-vision-artifact-report.md).
 
 **`..._dflash2`** — recipe `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2-v1`, the cycle-5 DFlash2
 lane (tool rows at ~477 tok/s, prefill 15.5k).

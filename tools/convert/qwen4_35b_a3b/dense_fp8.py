@@ -1,8 +1,10 @@
 """Re-encode the Qwen4-35B-A3B dense projections of a q38fn artifact in row-scaled FP8.
 
-The input is an artifact written by ``tools.convert.qwen4_35b_a3b.convert`` (the q4g64
-lane is the serving default); its BF16 projection words are the checkpoint's words, so no
-source checkpoint is needed. This is the 35B sibling of
+The input is an artifact written by ``tools.convert.qwen4_35b_a3b.convert`` (the nvfp4 or
+q4g64 lane); its BF16 projection words are the checkpoint's words, so no source checkpoint
+is needed. ``--lane`` selects the output lane: ``nvfp4`` writes
+``qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer`` (the speed lane), ``q4g64`` (the default) writes
+``qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer``. This is the 35B sibling of
 ``tools/convert/qwen3_8_flash_next_125b_a6b/dense_fp8.py`` with the 35B parameter list and
 no packed parents or NVFP4 banks.
 
@@ -66,6 +68,12 @@ BF16 = "bf16"
 CONTIGUOUS = "contiguous_le_v1"
 OUTPUT_BASENAME = "qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer"
 RECIPE_ID = "qwen4_35b_a3b_q38fn_q4g64_fp8-v3"
+# The two served q38fn lanes re-encode through this step; --lane picks the output name
+# and recipe id. The q4g64 lane keeps the historical constants above.
+LANE_OUTPUTS = {
+    "q4g64": (OUTPUT_BASENAME, RECIPE_ID),
+    "nvfp4": ("qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer", "qwen4_35b_a3b_q38fn_nvfp4_fp8-v3"),
+}
 # Row chunks of about this many elements are quantized concurrently; the NumPy rounding
 # releases the GIL, so the pool scales with the host's cores.
 QUANTIZE_CHUNK_ELEMENTS = 1 << 21
@@ -314,14 +322,21 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True, type=Path, help="q38fn BF16-projection artifact")
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument(
+        "--lane",
+        default="q4g64",
+        choices=sorted(LANE_OUTPUTS),
+        help="the output lane: q4g64 (default) or nvfp4",
+    )
     args = parser.parse_args(argv)
-    if args.out.name != OUTPUT_BASENAME:
-        raise SystemExit(f"output basename must be {OUTPUT_BASENAME!r}")
+    basename, recipe_id = LANE_OUTPUTS[args.lane]
+    if args.out.name != basename:
+        raise SystemExit(f"output basename must be {basename!r}")
     report = reencode(
         args.source,
         args.out,
         dense_fp8_parameters(),
-        recipe_id=RECIPE_ID,
+        recipe_id=recipe_id,
     )
     print(
         f"complete: {report['reencoded_tensors']} tensors, "

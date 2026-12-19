@@ -246,3 +246,11 @@ def test_multivolume_emit_names_and_verifies_its_continuation(tmp_path):
 
 def test_output_basename_is_the_serving_name():
     assert dense_fp8.OUTPUT_BASENAME == "qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer"
+
+
+def test_lane_outputs_cover_both_served_lanes():
+    assert dense_fp8.LANE_OUTPUTS["q4g64"] == (dense_fp8.OUTPUT_BASENAME, dense_fp8.RECIPE_ID)
+    assert dense_fp8.LANE_OUTPUTS["nvfp4"] == (
+        "qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer",
+        "qwen4_35b_a3b_q38fn_nvfp4_fp8-v3",
+    )

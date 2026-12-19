@@ -47,7 +47,7 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
     // straight to the MMA GEMM.
     const bool dense_route_problem =
         (k == 5120 && (n == 1024 || n == 2048 || n == 6144 || n == 10240 || n == 16384 ||
-                       n == 17408 || n == 34816 || n == 14336)) ||
+                       n == 17408 || n == 34816)) ||
         (n == 5120 && k == 17408);
     if (dense_route_problem) { return launch_bf16_mma; }
     // The Qwen4-35B PLE value projection (2048x2048) has no small-T instantiation; the MMA GEMM
@@ -61,23 +61,6 @@ Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t
     if (flash_next_problem && t <= 16) { return launch_bf16_small_t; }
 
     return launch_bf16_mma;
-}
-
-Bf16Launch select_bf16_launch(std::int32_t n, std::int32_t k, std::int32_t t, LinearPolicy policy) {
-    switch (policy) {
-    case LinearPolicy::A16Only:
-        return select_bf16_a16_launch(n, k, t);
-    case LinearPolicy::AllowA8:
-    case LinearPolicy::AllowA4:
-        break;
-    }
-    throw std::invalid_argument("bf16 linear: unsupported policy");
-}
-
-void bf16_dispatch(const Tensor& x, const Weight& weight, Tensor& out, LinearPolicy policy,
-                   cudaStream_t stream) {
-    const Bf16Launch launch = select_bf16_launch(weight.n, weight.k, x.ne[1], policy);
-    launch(x, weight, out, stream);
 }
 
 } // namespace ninfer::ops::detail::flash_next

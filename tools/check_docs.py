@@ -21,9 +21,8 @@ Checks:
     preset in `CMakePresets.json` (or the user preset `local`);
   - `check_binary_paths`: every `build/...` path in the active docs must carry the preset
     directory, and the pre-preset forms (`build/apps/`, `cmake --build build`, ...) fail;
-  - `check_source_ownership`: every `.cpp` under `src/`, `apps/` and `bench/` must be named by a
-    CMake file; a source no CMake file names is dead code.
-
+  - `check_source_ownership`: every `.cpp` and `.cu` under `src/`, `apps/` and `bench/` must be
+    named by a CMake file; a source no CMake file names is dead code.
 Scope: the documentation a reader follows today. `HISTORY.md` is a verbatim record of an earlier
 README, the dated `docs/maintainer/2026-*.md` plans record commands as they were run, and `share/`
 documents commands for a different repository. Those are excluded, so their historical commands do
@@ -34,6 +33,7 @@ Usage: check_docs.py [ROOT] [--self-test]. Exit 1 and list every gap, or 0 with 
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import re
 import sys
@@ -293,10 +293,12 @@ def source_registrations(root: Path) -> tuple[set[str], list[re.Pattern]]:
     # several cleanups. Track the enclosing loop per line so two loops that reuse a variable name
     # (this tree has three `foreach(_f ...)` blocks over .cuh, .cu and .cpp) do not merge.
     foreach_open = re.compile(r"\bforeach\s*\(\s*([A-Za-z0-9_]+)\s+IN\s+ITEMS\b(.*)")
+    file_glob = re.compile(r"\bfile\s*\(\s*GLOB\b[^\"']*(\"([^\"]+)\"|'([^']+)')")
     exact: set[str] = set()
     patterns: list[re.Pattern] = []
     for path in cmake_files(root):
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        variables: dict[str, str] = {}
         active: dict[str, list[str]] = {}
         index = 0
         while index < len(lines):
@@ -317,6 +319,40 @@ def source_registrations(root: Path) -> tuple[set[str], list[re.Pattern]]:
                 index += 1
                 continue
             if line.strip().startswith("#"):
+                index += 1
+                continue
+            set_line = re.match(r"\s*set\s*\(\s*([A-Za-z0-9_]+)\s+\"([^\"]*)\"\s*\)", line)
+            if set_line is not None:
+                value = (set_line.group(2)
+                         .replace("${CMAKE_CURRENT_LIST_DIR}", str(path.parent))
+                         .replace("${CMAKE_CURRENT_SOURCE_DIR}", str(path.parent))
+                         .replace("${PROJECT_SOURCE_DIR}", str(root))
+                         .replace("${CMAKE_SOURCE_DIR}", str(root)))
+                if "$" not in value:
+                    variables[set_line.group(1)] = value
+            globbed = file_glob.search(line)
+            if globbed is not None:
+                # A `file(GLOB ...)` names its matches only on disk, not as literal tokens, so the
+                # token scan below sees nothing. Expand the pattern the same way `resolve` anchors
+                # variables, then record every match as exact.
+                pattern = globbed.group(2) or globbed.group(3)
+                for name, value in variables.items():
+                    pattern = pattern.replace("${" + name + "}", value)
+                pattern = (pattern
+                           .replace("${CMAKE_CURRENT_LIST_DIR}", str(path.parent))
+                           .replace("${CMAKE_CURRENT_SOURCE_DIR}", str(path.parent))
+                           .replace("${PROJECT_SOURCE_DIR}", str(root))
+                           .replace("${CMAKE_SOURCE_DIR}", str(root)))
+                pattern = re.sub(r"\$\{[^}]+\}", "*", pattern)
+                if not pattern.startswith("/"):
+                    pattern = str(path.parent / pattern)
+                for match in sorted(glob.glob(pattern, recursive=True)):
+                    matched = Path(match)
+                    if matched.is_file():
+                        try:
+                            exact.add(str(matched.resolve().relative_to(root)))
+                        except ValueError:
+                            pass
                 index += 1
                 continue
             for token in candidate.findall(line):
@@ -351,11 +387,12 @@ def check_source_ownership(root: Path, gaps: Gaps) -> dict[str, int]:
     exact, patterns = source_registrations(root)
     sources: set[str] = set()
     for directory in ("src", "apps", "bench"):
-        for path in (root / directory).rglob("*.cpp"):
-            relative = path.relative_to(root)
-            if any(part in SKIPPED_PARTS for part in relative.parts):
-                continue
-            sources.add(str(relative))
+        for pattern in ("*.cpp", "*.cu"):
+            for path in (root / directory).rglob(pattern):
+                relative = path.relative_to(root)
+                if any(part in SKIPPED_PARTS for part in relative.parts):
+                    continue
+                sources.add(str(relative))
     unregistered = sorted(
         source for source in sources
         if source not in exact and not any(pattern.match(source) for pattern in patterns)

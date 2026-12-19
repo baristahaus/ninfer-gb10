@@ -72,7 +72,7 @@ overloads are byte-identical, `prefill_impl` is untouched, and the guard only re
 
 ```bash
 # build (GB10, sm_121)
-cmake --build build --target ninfer_server ninfer_cli -j
+cmake --build build/rtx5090-release --target ninfer_server ninfer_cli -j   # on a GB10: build/dgx-spark-release
 
 # 1. Startup accepts the combination (was: "DFlash and Vision cannot be enabled together")
 ./build/ninfer serve --model <qwen4-35b-artifact> --spec dflash2 --draft-tokens 7 --vision …

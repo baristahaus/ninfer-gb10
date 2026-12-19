@@ -1,6 +1,7 @@
 #pragma once
 
 // SM120 BF16 GDN gating projection for the two exact registered geometries:
+#include "ops/common/rowsplit_primitives.cuh"
 //
 //   Qwen3.6-27B:     a/b = W[48,5120] @ x[5120,T]
 //   Qwen3.6-35B-A3B: a/b = W[32,2048] @ x[2048,T]
@@ -13,7 +14,7 @@
 // its launcher may submit independent token-tile slices when the whole grid cannot reside.
 
 #include "ops/common/math.cuh"
-#include "ops/common/rowsplit_mma.cuh"
+#include "ops/linear/kernels/rowsplit/rowsplit_mma.cuh"
 #include "ops/common/warp.cuh"
 
 #include <cuda_bf16.h>

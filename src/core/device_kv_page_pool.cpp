@@ -542,13 +542,6 @@ std::int32_t DeviceKVPagePool::physical_page(DeviceKVPageHandle handle) const {
     return physical_index(handle);
 }
 
-DeviceKVPageHandle DeviceKVPagePool::page_handle(std::int32_t index) const {
-    if (index < 0 || static_cast<std::uint32_t>(index) >= capacity_pages()) {
-        throw std::out_of_range("Paged KV page index is outside the pool");
-    }
-    return DeviceKVPageHandle(this, index, page_generations_[static_cast<std::size_t>(index)]);
-}
-
 void DeviceKVPagePool::copy_to_host(std::span<const DeviceKVPageHandle> source,
                                     HostKVAllocationView destination, cudaStream_t stream) const {
     if (!destination.valid() || destination.page_count() != source.size() ||
@@ -633,33 +626,6 @@ void DeviceKVPagePool::copy_from_host(HostKVAllocationConstView source,
         }
         begin = end;
     }
-}
-
-std::vector<DeviceKVPageReservation>
-reserve_device_kv_page_bundle(std::span<const DeviceKVPageReservationRequest> requests) {
-    for (std::size_t index = 0; index < requests.size(); ++index) {
-        const DeviceKVPageReservationRequest& request = requests[index];
-        if (request.pool == nullptr || request.pages == 0) {
-            throw std::invalid_argument("Paged KV bundle reservation is empty");
-        }
-        for (std::size_t previous = 0; previous < index; ++previous) {
-            if (requests[previous].pool == request.pool) {
-                throw std::invalid_argument("Paged KV bundle names the same pool twice");
-            }
-        }
-        if (request.pages > request.pool->available_pages()) { throw std::bad_alloc(); }
-    }
-
-    std::vector<DeviceKVPageReservation> reservations;
-    reservations.reserve(requests.size());
-    for (const DeviceKVPageReservationRequest& request : requests) {
-        std::optional<DeviceKVPageReservation> reservation = request.pool->reserve(request.pages);
-        if (!reservation) {
-            throw std::logic_error("Paged KV bundle prevalidation was not stable");
-        }
-        reservations.push_back(std::move(*reservation));
-    }
-    return reservations;
 }
 
 KVExecutionRowLease::~KVExecutionRowLease() { (void)release(); }

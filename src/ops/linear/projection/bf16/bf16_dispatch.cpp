@@ -17,10 +17,6 @@ Bf16Launch select_flash_next_n6144_k2560(std::int32_t t) {
     return flash_next::select_bf16_a16_launch(6144, 2560, t);
 }
 
-Bf16Launch select_flash_next_n2560_k6144(std::int32_t t) {
-    return flash_next::select_bf16_a16_launch(2560, 6144, t);
-}
-
 struct ShapeEntry {
     std::int32_t n, k;
     Bf16Launch (*select)(std::int32_t);
@@ -63,7 +59,6 @@ constexpr std::array kShapes{
     ShapeEntry{256, 5120, select_bf16_n256_k5120},
     ShapeEntry{10240, 2560, select_flash_next_n10240_k2560},
     ShapeEntry{6144, 2560, select_flash_next_n6144_k2560},
-    ShapeEntry{2560, 6144, select_flash_next_n2560_k6144},
 };
 } // namespace
 

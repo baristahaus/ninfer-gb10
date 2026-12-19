@@ -674,8 +674,7 @@ upper bound. Speed claims use the served rates above or the natural-text corpus.
     pool. A 70 GiB repro exhausted the pool and rebooted the node. Never point ncu at a process
     without free memory of the model size plus about 30 GiB.
   - GB10's ncu DRAM counters do not reflect streaming kernels. Bandwidth questions are answered by
-    timing against a plain read of the same bytes (`flash_next_moe_bench --probe`,
-    `flash_next_hc_bench`, `flash_next_fp8_small_t_bench`).
+    timing against a plain read of the same bytes.
 - **Page cache:** a run that reads more than the page cache holds leaves it full. Drop it before a
   benchmark that loads the model.
 
@@ -918,7 +917,6 @@ drift gate below.
 | `block_i.sh` with `PHASES=I9` | the DGPP scoreboard |
 | `round_attribution.sh` | per-stage GPU work at a fixed concurrency; `ROUTE_STATS=1` adds the distinct-expert tally |
 | `kernel_shapes.py` | per-launch-shape medians from a trace |
-| `moe_microbench.sh` | MoE bandwidth probe |
 | `long_context.sh` | 15K–60K operations workload: TTFT, prefill, decode, follow-up reuse, prefill interference |
 
 Reports land under `profiles/bench/gb10/`.

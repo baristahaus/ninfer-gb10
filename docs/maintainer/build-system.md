@@ -88,8 +88,8 @@ project includes and the two CUDA archive policies.
 | `artifact/` | `ninfer_artifact` |
 | `text/` | `ninfer_text`, including bundled utf8proc C source |
 | `media/` | `ninfer_media_decode` |
-| `ops/` | `ninfer_ops`, `ninfer_nvfp4_non_rdc` |
-| `models/` | `ninfer_model_loading`, `ninfer_model_runtime` |
+| `ops/` | `ninfer_ops`, `ninfer_ops_non_rdc` |
+| `models/` | `ninfer_model_loading`, `ninfer_model_control`, `ninfer_model_execution` |
 | `runtime/` | `ninfer_runtime_support`, `ninfer_engine` and its `ninfer::engine` alias |
 | `product/` | media acquisition, prompt input and logging libraries |
 | `serve/` | `ninfer_serve` |
@@ -122,7 +122,9 @@ with `CMAKE_CURRENT_LIST_DIR`; `include()` does not change `CMAKE_CURRENT_SOURCE
   compile-time data rather than a runtime branch. The `instantiate.h` header states the rule at the
   include site; this bullet states why the missing include guard is deliberate and not a defect.
 - New files require an explicit manifest edit. New families require an explicit parent include.
-  There is no recursive glob, directory discovery or generated shape/dispatch registry.
+  There is no recursive glob, no generated shape/dispatch registry, and exactly one directory
+  glob: `src/ops/basic_sources.cmake` globs the restored Flash-Next BF16 bank kernels into
+  `ninfer_ops`.
 
 Adding a source manifest does not require another library. Add a target only for a meaningful
 dependency, reuse or compilation boundary. Shape semantics, supported domains and finite
@@ -133,7 +135,7 @@ dispatch remain in C++; CMake only selects translation units.
 `ninfer_core` and `ninfer_ops` enable separable compilation (RDC) and resolve device symbols in
 the static archive build. Keep this device-link boundary explicit.
 
-`ninfer_nvfp4_non_rdc` disables separable compilation and device-symbol resolution. It contains
+`ninfer_ops_non_rdc` disables separable compilation and device-symbol resolution. It contains
 the warp-specialized Linear, LinearSwiGLU and causal-attention NVFP4 sources that depend on
 `setmaxnreg` register transfer. Their owning family manifests register these sources into the
 non-RDC target; host launchers connect them to the normal Ops. All three CUDA archive targets

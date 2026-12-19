@@ -5,18 +5,8 @@
 
 namespace ninfer::ops::detail {
 template <class Instance>
-void launch_nvfp4_add_gemv(const Tensor& x, const Weight& w, Tensor& out, cudaStream_t stream) {
-    auto* data = static_cast<__nv_bfloat16*>(out.data);
-    launch_nvfp4_a16_gemv<Instance>(nvfp4_a16_operands(x, w), LinearBf16Output{data, w.n},
-                                    LinearResidualAddEpilogue{{data, w.n}}, stream);
-}
 
 template <class Instance>
-void launch_nvfp4_add_simt(const Tensor& x, const Weight& w, Tensor& out, cudaStream_t stream) {
-    auto* data = static_cast<__nv_bfloat16*>(out.data);
-    launch_nvfp4_a16_simt<Instance>(nvfp4_a16_operands(x, w), LinearBf16Output{data, w.n},
-                                    LinearResidualAddEpilogue{{data, w.n}}, stream);
-}
 
 template <class Instance>
 void launch_nvfp4_add_sliced_k_mma(const Tensor& x, const Weight& w, Tensor& out,

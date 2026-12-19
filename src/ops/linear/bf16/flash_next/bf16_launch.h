@@ -22,8 +22,6 @@ void launch_bf16_decode(const Tensor& x, const Weight& weight, Tensor& out, cuda
 // once per eight columns (PLE key [10240,2560] and value [2560,2560] projections).
 void launch_bf16_decode_columns(const Tensor& x, const Weight& weight, Tensor& out,
                                 cudaStream_t stream);
-void launch_bf16_hc_down_silu_decode(const Tensor& x, const Weight& weight, Tensor& out,
-                                     cudaStream_t stream);
 void launch_bf16_query_gate_decode(const Tensor& x, const Weight& weight, Tensor& query,
                                    Tensor& gate, cudaStream_t stream);
 void launch_bf16_shared_swiglu_decode(const Tensor& x, const Weight& gate_weight,

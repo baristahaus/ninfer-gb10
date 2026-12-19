@@ -102,13 +102,6 @@ void launch_q5_add_collective(const Tensor& x, const Weight& w, Tensor& residual
 }
 
 template <class Schedule>
-void launch_q5_add_simt(const Tensor& x, const Weight& w, Tensor& residual, cudaStream_t stream) {
-    auto* data        = static_cast<__nv_bfloat16*>(residual.data);
-    const auto stride = std::int64_t(residual.nb[1] / sizeof(__nv_bfloat16));
-    launch_q5_a16_direct_simt<Schedule>(q5_linear_operands(x, w),
-                                        LinearBf16StridedOutput{data, stride, 0},
-                                        LinearResidualAddEpilogue{{data, stride, 0}}, stream);
-}
 
 // One instantiation point per schedule. Both add/q5 shape files select the same sliced-K,
 // collective and pointwise schedules, so each template instantiation used to be emitted in both

@@ -255,13 +255,6 @@ private:
     // that can enqueue an exchange calls it first: a poller that gave up leaves the round's results
     // diverged, and the lane must fail loudly rather than sample them.
     void require_no_hang(const char* call) const;
-    // DIAGNOSTIC (NINFER_ROUND_TRACE=1): copies both ranks' per-(slot, warp) epoch counters to the
-    // host and prints every lane where they disagree. The epochs are the publish counts the spin
-    // compares (`target = epochs[warp] + 1`, then wait for the peer's flag to reach it), so a lane
-    // where the two ranks disagree by n is n exchanges that one rank executed and the other did not
-    // -- which is the shape of a late peer. Printing the whole array distinguishes "one lane off by
-    // one" (slot reuse order) from "many lanes off" (a different population of exchanges).
-    void dump_exchange_epochs(const char* why) const;
     std::uint32_t* hang_       = nullptr;
     std::uint32_t round_index_ = 0;
     // DIAGNOSTIC (NINFER_STATUS_FILE=<path>): four words per rank in a MAP_SHARED, page-locked

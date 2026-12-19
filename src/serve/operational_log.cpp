@@ -128,10 +128,6 @@ const char* kv_cache_name(ninfer::KvCacheStorage storage) noexcept {
     return "unknown";
 }
 
-const char* kv_capacity_mode_name(ninfer::KvCapacityMode mode) noexcept {
-    return mode == ninfer::KvCapacityMode::Automatic ? "auto" : "explicit";
-}
-
 void append_clause(std::ostringstream& out, std::string_view clause) { out << " | " << clause; }
 
 void append_counted_clause(std::ostringstream& out, std::string_view label, std::uint64_t count) {

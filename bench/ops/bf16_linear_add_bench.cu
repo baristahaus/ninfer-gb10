@@ -66,26 +66,25 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++index >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[index];
-        };
         if (argument == "--t-sweep") {
-            options.tokens = bench::measurement::integers(next("--t-sweep value"));
+            options.tokens = bench::measurement::integers(
+                bench::measurement::value(argc, argv, index, "--t-sweep value"));
         } else if (argument == "--sweep") {
-            const auto range = next("--sweep value");
+            const auto range = bench::measurement::value(argc, argv, index, "--sweep value");
             if (std::count(range.begin(), range.end(), ':') != 2)
                 throw std::invalid_argument("--sweep must be BEGIN:END:STEP");
             options.tokens = bench::measurement::sweep(range);
         } else if (argument == "--warmup") {
-            options.warmup = bench::measurement::integer(next("--warmup value"), 0);
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--warmup value"), 0);
         } else if (argument == "--repeat") {
-            options.repeat = bench::measurement::integer(next("--repeat value"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--repeat value"));
         } else if (argument == "--flush-bytes") {
-            options.flush_bytes =
-                bench::measurement::integer<std::uint64_t>(next("--flush-bytes value"));
+            options.flush_bytes = bench::measurement::integer<std::uint64_t>(
+                bench::measurement::value(argc, argv, index, "--flush-bytes value"));
         } else if (argument == "--csv-out") {
-            options.csv_out = next("--csv-out path");
+            options.csv_out = bench::measurement::value(argc, argv, index, "--csv-out path");
         } else if (argument == "--profile") {
             options.profile = true;
         } else if (argument == "--help" || argument == "-h") {

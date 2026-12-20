@@ -54,14 +54,11 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++index >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[index];
-        };
         if (argument == "--k") {
-            options.k = bench::measurement::integer(next("--k"));
+            options.k =
+                bench::measurement::integer(bench::measurement::value(argc, argv, index, "--k"));
         } else if (argument == "--policy") {
-            const std::string_view value = next("--policy");
+            const std::string_view value = bench::measurement::value(argc, argv, index, "--policy");
             if (value == "a16") {
                 options.policy = ops::LinearPolicy::A16Only;
             } else if (value == "a8") {
@@ -70,15 +67,18 @@ Options parse_options(int argc, char** argv) {
                 throw std::invalid_argument("--policy must be a16 or a8");
             }
         } else if (argument == "--t-sweep") {
-            options.t_sweep = bench::measurement::integers(next("--t-sweep"));
+            options.t_sweep = bench::measurement::integers(
+                bench::measurement::value(argc, argv, index, "--t-sweep"));
         } else if (argument == "--warmup") {
-            options.warmup = bench::measurement::integer(next("--warmup"), 0);
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--warmup"), 0);
         } else if (argument == "--repeat") {
-            options.repeat = bench::measurement::integer(next("--repeat"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--repeat"));
         } else if (argument == "--profile") {
             options.profile = true;
         } else if (argument == "--csv-out") {
-            options.csv_out = next("--csv-out");
+            options.csv_out = bench::measurement::value(argc, argv, index, "--csv-out");
         } else if (argument == "--help" || argument == "-h") {
             std::printf("Usage: %s --k 6144|17408 [--policy a16|a8] [--t-sweep 1,2,...] "
                         "[--warmup N] [--repeat N] [--profile] [--csv-out PATH]\n",

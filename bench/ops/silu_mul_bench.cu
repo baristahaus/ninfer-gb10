@@ -5,6 +5,7 @@
 #include "ninfer/ops/silu_mul.h"
 #include "core/buffer.h"
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 
 #include <cstdlib>
 #include <cstring>
@@ -19,22 +20,7 @@ namespace {
 
 constexpr int kIntermediate = 17408;
 
-std::vector<int> parse_tokens(const char* raw) {
-    std::vector<int> result;
-    const std::string text(raw);
-    std::size_t begin = 0;
-    while (begin < text.size()) {
-        const std::size_t end  = text.find(',', begin);
-        const std::string item = text.substr(begin, end == std::string::npos ? end : end - begin);
-        const int value        = std::stoi(item);
-        if (value <= 0) { throw std::invalid_argument("tokens must be positive"); }
-        result.push_back(value);
-        if (end == std::string::npos) { break; }
-        begin = end + 1;
-    }
-    if (result.empty()) { throw std::invalid_argument("tokens must not be empty"); }
-    return result;
-}
+std::vector<int> parse_tokens(const char* raw) { return measurement::integers(raw, 1); }
 
 void run(int tokens) {
     const int n      = kIntermediate * tokens;

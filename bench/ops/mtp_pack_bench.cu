@@ -4,6 +4,7 @@
 #include "core/buffer.h"
 
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 
 #include <cuda_runtime.h>
 
@@ -19,22 +20,7 @@ using namespace ninfer::bench;
 
 namespace {
 
-std::vector<int> parse_tokens(const char* raw) {
-    std::vector<int> result;
-    const std::string text(raw);
-    std::size_t begin = 0;
-    while (begin < text.size()) {
-        const std::size_t end  = text.find(',', begin);
-        const std::string item = text.substr(begin, end == std::string::npos ? end : end - begin);
-        const int value        = std::stoi(item);
-        if (value <= 0) { throw std::invalid_argument("tokens must be positive"); }
-        result.push_back(value);
-        if (end == std::string::npos) { break; }
-        begin = end + 1;
-    }
-    if (result.empty()) { throw std::invalid_argument("tokens must not be empty"); }
-    return result;
-}
+std::vector<int> parse_tokens(const char* raw) { return measurement::integers(raw, 1); }
 
 void run_pack(int hidden, int tokens) {
     const std::size_t input_elements = static_cast<std::size_t>(hidden) * tokens;
@@ -106,7 +92,7 @@ int main(int argc, char** argv) {
                 }
                 split = operation == "split";
             } else if (!std::strcmp(argv[index], "--d") && index + 1 < argc) {
-                hidden      = std::stoi(argv[++index]);
+                hidden      = measurement::integer(argv[++index], 0);
                 have_hidden = true;
                 if (hidden != 2048 && hidden != 5120) {
                     throw std::invalid_argument("--d must be 2048 or 5120");

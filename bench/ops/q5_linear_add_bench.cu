@@ -64,20 +64,21 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++index >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[index];
-        };
         if (argument == "--k") {
-            options.hidden = bench::measurement::integer(next("--k value"));
+            options.hidden = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--k value"));
         } else if (argument == "--t-sweep") {
-            options.tokens = bench::measurement::integers(next("--t-sweep value"));
+            options.tokens = bench::measurement::integers(
+                bench::measurement::value(argc, argv, index, "--t-sweep value"));
         } else if (argument == "--warmup") {
-            options.warmup = bench::measurement::integer(next("--warmup value"), 0);
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--warmup value"), 0);
         } else if (argument == "--repeat") {
-            options.repeat = bench::measurement::integer(next("--repeat value"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--repeat value"));
         } else if (argument == "--execution") {
-            const std::string mode(next("--execution value"));
+            const std::string mode(
+                bench::measurement::value(argc, argv, index, "--execution value"));
             if (mode == "graph") {
                 options.graph = true;
             } else if (mode == "eager") {
@@ -88,10 +89,12 @@ Options parse_options(int argc, char** argv) {
         } else if (argument == "--flush-mib") {
             options.flush_bytes =
                 bench::measurement::integer<std::uint64_t>(
-                    next("--flush-mib value"), 1, std::numeric_limits<std::uint64_t>::max() >> 20)
+                    bench::measurement::value(argc, argv, index, "--flush-mib value"), 1,
+                    std::numeric_limits<std::uint64_t>::max() >> 20)
                 << 20;
         } else if (argument == "--csv-out") {
-            options.csv_out = std::string(next("--csv-out value"));
+            options.csv_out =
+                std::string(bench::measurement::value(argc, argv, index, "--csv-out value"));
         } else if (argument == "--profile") {
             options.profile = true;
         } else if (argument == "--help" || argument == "-h") {

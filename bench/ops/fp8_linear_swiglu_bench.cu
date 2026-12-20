@@ -44,12 +44,9 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++index >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[index];
-        };
         if (argument == "--policy") {
-            const std::string_view value = next("--policy value");
+            const std::string_view value =
+                bench::measurement::value(argc, argv, index, "--policy value");
             if (value == "a16") {
                 options.policy = ops::LinearPolicy::A16Only;
             } else if (value == "a8") {
@@ -58,11 +55,14 @@ Options parse_options(int argc, char** argv) {
                 throw std::invalid_argument("--policy must be a16 or a8");
             }
         } else if (argument == "--t-sweep") {
-            options.tokens = bench::measurement::integers(next("--t-sweep value"));
+            options.tokens = bench::measurement::integers(
+                bench::measurement::value(argc, argv, index, "--t-sweep value"));
         } else if (argument == "--warmup") {
-            options.warmup = bench::measurement::integer(next("--warmup value"), 0);
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--warmup value"), 0);
         } else if (argument == "--repeat") {
-            options.repeat = bench::measurement::integer(next("--repeat value"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--repeat value"));
         } else if (argument == "--profile") {
             options.profile = true;
         } else if (argument == "--help" || argument == "-h") {

@@ -284,62 +284,64 @@ Options parse_args(int argc, char** argv) {
     Options opt;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
-        const auto next = [&](const char* label) -> const char* {
-            if (i + 1 >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[++i];
-        };
         if (arg == "--qtype") {
-            opt.qtype      = parse_qtype(next("qtype"));
+            opt.qtype      = parse_qtype(bench::measurement::value(argc, argv, i, "qtype"));
             opt.have_qtype = true;
         } else if (arg == "--policy") {
-            opt.policy = parse_policy(next("policy"));
+            opt.policy = parse_policy(bench::measurement::value(argc, argv, i, "policy"));
         } else if (arg == "--n") {
-            opt.n      = bench::measurement::integer(next("N"));
+            opt.n      = bench::measurement::integer(bench::measurement::value(argc, argv, i, "N"));
             opt.have_n = true;
         } else if (arg == "--k") {
-            opt.k      = bench::measurement::integer(next("K"));
+            opt.k      = bench::measurement::integer(bench::measurement::value(argc, argv, i, "K"));
             opt.have_k = true;
         } else if (arg == "--t") {
-            opt.t      = bench::measurement::integer(next("T"));
+            opt.t      = bench::measurement::integer(bench::measurement::value(argc, argv, i, "T"));
             opt.have_t = true;
         } else if (arg == "--sweep") {
-            opt.sweep      = bench::measurement::parse_sweep(next("sweep"));
+            opt.sweep =
+                bench::measurement::parse_sweep(bench::measurement::value(argc, argv, i, "sweep"));
             opt.have_sweep = true;
         } else if (arg == "--tokens") {
-            opt.tokens      = bench::measurement::integers(next("tokens"));
+            opt.tokens =
+                bench::measurement::integers(bench::measurement::value(argc, argv, i, "tokens"));
             opt.have_tokens = true;
         } else if (arg == "--suite") {
-            opt.suite      = lower(next("suite"));
+            opt.suite      = lower(bench::measurement::value(argc, argv, i, "suite"));
             opt.have_suite = true;
         } else if (arg == "--execution") {
-            const std::string_view mode(next("execution"));
+            const std::string_view mode(bench::measurement::value(argc, argv, i, "execution"));
             if (mode != "eager" && mode != "graph")
                 throw std::invalid_argument("execution must be eager or graph");
             opt.graph = mode == "graph";
         } else if (arg == "--graph-calls") {
-            opt.graph_calls = bench::measurement::integer(next("graph-calls"), 0);
+            opt.graph_calls = bench::measurement::integer(
+                bench::measurement::value(argc, argv, i, "graph-calls"), 0);
         } else if (arg == "--graph-timer") {
-            const std::string_view mode(next("graph-timer"));
+            const std::string_view mode(bench::measurement::value(argc, argv, i, "graph-timer"));
             if (mode != "launch" && mode != "body")
                 throw std::invalid_argument("graph-timer must be launch or body");
             opt.body_timer = mode == "body";
         } else if (arg == "--cache") {
-            const std::string_view mode(next("cache"));
+            const std::string_view mode(bench::measurement::value(argc, argv, i, "cache"));
             if (mode != "cold" && mode != "warm")
                 throw std::invalid_argument("cache must be cold or warm");
             opt.cold = mode == "cold";
         } else if (arg == "--profile") {
             opt.profile = true;
         } else if (arg == "--warmup") {
-            opt.warmup = bench::measurement::integer(next("warmup"), 0);
+            opt.warmup =
+                bench::measurement::integer(bench::measurement::value(argc, argv, i, "warmup"), 0);
         } else if (arg == "--repeat") {
-            opt.repeat = bench::measurement::integer(next("repeat"), 0);
+            opt.repeat =
+                bench::measurement::integer(bench::measurement::value(argc, argv, i, "repeat"), 0);
         } else if (arg == "--flush-mib") {
             opt.flush_bytes =
-                checked_mul(bench::measurement::integer<std::uint64_t>(next("flush-mib"), 0),
+                checked_mul(bench::measurement::integer<std::uint64_t>(
+                                bench::measurement::value(argc, argv, i, "flush-mib"), 0),
                             1ULL << 20, "flush bytes");
         } else if (arg == "--csv-out") {
-            opt.csv_out = next("csv output path");
+            opt.csv_out = bench::measurement::value(argc, argv, i, "csv output path");
         } else if (arg == "--help" || arg == "-h") {
             usage(argv[0]);
             std::exit(0);

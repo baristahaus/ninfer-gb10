@@ -48,26 +48,26 @@ Options parse_options(int argc, char** argv) {
     bool have_sweep  = false;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++index >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[index];
-        };
         if (argument == "--tokens") {
-            options.tokens = bench::measurement::integers(next("--tokens value"));
+            options.tokens = bench::measurement::integers(
+                bench::measurement::value(argc, argv, index, "--tokens value"));
             std::sort(options.tokens.begin(), options.tokens.end());
             options.tokens.erase(std::unique(options.tokens.begin(), options.tokens.end()),
                                  options.tokens.end());
             have_tokens = true;
         } else if (argument == "--sweep") {
-            options.tokens = bench::measurement::sweep(next("--sweep value"));
-            have_sweep     = true;
+            options.tokens = bench::measurement::sweep(
+                bench::measurement::value(argc, argv, index, "--sweep value"));
+            have_sweep = true;
         } else if (argument == "--k") {
-            options.k = bench::measurement::integer(next("--k value"));
+            options.k = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--k value"));
             if (options.k != 2048 && options.k != 5120) {
                 throw std::invalid_argument("--k must be 2048 or 5120");
             }
         } else if (argument == "--execution") {
-            const std::string_view value = next("--execution value");
+            const std::string_view value =
+                bench::measurement::value(argc, argv, index, "--execution value");
             if (value == "eager")
                 options.execution = Execution::Eager;
             else if (value == "graph")
@@ -75,12 +75,14 @@ Options parse_options(int argc, char** argv) {
             else
                 throw std::invalid_argument("--execution must be eager or graph");
         } else if (argument == "--warmup") {
-            options.warmup = bench::measurement::integer(next("--warmup value"), 0);
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--warmup value"), 0);
         } else if (argument == "--repeat") {
-            options.repeat = bench::measurement::integer(next("--repeat value"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--repeat value"));
         } else if (argument == "--flush-mib") {
-            const std::uint64_t mib =
-                bench::measurement::integer<std::uint64_t>(next("--flush-mib value"));
+            const std::uint64_t mib = bench::measurement::integer<std::uint64_t>(
+                bench::measurement::value(argc, argv, index, "--flush-mib value"));
             if (mib > (std::numeric_limits<std::uint64_t>::max() >> 20)) {
                 throw std::overflow_error("flush size overflows");
             }

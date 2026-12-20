@@ -5,6 +5,7 @@
 #include "ninfer/ops/context_kv_materialize.h"
 
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 #include "quantized_weight.cuh"
 
 #include <cuda_runtime.h>
@@ -57,27 +58,19 @@ struct Options {
 }
 
 int parse_i32(std::string_view text, int minimum, int maximum, const char* flag) {
-    const std::string value(text);
-    char* end         = nullptr;
-    const long parsed = std::strtol(value.c_str(), &end, 10);
-    if (end == value.c_str() || *end != '\0' || parsed < minimum || parsed > maximum) {
+    int value = 0;
+    if (!bench::measurement::parse_integer(text, value, minimum, maximum))
         throw std::invalid_argument(std::string("invalid ") + flag);
-    }
-    return static_cast<int>(parsed);
+    return value;
 }
 
 std::vector<int> parse_list(std::string_view text, int maximum) {
     std::vector<int> result;
-    while (!text.empty()) {
-        const std::size_t comma     = text.find(',');
-        const std::string_view item = text.substr(0, comma);
-        result.push_back(parse_i32(item, 1, maximum, "list"));
-        if (comma == std::string_view::npos) break;
-        text.remove_prefix(comma + 1);
-    }
+    if (text.empty()) throw std::invalid_argument("empty --batches");
+    if (!bench::measurement::parse_integers(text, result, 1, maximum))
+        throw std::invalid_argument("invalid list");
     std::sort(result.begin(), result.end());
     result.erase(std::unique(result.begin(), result.end()), result.end());
-    if (result.empty()) throw std::invalid_argument("empty --batches");
     return result;
 }
 

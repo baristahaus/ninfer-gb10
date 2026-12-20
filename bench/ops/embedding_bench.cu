@@ -5,6 +5,7 @@
 
 #include "core/device.h"
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -225,24 +226,20 @@ struct Options {
 };
 
 int parse_integer(const std::string& s, int low, int high) {
-    std::size_t end;
-    const int value = std::stoi(s, &end);
-    if (end != s.size() || value < low || value > high)
+    int value = 0;
+    if (!measurement::parse_integer(s, value, low, high))
         throw std::invalid_argument("integer outside supported range");
     return value;
 }
 
 std::vector<int> parse_tokens(const std::string& text) {
-    std::set<int> result;
-    std::size_t start = 0;
-    while (start < text.size()) {
-        const auto end = text.find(',', start);
-        result.insert(parse_integer(text.substr(start, end - start), 1, 262144));
-        if (end == std::string::npos) break;
-        start = end + 1;
-    }
-    if (result.empty()) throw std::invalid_argument("empty tokens list");
-    return {result.begin(), result.end()};
+    std::vector<int> result;
+    if (text.empty()) throw std::invalid_argument("empty tokens list");
+    if (!measurement::parse_integers(text, result, 1, 262144))
+        throw std::invalid_argument("integer outside supported range");
+    std::sort(result.begin(), result.end());
+    result.erase(std::unique(result.begin(), result.end()), result.end());
+    return result;
 }
 
 Options parse_options(int argc, char** argv) {

@@ -43,29 +43,28 @@ import torch
 
 from tools.artifact.codecs.direct import encode_direct
 from tools.artifact.codecs.fp8_row import encode_fp8_row_scaled
-from tools.artifact.codecs.nvfp4 import swizzle_nvfp4_scales
-from tools.artifact.codecs.row_split import encode_row_split
-from tools.artifact.layouts import align_up, encoded_size
 from tools.artifact.reader import Artifact
 from tools.artifact.schema import ArtifactError, ResourceSpec, TensorSpec, plan_objects
 from tools.artifact.writer import ArtifactWriter
+from tools.convert.artifact_rewrite import (
+    E4M3FN_VALUES,
+    EXPERT_NVFP4,
+    FP8_ROW,
+    NVFP4,
+    QUANTIZE_CHUNK_ELEMENTS,
+    ROW_SCALE,
+    PackedParent,
+    encode_tensor_payload,
+    float64,
+    nvfp4_bank_bytes,
+    write_conversion_report,
+)
 from tools.convert.quantization.fp8_row import quantize_bf16_rows
-from tools.convert.quantization.groupwise import pick_device, quantize_matrix
-from tools.convert.quantization.nvfp4 import represented_nvfp4, quantize_bf16_nvfp4
+from tools.convert.quantization.groupwise import pick_device
 from tools.convert.sources.safetensors import SafetensorsSource
 
 from . import draft_head, inventory, vision
-from .dense_fp8 import (
-    EXPERT_NVFP4,
-    NVFP4,
-    PackedParent,
-    QUANTIZE_CHUNK_ELEMENTS,
-    ROW_SCALE,
-    FP8_ROW,
-    _E4M3FN_VALUES,
-    _float64,
-    dense_fp8_parameters,
-)
+from .dense_fp8 import dense_fp8_parameters
 
 OUTPUT_BASENAME = "flash_next_125b_a6b_abliterated_fp8_mtp.ninfer"
 RECIPE_ID = "qwen3_8_flash_next_125b_a6b_abliterated_fp8_mtp-v3"
@@ -322,8 +321,8 @@ def _fp8_payload(values: torch.Tensor, shape: tuple[int, int],
     chunks = list(pool.map(quantize_bf16_rows, (values[r:r + rows] for r in range(0, n, rows))))
     codes = torch.cat([words.codes for words in chunks])
     scales = torch.cat([words.scales for words in chunks])
-    exact = _float64(values.reshape(n, k))
-    represented = _E4M3FN_VALUES[codes.numpy()] * _float64(scales)[:, None]
+    exact = float64(values.reshape(n, k))
+    represented = E4M3FN_VALUES[codes.numpy()] * float64(scales)[:, None]
     error = represented - exact
     squared_value = float(np.square(exact).sum())
     return encode_fp8_row_scaled(codes, scales, shape), {
@@ -331,40 +330,6 @@ def _fp8_payload(values: torch.Tensor, shape: tuple[int, int],
         "relative_rms_error": math.sqrt(float(np.square(error).sum()) / squared_value)
         if squared_value else 0.0,
         "max_abs_error": float(np.abs(error).max()),
-    }
-
-
-def _quantize_expert(values: torch.Tensor) -> tuple:
-    words = quantize_bf16_nvfp4(values)
-    exact = _float64(values)
-    error = represented_nvfp4(words) - exact
-    return (
-        words,
-        float(np.square(error).sum()),
-        float(np.square(exact).sum()),
-        float(np.abs(error).max()),
-    )
-
-
-def _bank_payload(values: torch.Tensor, shape: tuple[int, int, int],
-                  pool: ThreadPoolExecutor) -> tuple[bytes, torch.Tensor, dict]:
-    experts, n, k = shape
-    results = list(pool.map(_quantize_expert, (values[e] for e in range(experts))))
-    codes = b"".join(words.codes.numpy().tobytes() for words, *_ in results)
-    padding = bytes(align_up(len(codes), 256) - len(codes))
-    scales = b"".join(
-        swizzle_nvfp4_scales(words.scales, (n, k)).numpy().tobytes() for words, *_ in results
-    )
-    divisors = torch.stack([words.divisor for words, *_ in results])
-    payload = codes + padding + scales + encode_direct(divisors, "fp32")
-    if len(payload) != encoded_size(EXPERT_NVFP4, NVFP4, shape):
-        raise ValueError("NVFP4 bank payload has the wrong size")
-    squared_error = sum(result[1] for result in results)
-    squared_value = sum(result[2] for result in results)
-    return payload, divisors, {
-        "shape": list(shape),
-        "relative_rms_error": math.sqrt(squared_error / squared_value) if squared_value else 0.0,
-        "max_abs_error": max(result[3] for result in results),
     }
 
 
@@ -421,14 +386,6 @@ def _ple_payload(reader: SafetensorsSource) -> tuple[Iterator[bytes], float, dic
         "weight_scale": float(scale),
     }
     return encode(), float(scale), report
-
-
-def encode_tensor_payload(value, spec, device):
-    if spec.layout == inventory.CONTIGUOUS:
-        return encode_direct(value.float() if spec.format == inventory.FP32 else value,
-                             spec.format)
-    quantized = quantize_matrix(value, spec.format, device=device)
-    return encode_row_split(quantized.codes, quantized.scales, spec.format, spec.shape)
 
 
 def _describe(objects: list[dict]) -> dict:
@@ -521,7 +478,7 @@ def convert(model_dir: str | Path, out_path: str | Path, *, device: str = "cpu")
             for index, (parameter, source_name) in enumerate(bank_jobs, start=1):
                 values = _read(reader, source_name)
                 role = "gate_up" if parameter.endswith("gate_up") else "down"
-                payload, divisors, report = _bank_payload(values, _BANK_SHAPES[role], pool)
+                payload, divisors, report = nvfp4_bank_bytes(values, _BANK_SHAPES[role], pool)
                 bank_payloads[parameter] = payload
                 bank_divisors[parameter] = divisors
                 errors[parameter] = report
@@ -637,8 +594,7 @@ def convert(model_dir: str | Path, out_path: str | Path, *, device: str = "cpu")
         "conversion_device": str(resolved),
         "divisor_policy": "AllowA16 weight_divisor (nvfp4_maxabs); no activation calibration",
     }
-    report_path = Path(str(output) + ".conversion.json")
-    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report_path = write_conversion_report(output, report)
     print(f"complete: {file_bytes} bytes in {elapsed:.1f}s", flush=True)
     return report_path
 

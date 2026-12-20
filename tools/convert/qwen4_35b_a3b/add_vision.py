@@ -30,8 +30,8 @@ from pathlib import Path
 
 from tools.artifact.layouts import row_split_geometry
 from tools.artifact.reader import Artifact
-from tools.artifact.schema import ResourceObject, ResourceSpec, TensorObject, TensorSpec
-from tools.artifact.writer import ArtifactWriter
+from tools.artifact.schema import ResourceSpec, TensorObject, TensorSpec
+from tools.convert.artifact_rewrite import append_objects, write_conversion_report
 
 VISION_MODEL_TYPE = "qwen3_8_flash_next_vision"
 # The a16-lineage donor spells some vision parameters with underscores where the
@@ -68,8 +68,8 @@ def expected_bytes(spec: TensorSpec) -> int:
     return row_split_geometry(spec.format, spec.shape).payload_bytes
 
 
-
 donor_tensors_cache: dict = {}
+
 
 def extract_binding_bytes(donor, donor_bindings, parameter: str) -> bytes:
     """Raw payload bytes of a donor parameter, whether 1:1 or range-bound."""
@@ -85,12 +85,17 @@ def extract_binding_bytes(donor, donor_bindings, parameter: str) -> bytes:
         out += base[part["range"][0] * 2: part["range"][1] * 2]
     return bytes(out)
 
+
+def _progress(index: int, total: int, object_id: str, appended: bool) -> None:
+    if index % 200 == 0:
+        print(f"[{index}/{total}]", flush=True)
+
+
 def add(source_path: str | Path, donor_path: str | Path, out_path: str | Path) -> dict:
     started = time.perf_counter()
     donor_json = donor_directory(Path(donor_path))
     donor_objs = {o["id"]: o for o in donor_json["objects"]}
     donor_bindings = donor_json["bindings"]
-    donor_uses = donor_json["uses"]
 
     vision_config = dict(donor_json["components"]["vision"]["config"])
     if vision_config.get("model_type") != "qwen4_moe_vision":
@@ -102,12 +107,13 @@ def add(source_path: str | Path, donor_path: str | Path, out_path: str | Path) -
     planned: dict[str, tuple[tuple[int, ...], str, str, str]] = {}
     donor_tensors_cache.clear()
     fused_bias: dict[str, bytes] = {}  # name -> (shape, fmt, layout, donor_obj)
+    vision_specs = build_specs()
     with Artifact(donor_path) as donor:
         donor_tensors = {
             o.id: o for o in donor.objects if isinstance(o, TensorObject)
         }
         donor_tensors_cache.update({o.id: o for o in donor.objects if isinstance(o, TensorObject)})
-        for spec in build_specs():
+        for spec in vision_specs:
             if spec.id.endswith("/attention/qkv_bias"):
                 base = spec.id[: -len("qkv_bias")]
                 chunks = []
@@ -147,104 +153,62 @@ def add(source_path: str | Path, donor_path: str | Path, out_path: str | Path) -
                 if expected_bytes(spec) != obj.bytes:
                     raise SystemExit(f"{spec.id}: donor payload {obj.bytes} != expected {expected_bytes(spec)}")
                 planned[spec.id] = (tuple(obj.shape), obj.format, obj.layout, obj_id)
+        payloads = {
+            name: (fused_bias.get(name) or donor.read_object(donor_obj))
+            for name, (_s, _f, _l, donor_obj) in planned.items()
+        }
+        resource_payloads = {
+            rid: donor.read_object(rid) for rid in vision_resources.values()
+        }
 
-        output = Path(out_path)
-        with Artifact(source_path) as src:
-            components = dict(src.directory.components)
-            if "vision" in components:
-                raise SystemExit("source artifact already carries a vision component")
-            components["vision"] = {
+    with Artifact(source_path) as src:
+        if "vision" in src.directory.components:
+            raise SystemExit("source artifact already carries a vision component")
+
+    result = append_objects(
+        source_path,
+        out_path,
+        components={
+            "vision": {
                 "config": vision_config,
                 "target": "text",
                 "resources": vision_resources,
             }
-            bindings = dict(src.directory.bindings)
-            for name in planned:
-                bindings[name] = {"object": name}
-
-            # Uses: keep every source use; take the donor's vision uses, with the
-            # split qkv trio rewritten as one fused use per layer.
-            qkv_policy = next(
-                (
-                    u.get("activation_policy", "A16Only")
-                    for u in donor_uses
-                    if u.get("parameter", "").endswith("/attention/query")
+        },
+        bindings={name: {"object": name} for name in planned},
+        # The loader requires a Use record for every vision parameter under its
+        # current name (binder.use(name, name + "/input")). Generate them from the
+        # spec table rather than translating the donor's record-by-record.
+        uses=[
+            {
+                "parameter": spec.id,
+                "input": spec.id + "/input",
+                "activation_policy": "A16Only",
+            }
+            for spec in vision_specs
+        ],
+        provenance={
+            "vision_donor": f"{Path(donor_path).resolve()} (recipe qwen4_35b_a3b_a16)"
+        },
+        tensors=[
+            (TensorSpec(name, shape, fmt, layout), payloads[name])
+            for name, (shape, fmt, layout, _donor_obj) in planned.items()
+        ],
+        resources=[
+            (
+                ResourceSpec(
+                    resource_id,
+                    donor_objs[resource_id]["bytes"],
+                    donor_objs[resource_id]["encoding"],
                 ),
-                "A16Only",
+                resource_payloads[resource_id],
             )
-            uses = [dict(u) for u in src.directory.uses]
-            # The loader requires a Use record for every vision parameter under its
-            # current name (binder.use(name, name + "/input")). Generate them from the
-            # spec table rather than translating the donor's record-by-record.
-            for spec in build_specs():
-                uses.append(
-                    {
-                        "parameter": spec.id,
-                        "input": spec.id + "/input",
-                        "activation_policy": "A16Only",
-                    }
-                )
-            del qkv_policy
+            for resource_id in vision_resources.values()
+        ],
+        progress=_progress,
+    )
 
-            specs: list[TensorSpec | ResourceSpec] = []
-            steps: list[tuple[str, str]] = []  # (object id, "src" | "donor")
-            for obj in src.directory.objects:
-                if isinstance(obj, ResourceObject):
-                    specs.append(ResourceSpec(obj.id, obj.bytes, obj.encoding))
-                else:
-                    specs.append(TensorSpec(obj.id, tuple(obj.shape), obj.format, obj.layout))
-                steps.append((obj.id, "src"))
-            for name, (shape, fmt, layout, _donor_obj) in planned.items():
-                specs.append(TensorSpec(name, shape, fmt, layout))
-                steps.append((name, "donor"))
-            for resource_id, resource_bytes in (
-                (rid, donor_objs[rid]) for rid in vision_resources.values()
-            ):
-                specs.append(
-                    ResourceSpec(resource_id, resource_bytes["bytes"], resource_bytes["encoding"])
-                )
-                steps.append((resource_id, "donor"))
-
-            provenance = dict(src.directory.provenance)
-            provenance["vision_donor"] = f"{Path(donor_path).resolve()} (recipe qwen4_35b_a3b_a16)"
-
-            from concurrent.futures import ThreadPoolExecutor
-
-            written_from_donor = {name: None for name, kind in steps if kind == "donor"}
-            with ThreadPoolExecutor(max_workers=8) as pool, ArtifactWriter(
-                output,
-                specs,
-                components=components,
-                bindings=bindings,
-                uses=uses,
-                metadata=src.directory.metadata,
-                provenance=provenance,
-            ) as writer:
-                payloads = {
-                    name: (fused_bias.get(name) or donor.read_object(donor_obj))
-                    for name, (_s, _f, _l, donor_obj) in planned.items()
-                }
-                resource_payloads = {
-                    rid: donor.read_object(rid) for rid in vision_resources.values()
-                }
-                index = 0
-                for object_id, kind in steps:
-                    index += 1
-                    if kind == "src":
-                        writer.write_object(object_id, src.iter_object(object_id))
-                    elif object_id in payloads:
-                        writer.write_object(object_id, payloads.pop(object_id))
-                    else:
-                        writer.write_object(object_id, resource_payloads.pop(object_id))
-                    if index % 200 == 0:
-                        print(f"[{index}/{len(steps)}]", flush=True)
-
-            source_id = src.artifact_id.hex()
-            source_payload = src.payload_bytes
-
-    with Artifact(output) as written:
-        written_payload = written.payload_bytes
-        written_file_bytes = written.file_bytes
+    with Artifact(result.output) as written:
         vision_objects = [o for o in written.objects if o.id.startswith("vision/")]
         vision_resource_objects = [
             o for o in written.objects if o.id.startswith("resource/vision/")
@@ -254,30 +218,23 @@ def add(source_path: str | Path, donor_path: str | Path, out_path: str | Path) -
         "recipe_id": "qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2-v1",
         "source": {
             "path": str(Path(source_path).resolve()),
-            "artifact_id": source_id,
-            "payload_bytes": source_payload,
+            "artifact_id": result.source_id,
+            "payload_bytes": result.source_payload,
         },
         "vision_donor": {
             "path": str(Path(donor_path).resolve()),
             "recipe": "qwen4_35b_a3b_a16",
         },
-        "output": str(output.resolve()),
-        "payload_bytes": written_payload,
-        "file_bytes": written_file_bytes,
-        "payload_growth_bytes": written_payload - source_payload,
+        "output": str(result.output.resolve()),
+        "payload_bytes": result.output_payload,
+        "file_bytes": result.file_bytes,
+        "payload_growth_bytes": result.output_payload - result.source_payload,
         "vision_object_count": len(vision_objects),
         "vision_resource_count": len(vision_resource_objects),
         "elapsed_seconds": time.perf_counter() - started,
     }
-    Path(str(output) + ".conversion.json").write_text(
-        json.dumps(report, indent=2) + "\n", encoding="utf-8"
-    )
+    write_conversion_report(result.output, report)
     return report
-
-
-import re
-
-QKV_USE = re.compile(r"^vision/layers/(\d+)/attention/(?:query|key|value)$")
 
 
 def build_specs():

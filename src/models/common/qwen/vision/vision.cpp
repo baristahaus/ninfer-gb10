@@ -1,5 +1,6 @@
 #include "models/common/qwen/vision/vision.h"
 
+#include "core/checked_arithmetic.h"
 #include "core/device.h"
 #include "core/layout.h"
 #include "core/nvtx.h"
@@ -30,27 +31,9 @@ std::int32_t dimension(std::uint64_t n) {
     return static_cast<std::int32_t>(n);
 }
 
-std::size_t checked_mul(std::size_t a, std::size_t b, const char* label) {
-    if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
-        throw std::overflow_error(std::string("Vision ") + label + " overflows size_t");
-    }
-    return a * b;
-}
-
-std::size_t checked_add(std::size_t a, std::size_t b, const char* label) {
-    if (b > std::numeric_limits<std::size_t>::max() - a) {
-        throw std::overflow_error(std::string("Vision ") + label + " overflows size_t");
-    }
-    return a + b;
-}
-
-std::size_t align_up(std::size_t value, std::size_t alignment, const char* label) {
-    if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
-        throw std::invalid_argument(std::string("Vision ") + label +
-                                    " alignment must be a power of two");
-    }
-    return checked_add(value, alignment - 1, label) & ~(alignment - 1);
-}
+using core::vision::align_up;
+using core::vision::checked_add;
+using core::vision::checked_mul;
 
 constexpr std::size_t kWorkspaceAlignment = 256;
 

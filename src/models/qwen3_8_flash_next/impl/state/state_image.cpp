@@ -1,5 +1,6 @@
 #include <ninfer/models/qwen3_8_flash_next/state_image.h>
 
+#include "core/checked_arithmetic.h"
 #include "core/device.h"
 
 #include <limits>
@@ -12,19 +13,8 @@ namespace {
 
 constexpr std::size_t kStateImageAlignment = 256;
 
-std::size_t checked_mul(std::size_t left, std::size_t right, const char* label) {
-    if (right != 0 && left > std::numeric_limits<std::size_t>::max() / right) {
-        throw std::overflow_error(label);
-    }
-    return left * right;
-}
-
-std::size_t checked_add(std::size_t left, std::size_t right, const char* label) {
-    if (right > std::numeric_limits<std::size_t>::max() - left) {
-        throw std::overflow_error(label);
-    }
-    return left + right;
-}
+using core::checked_add;
+using core::checked_mul;
 
 std::uint32_t padded_dflash_capacity(std::uint32_t capacity) {
     if (capacity == 0) {

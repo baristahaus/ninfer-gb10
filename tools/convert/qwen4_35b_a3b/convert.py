@@ -35,12 +35,18 @@ import torch
 
 from tools.artifact.codecs.direct import encode_direct
 from tools.artifact.codecs.nf4 import divisor_word, nf4_rows
-from tools.artifact.codecs.nvfp4 import swizzle_nvfp4_scales
 from tools.artifact.codecs.row_split import encode_row_split
 from tools.artifact.layouts import encoded_size, row_paged_geometry
 from tools.artifact.reader import Artifact
 from tools.artifact.schema import ResourceSpec, plan_objects
 from tools.artifact.writer import ArtifactWriter, verify_continuations
+from tools.convert.artifact_rewrite import (
+    check_members,
+    expert_bank_payload as shared_expert_bank_payload,
+    input_divisors as shared_input_divisors,
+    read_tensor,
+    write_conversion_report,
+)
 from tools.convert.quantization.groupwise import pick_device, quantize_matrix
 from tools.convert.quantization.stored_scale import quantize_stored_scale
 from tools.convert.sources.safetensors import SafetensorsSource, TensorInfo
@@ -100,16 +106,6 @@ _RESOURCE_FALLBACK = "tokenizer-compat"
 
 # Rows staged per PLE write; a batch always covers whole 4 KiB pages.
 PLE_PAGES_PER_CHUNK = 4096
-
-
-def read_tensor(reader: SafetensorsSource, name: str) -> torch.Tensor:
-    return reader.read_flat(name).reshape(reader.describe(name).shape)
-
-
-def check_members(label: str, values: dict, expected: dict) -> None:
-    for key, value in expected.items():
-        if values.get(key) != value:
-            raise ValueError(f"{label}.{key}: expected {value!r}, got {values.get(key)!r}")
 
 
 def _expert_source(layer: int, expert: int, projection: str, field: str) -> str:
@@ -347,88 +343,19 @@ def ple_hash_controls(reader: SafetensorsSource) -> bytes:
     return b"".join(arrays)
 
 
-def _positive_reciprocal(value: torch.Tensor, name: str) -> torch.Tensor:
-    if value.dtype != torch.float32 or value.numel() != 1:
-        raise ValueError(f"{name}: expected one FP32 scale")
-    value = value.detach().reshape(()).cpu()
-    if not bool(torch.isfinite(value)) or not bool(value > 0):
-        raise ValueError(f"{name}: scale must be finite and positive")
-    result = value.reciprocal()
-    if not bool(torch.isfinite(result)) or not bool(result > 0):
-        raise ValueError(f"{name}: reciprocal scale is not finite and positive")
-    return result
-
-
-def _matching_pair(reader: SafetensorsSource, layer: int, expert: int, field: str) -> torch.Tensor:
-    gate = read_tensor(reader, _expert_source(layer, expert, "gate_proj", field))
-    up = read_tensor(reader, _expert_source(layer, expert, "up_proj", field))
-    gate = gate.detach().reshape(()).cpu()
-    up = up.detach().reshape(()).cpu()
-    if gate.dtype != up.dtype or not torch.equal(gate, up):
-        raise ValueError(f"layer {layer} expert {expert}: gate/up {field} words differ")
-    return gate
-
-
 def expert_bank_payload(reader: SafetensorsSource, layer: int, role: str) -> Iterator[bytes]:
     """Codes plane, swizzled scales plane, then the per-expert weight divisors."""
     n, k = _bank_geometry(role)
-    projections = _projections(role)
-
-    for expert in range(inventory.EXPERTS):
-        pieces = [
-            read_tensor(reader, _expert_source(layer, expert, projection, "weight"))
-            for projection in projections
-        ]
-        if any(piece.dtype != torch.uint8 for piece in pieces):
-            raise ValueError(f"layer {layer} expert {expert}: packed weight is not U8")
-        packed = (
-            pieces[0].contiguous()
-            if len(pieces) == 1
-            else torch.cat(pieces, dim=0)
-        )
-        if tuple(packed.shape) != (n, k // 2):
-            raise ValueError(f"layer {layer} expert {expert}: packed weight shape mismatch")
-        yield packed.numpy().tobytes()
-
-    for expert in range(inventory.EXPERTS):
-        pieces = [
-            read_tensor(reader, _expert_source(layer, expert, projection, "weight_scale"))
-            for projection in projections
-        ]
-        if any(piece.dtype != torch.float8_e4m3fn for piece in pieces):
-            raise ValueError(f"layer {layer} expert {expert}: weight scale is not E4M3FN")
-        scales = (
-            pieces[0].contiguous()
-            if len(pieces) == 1
-            else torch.cat(pieces, dim=0)
-        )
-        if tuple(scales.shape) != (n, k // 16):
-            raise ValueError(f"layer {layer} expert {expert}: weight scale shape mismatch")
-        yield swizzle_nvfp4_scales(scales.view(torch.uint8), (n, k)).numpy().tobytes()
-
-    divisors = torch.empty(inventory.EXPERTS, dtype=torch.float32)
-    for expert in range(inventory.EXPERTS):
-        if role == "gate_up":
-            name = _expert_source(layer, expert, "gate_proj", "weight_scale_2")
-            scale = _matching_pair(reader, layer, expert, "weight_scale_2")
-        else:
-            name = _expert_source(layer, expert, "down_proj", "weight_scale_2")
-            scale = read_tensor(reader, name)
-        divisors[expert] = _positive_reciprocal(scale, name)
-    yield encode_direct(divisors, inventory.FP32)
+    yield from shared_expert_bank_payload(
+        reader, layer, role, experts=inventory.EXPERTS, source_name=_expert_source,
+        projections=_projections(role), n=n, k=k,
+    )
 
 
 def input_divisors(reader: SafetensorsSource, layer: int, role: str) -> bytes:
-    projection = _projections(role)[0]
-    values = torch.empty(inventory.EXPERTS, dtype=torch.float32)
-    for expert in range(inventory.EXPERTS):
-        name = _expert_source(layer, expert, projection, "input_scale")
-        if role == "gate_up":
-            scale = _matching_pair(reader, layer, expert, "input_scale")
-        else:
-            scale = read_tensor(reader, name)
-        values[expert] = _positive_reciprocal(scale, name)
-    return encode_direct(values, inventory.FP32)
+    return shared_input_divisors(
+        reader, layer, role, experts=inventory.EXPERTS, source_name=_expert_source
+    )
 
 
 def ple_table_amax(reader: SafetensorsSource, device: torch.device) -> float:
@@ -707,8 +634,7 @@ def convert(
         "ple_materialization": "file-backed-read-only",
         "components": ["text"],
     }
-    report_path = Path(str(output) + ".conversion.json")
-    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report_path = write_conversion_report(output, report)
     print(f"complete: {file_bytes} bytes in {report['elapsed_seconds']:.1f}s", flush=True)
     return report_path
 

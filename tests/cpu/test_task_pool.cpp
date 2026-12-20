@@ -1,4 +1,5 @@
 #include "core/cpu/task_pool.h"
+#include "support/expect.h"
 
 #include <array>
 #include <atomic>
@@ -9,9 +10,7 @@
 namespace {
 using namespace ninfer;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 void admission() {
     std::vector<int> order;

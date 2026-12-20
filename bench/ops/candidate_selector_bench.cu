@@ -46,21 +46,22 @@ struct Options {
 Options parse_options(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
-        const auto next = [&](const char* label) -> const char* {
-            if (index + 1 >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[++index];
-        };
         if (!std::strcmp(argv[index], "--steps")) {
-            options.steps = measurement::integer(next("steps"), 0);
+            options.steps =
+                measurement::integer(bench::measurement::value(argc, argv, index, "steps"), 0);
         } else if (!std::strcmp(argv[index], "--batch")) {
-            options.batch_size = measurement::integer(next("batch"), 0);
+            options.batch_size =
+                measurement::integer(bench::measurement::value(argc, argv, index, "batch"), 0);
         } else if (!std::strcmp(argv[index], "--warmup")) {
-            options.warmup = measurement::integer(next("warmup"), 0);
+            options.warmup =
+                measurement::integer(bench::measurement::value(argc, argv, index, "warmup"), 0);
         } else if (!std::strcmp(argv[index], "--repeat")) {
-            options.repeat = measurement::integer(next("repeat"));
+            options.repeat =
+                measurement::integer(bench::measurement::value(argc, argv, index, "repeat"));
         } else if (!std::strcmp(argv[index], "--flush-mib")) {
             const auto mib = measurement::integer<std::size_t>(
-                next("flush MiB"), 1, std::numeric_limits<std::size_t>::max() >> 20);
+                bench::measurement::value(argc, argv, index, "flush MiB"), 1,
+                std::numeric_limits<std::size_t>::max() >> 20);
             options.flush_bytes = mib << 20;
         } else if (!std::strcmp(argv[index], "--help") || !std::strcmp(argv[index], "-h")) {
             std::printf("usage: %s [--steps 1..15] [--batch 1..8] [--warmup N] [--repeat N] "

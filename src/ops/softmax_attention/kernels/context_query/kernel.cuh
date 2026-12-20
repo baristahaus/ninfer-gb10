@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ops/softmax_attention/kernels/context_query/geometry.h"
 #include "ops/common/numeric/math.cuh"
 #include "ops/common/numeric/convert.cuh"
 #include "ops/common/cuda/pipeline.cuh"
@@ -14,12 +15,6 @@
 #include <type_traits>
 
 namespace ninfer::ops::detail {
-
-inline constexpr int kContextQueryHeadDim  = 128;
-inline constexpr int kContextQueryQHeads   = 32;
-inline constexpr int kContextQueryKVHeads  = 8;
-inline constexpr int kContextQueryGroup    = 4;
-inline constexpr int kContextQueryMaxSplit = 85;
 
 template <int QHeads = kContextQueryQHeads>
 __device__ __forceinline__ std::int64_t context_query_q_index(int q_head, int d, int token) {

@@ -3,6 +3,7 @@
 
 #include "serve/generation_service.h"
 #include "serve/translate.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -22,11 +23,7 @@ using Json = ninfer::serve::RequestJson;
 using namespace ninfer::serve;
 using ninfer::product::ServeOptions;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 Json base_request() {
     return Json{{"model", "claude-local"},

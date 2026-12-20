@@ -326,6 +326,15 @@ record was re-measured on 2026-12-13 and the earlier 129.8 GB/s figure was wrong
   expert pair (138.1 and 99.5 GB/s, the only class far below ceiling) and the 3.10 ms/token of
   non-weight `gdn_conv_control` time.
 
+**The combined lane on the GB10** (`--spec dflash2 --draft-tokens 7 --vision` on the
+`vision_dflash2` artifact, measured 2026-12-19 on the fleet's GB10s): sustained decode
+**199.8–205 tok/s** at drafter acceptance ~0.45 — the drafting gain over the 63–66.5 tok/s
+plain decode — with the image round-trips (red / blue / green / composite) correct while
+drafting is active. The 8-concurrent load validation holds: 128.5 tok/s aggregate at 8
+lanes against 104.1 at 4 on one box, all 8 admitted. The validation transcript:
+[designs/qwen4-vision-artifact-report.md](designs/qwen4-vision-artifact-report.md); the
+artifact provenance and checksums: [artifacts.md](artifacts.md).
+
 The Qwen3.8-125B page's platform figure (232–247 GB/s measured, 246 in the hardware record) is
 consistent with this re-measurement.
 

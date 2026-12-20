@@ -5,6 +5,7 @@
 // commit c2d9e4ba); the caller-stop case uses this Engine's FinishReason::StopString instead of
 // capy's stop-token-id membership test.
 #include "serve/reasoning_retry.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <vector>
@@ -18,11 +19,7 @@ using ninfer::serve::ReasoningGuardTokens;
 using ninfer::serve::ReasoningRetryInput;
 using ninfer::serve::ReasoningRetryTrigger;
 
-int check(bool condition, const char* message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << "\n";
-    return 1;
-}
+using ninfer::test::check;
 
 // 248069 is </think>, 198/271 are the surrounding newlines; the other ids are illustrative.
 ReasoningGuardTokens qwen_tokens() {

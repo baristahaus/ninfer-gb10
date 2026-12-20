@@ -1,4 +1,5 @@
 #include "evaluation.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -9,28 +10,23 @@
 
 namespace {
 
-int require(bool condition, const char* label) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << label << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 int check_partition(std::size_t tokens, std::uint32_t context, std::uint32_t stride) {
     const auto windows   = ninfer::perplexity::plan_windows(tokens, context, stride);
     int failures         = 0;
     std::size_t frontier = 1;
     for (const auto& window : windows) {
-        failures += require(window.input_begin < window.input_end, "window input is nonempty");
+        failures += check(window.input_begin < window.input_end, "window input is nonempty");
         failures +=
-            require(window.input_end - window.input_begin <= context, "window respects context");
-        failures += require(window.target_begin == frontier, "target ranges are contiguous");
-        failures +=
-            require(window.target_end <= window.input_end, "targets are inside input window");
-        failures += require(window.first_target == window.target_begin - window.input_begin,
-                            "local target matches global range");
+            check(window.input_end - window.input_begin <= context, "window respects context");
+        failures += check(window.target_begin == frontier, "target ranges are contiguous");
+        failures += check(window.target_end <= window.input_end, "targets are inside input window");
+        failures += check(window.first_target == window.target_begin - window.input_begin,
+                          "local target matches global range");
         frontier = window.target_end;
     }
-    failures += require(frontier == tokens, "targets cover every token after the first");
+    failures += check(frontier == tokens, "targets cover every token after the first");
     return failures;
 }
 
@@ -49,16 +45,16 @@ int main() {
         {.input_begin = 4, .input_end = 10, .target_begin = 8, .target_end = 10, .first_target = 4},
     }};
     const auto planned = ninfer::perplexity::plan_windows(10, 6, 2);
-    failures += require(planned.size() == expected.size(), "window count matches the protocol");
+    failures += check(planned.size() == expected.size(), "window count matches the protocol");
     for (std::size_t index = 0; index < std::min(planned.size(), expected.size()); ++index) {
         const auto& actual = planned[index];
         const auto& wanted = expected[index];
-        failures += require(actual.input_begin == wanted.input_begin &&
-                                actual.input_end == wanted.input_end &&
-                                actual.target_begin == wanted.target_begin &&
-                                actual.target_end == wanted.target_end &&
-                                actual.first_target == wanted.first_target,
-                            "window boundaries match the protocol");
+        failures += check(actual.input_begin == wanted.input_begin &&
+                              actual.input_end == wanted.input_end &&
+                              actual.target_begin == wanted.target_begin &&
+                              actual.target_end == wanted.target_end &&
+                              actual.first_target == wanted.first_target,
+                          "window boundaries match the protocol");
     }
 
     const std::vector<float> first{-1.0F, -2.0F};
@@ -68,10 +64,10 @@ int main() {
     a.add(first);
     b.add(second);
     a.add(b);
-    failures += require(a.scored_tokens == 3, "aggregate counts target tokens");
-    failures += require(std::abs(a.total_nll - 6.0) < 1e-12, "aggregate accumulates FP64 NLL");
-    failures += require(std::abs(a.mean_nll() - 2.0) < 1e-12, "aggregate computes mean NLL");
-    failures += require(std::abs(a.ppl() - std::exp(2.0)) < 1e-12, "aggregate computes perplexity");
+    failures += check(a.scored_tokens == 3, "aggregate counts target tokens");
+    failures += check(std::abs(a.total_nll - 6.0) < 1e-12, "aggregate accumulates FP64 NLL");
+    failures += check(std::abs(a.mean_nll() - 2.0) < 1e-12, "aggregate computes mean NLL");
+    failures += check(std::abs(a.ppl() - std::exp(2.0)) < 1e-12, "aggregate computes perplexity");
 
     std::cout << (failures == 0 ? "OK" : "FAIL") << " perplexity_evaluation\n";
     return failures == 0 ? 0 : 1;

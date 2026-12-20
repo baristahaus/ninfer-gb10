@@ -2,11 +2,15 @@
 
 #include "core/weight.h"
 #include "ninfer/ops/linear.h"
+#include "ops/linear/common/shape_table.h"
 #include "ops/linear/kernels/q5/q5_launch.h"
 
 #include <cstdint>
 
 namespace ninfer::ops::detail {
+
+using Q5LaunchSelector = Q5Launch (*)(std::int32_t);
+[[nodiscard]] std::span<const LinearShapeRow<Q5LaunchSelector>> q5_shape_rows();
 
 Q5Launch select_q5_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t);
 Q5Launch select_q5_launch(std::int32_t n, std::int32_t k, std::int32_t t, LinearPolicy policy);

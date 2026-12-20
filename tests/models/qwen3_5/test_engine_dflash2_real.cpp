@@ -2,6 +2,7 @@
 #include "speculative_page_boundary.h"
 #include "kv_cache_storage.h"
 #include "artifact/reader.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -24,9 +25,7 @@ bool artifact_is_moe(const char* artifact) {
     return reader.directory().component("text").config.contains("num_experts");
 }
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 ninfer::ProposalHead artifact_proposal_head(const char* artifact) {
     ninfer::artifact::Reader reader(artifact);

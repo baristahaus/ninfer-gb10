@@ -1,4 +1,5 @@
 #include "core/cpu/executor.h"
+#include "support/expect.h"
 
 #include <immintrin.h>
 #include <sched.h>
@@ -15,9 +16,7 @@
 namespace {
 using namespace ninfer;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 struct Environment {
     Environment() { std::fegetenv(&saved); }

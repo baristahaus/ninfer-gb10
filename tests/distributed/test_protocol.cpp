@@ -3,6 +3,7 @@
 #include "models/qwen4_exp/wire.h"
 #include "runtime/executor/protocol.h"
 #include "runtime/executor/input.h"
+#include "support/expect.h"
 
 #include <sys/socket.h>
 
@@ -16,16 +17,12 @@ namespace wire = distributed::wire;
 namespace q    = models::qwen4_exp;
 namespace ctx  = models::context;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class F>
 void rejects(F function) {
-    try {
-        function();
-    } catch (const std::exception&) { return; }
-    throw std::runtime_error("invalid protocol input was accepted");
+    ninfer::test::rejects<std::exception>(std::forward<F>(function),
+                                          "invalid protocol input was accepted");
 }
 
 q::WorkRow row() {

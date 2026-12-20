@@ -3,6 +3,7 @@
 #include "core/layout.h"
 #include "ops/common/host/operands.h"
 #include "ops/softmax_attention/dense/context/launch.h"
+#include "ops/softmax_attention/kernels/context_query/geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,9 +15,9 @@
 namespace ninfer::ops {
 namespace {
 
-constexpr std::int32_t kHeadDim = 128;
-constexpr std::int32_t kQHeads  = 32;
-constexpr std::int32_t kKVHeads = 8;
+constexpr std::int32_t kHeadDim = detail::kContextQueryHeadDim;
+constexpr std::int32_t kQHeads  = detail::kContextQueryQHeads;
+constexpr std::int32_t kKVHeads = detail::kContextQueryKVHeads;
 constexpr float kExpectedScale  = 0.08838834764831844055f;
 
 void require_profile(AttentionHeadGeometry geometry, const char* op) {

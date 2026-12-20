@@ -4,6 +4,7 @@
 // field rendered as 0.0 while the JSONL record had the real numbers.
 #include "serve/generation_service.h"
 #include "serve/openai_chat.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -14,11 +15,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-int check(bool condition, const char* message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << "\n";
-    return 1;
-}
+using ninfer::test::check;
 
 Json timings_for(const ninfer::RequestStats& stats, int prompt_tokens, int completion_tokens) {
     ninfer::serve::GenerationOutcome outcome;

@@ -4,6 +4,7 @@
 #include "core/arena.h"
 #include "core/tensor.h"
 #include "ninfer/ops/linear.h"
+#include "ops/linear/common/shape_table.h"
 
 #include <cuda_runtime.h>
 
@@ -12,6 +13,10 @@
 #include <string_view>
 
 namespace ninfer::ops::detail {
+
+struct Fp8LinearShape;
+
+[[nodiscard]] std::span<const LinearShapeRow<const Fp8LinearShape*>> fp8_shape_rows();
 
 [[nodiscard]] std::size_t
 fp8_linear_workspace_capacity_bytes(std::int32_t output_rows, std::int32_t input_rows,

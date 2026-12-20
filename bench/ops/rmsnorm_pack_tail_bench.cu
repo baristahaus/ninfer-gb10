@@ -2,6 +2,7 @@
 #include "ninfer/ops/rmsnorm_pack_tail.h"
 #include "core/buffer.h"
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -22,7 +23,7 @@ Options parse(int argc, char** argv) {
             std::exit(0);
         }
         if (i + 1 >= argc) throw std::invalid_argument("missing argument");
-        const int value = std::atoi(argv[++i]);
+        const int value = bench::measurement::integer(argv[++i], 0);
         if (flag == "--width")
             out.width = value;
         else if (flag == "--batch")

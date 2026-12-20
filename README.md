@@ -27,14 +27,16 @@ cd ninfer-gb10
 cmake --preset dgx-spark-release
 cmake --build build/dgx-spark-release -j
 
-# 3. Get an artifact (a ~30 GB .ninfer file; split artifacts ship as
-#    .ninfer + .part-0001 — keep both files together, on LOCAL disk,
-#    never on NFS: the loader blocks uninterruptibly on network storage)
-#    Converting your own weights: docs/weight-conversion.md
+# 3. Build an artifact — no artifacts are distributed; build them from the
+#    public HF sources with the tools here. The how-to, sources, recipes
+#    and expected checksums: docs/artifacts.md. A built artifact is a
+#    ~30 GB .ninfer file; split artifacts ship as .ninfer + .part-0001 —
+#    keep both files together, on LOCAL disk, never on NFS (the loader
+#    blocks uninterruptibly on network storage).
 
 # 4. Serve the base lane: text + images + DFlash2 speculative decoding
 build/dgx-spark-release/apps/ninfer-serve \
-  ~/ninfer-ckpt/qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2.ninfer \
+  qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2.ninfer \
   --host 0.0.0.0 --port 8000 --max-context 32768 --kv-dtype fp8 \
   --max-concurrency 4 --spec dflash2 --draft-tokens 7 --vision
 
@@ -115,15 +117,17 @@ the machine in your office does, and the engine's tuning work targets that box.
 
 ## The artifact lanes
 
-| Artifact | Carries | Serve with |
-|---|---|---|
-| `qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2` | text + vision + DFlash2 | `--spec dflash2 --draft-tokens 7 --vision` — **the base** |
-| `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2` | text + DFlash2 | `--spec dflash2 --draft-tokens 7` |
-| `qwen4_35b_a3b_q38fn_q4g64` | text + MTP (quality first) | `--spec mtp` |
-| `qwen4_35b_a3b_q38fn_nvfp4_fp8` | text + MTP (speed first) | `--spec mtp` |
+| Artifact | Carries | Serve with | How to build |
+|---|---|---|---|
+| `qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2` | text + vision + DFlash2 | `--spec dflash2 --draft-tokens 7 --vision` — **the base** | the full chain |
+| `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2` | text + DFlash2 | `--spec dflash2 --draft-tokens 7` | steps 1–4 |
+| `qwen4_35b_a3b_q38fn_nvfp4_fp8` | text + MTP (speed first) | `--spec mtp` | steps 1–2 |
+| `qwen4_35b_a3b_q38fn_q4g64` | text + MTP (quality first) | `--spec mtp` | `convert.py --moe gwi` (then optionally `dense_fp8.py --lane q4g64` → `q4g64_fp8`) |
 
 Scores: 92.0 (speed), 93.4 (quality), 92.3 ± 2.5 (GB10). Do not pass `--vision` to an
 artifact without the vision component — the load fails with a missing-component error.
+**No artifacts are distributed.** Sources, the step-by-step build chain, expected sizes
+and SHA-256: [docs/artifacts.md](docs/artifacts.md).
 
 ---
 
@@ -182,6 +186,7 @@ Everything inherited from upstream is documented in
 ## Documentation
 
 - [AGENTS.md](AGENTS.md) — the agent contract (read this first if you are an agent).
+- [docs/artifacts.md](docs/artifacts.md) — the artifact inventory: lanes, sizes, checksums, provenance.
 - [docs/serving.md](docs/serving.md) — every serving flag.
 - [docs/startup-configuration.md](docs/startup-configuration.md) — the startup settings.
 - [docs/operations.md](docs/operations.md) — the fleet operations.

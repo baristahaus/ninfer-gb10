@@ -2,6 +2,7 @@
 #include "core/io/read_queue.h"
 #include "core/buffer.h"
 #include "symbol_interpose.h"
+#include "support/expect.h"
 
 #include <liburing.h>
 
@@ -20,16 +21,11 @@ bool short_submit     = false;
 bool fail_submit      = false;
 bool fail_read        = false;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class E = std::invalid_argument, class F>
 void rejects(F fn) {
-    try {
-        fn();
-    } catch (const E&) { return; }
-    throw std::runtime_error("invalid I/O operation accepted");
+    ninfer::test::rejects<E>(std::forward<F>(fn), "invalid I/O operation accepted");
 }
 
 std::byte pattern(std::size_t file, std::size_t offset) {

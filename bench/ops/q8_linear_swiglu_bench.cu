@@ -60,24 +60,23 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++i >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[i];
-        };
         if (arg == "--t-sweep") {
-            options.t_sweep = bench::measurement::integers(next("--t-sweep value"));
+            options.t_sweep = bench::measurement::integers(
+                bench::measurement::value(argc, argv, i, "--t-sweep value"));
         } else if (arg == "--problem") {
-            options.problem = next("--problem value");
+            options.problem = bench::measurement::value(argc, argv, i, "--problem value");
         } else if (arg == "--warmup") {
-            options.warmup = bench::measurement::integer(next("--warmup value"), 0);
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, i, "--warmup value"), 0);
         } else if (arg == "--repeat") {
-            options.repeat = bench::measurement::integer(next("--repeat value"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, i, "--repeat value"));
         } else if (arg == "--csv-out") {
-            options.csv_out = next("--csv-out path");
+            options.csv_out = bench::measurement::value(argc, argv, i, "--csv-out path");
         } else if (arg == "--profile") {
             options.profile = true;
         } else if (arg == "--execution") {
-            const auto mode = next("--execution value");
+            const auto mode = bench::measurement::value(argc, argv, i, "--execution value");
             if (mode != "eager" && mode != "graph")
                 throw std::invalid_argument("execution must be eager or graph");
             options.graph = mode == "graph";

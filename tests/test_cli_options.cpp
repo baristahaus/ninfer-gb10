@@ -1,6 +1,7 @@
 #include "product/config/options.h"
 #include "product/config/schema.h"
 #include "product/logging/configuration.h"
+#include "support/expect.h"
 
 #include <cctype>
 #include <chrono>
@@ -30,9 +31,7 @@ ninfer::product::ServeOptions serve(std::vector<std::string> arguments) {
     return ninfer::product::parse_serve_options(static_cast<int>(argv.size()), argv.data());
 }
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class Function>
 std::string rejection(Function&& function) {

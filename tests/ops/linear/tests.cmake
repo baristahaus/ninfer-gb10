@@ -59,3 +59,20 @@ ninfer_add_op_test(ninfer_linear_exl3_dense_a16_test
 ninfer_add_op_test(ninfer_linear_mxfp8_a16_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_mxfp8_a16.cpp"
   LIBRARIES ninfer_linear_test_support)
+
+add_executable(ninfer_linear_selector_exhaustiveness_test
+  "${CMAKE_CURRENT_LIST_DIR}/test_selector_exhaustiveness.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/runner.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_bf16.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_q4.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_q5.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_q6.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_q8.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_fp8.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_nvfp4.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/projection/cases_bank.cpp")
+ninfer_test_includes(ninfer_linear_selector_exhaustiveness_test)
+ninfer_op_oracle_options(ninfer_linear_selector_exhaustiveness_test)
+target_link_libraries(ninfer_linear_selector_exhaustiveness_test PRIVATE ninfer_linear_test_support ninfer_op_test_support)
+add_test(NAME ninfer_linear_selector_exhaustiveness_test COMMAND ninfer_linear_selector_exhaustiveness_test)
+set_tests_properties(ninfer_linear_selector_exhaustiveness_test PROPERTIES SKIP_RETURN_CODE 77 LABELS "ops")

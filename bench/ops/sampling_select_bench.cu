@@ -61,26 +61,13 @@ void usage(const char* argv0) {
 }
 
 int parse_int(std::string_view value, const char* name) {
-    try {
-        std::size_t parsed = 0;
-        const int out      = std::stoi(std::string(value), &parsed);
-        if (parsed != value.size()) { throw std::invalid_argument("trailing"); }
-        return out;
-    } catch (const std::exception&) {
-        throw std::invalid_argument(std::string(name) + " expects an integer");
-    }
+    return measurement::named_integer(value, name);
 }
 
 Options parse_args(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
-        auto need_value = [&](const char* name) -> std::string_view {
-            if (i + 1 >= argc) {
-                throw std::invalid_argument(std::string(name) + " needs a value");
-            }
-            return argv[++i];
-        };
         if (arg == "--sample") {
             options.sample = true;
         } else if (arg == "--mtp") {
@@ -90,7 +77,7 @@ Options parse_args(int argc, char** argv) {
         } else if (arg == "--matrix") {
             options.matrix = true;
         } else if (arg == "--mode") {
-            const std::string_view mode = need_value("--mode");
+            const std::string_view mode = measurement::named_value(argc, argv, i, "--mode");
             if (mode == "greedy") {
                 options.mode = Mode::Greedy;
             } else if (mode == "stochastic") {
@@ -99,37 +86,47 @@ Options parse_args(int argc, char** argv) {
                 throw std::invalid_argument("--mode must be greedy or stochastic");
             }
         } else if (arg == "--batch") {
-            options.batch = parse_int(need_value("--batch"), "--batch");
+            options.batch =
+                parse_int(measurement::named_value(argc, argv, i, "--batch"), "--batch");
         } else if (arg == "--mtp-k") {
-            options.mtp_k = parse_int(need_value("--mtp-k"), "--mtp-k");
+            options.mtp_k =
+                parse_int(measurement::named_value(argc, argv, i, "--mtp-k"), "--mtp-k");
         } else if (arg == "--extent") {
-            options.extent     = parse_int(need_value("--extent"), "--extent");
+            options.extent =
+                parse_int(measurement::named_value(argc, argv, i, "--extent"), "--extent");
             options.extent_set = true;
         } else if (arg == "--drafts") {
-            options.drafts = parse_int(need_value("--drafts"), "--drafts");
+            options.drafts =
+                parse_int(measurement::named_value(argc, argv, i, "--drafts"), "--drafts");
         } else if (arg == "--general") {
             options.force_general = true;
         } else if (arg == "--mixed") {
             options.mixed = true;
         } else if (arg == "--reject-at") {
-            options.reject_at = parse_int(need_value("--reject-at"), "--reject-at");
+            options.reject_at =
+                parse_int(measurement::named_value(argc, argv, i, "--reject-at"), "--reject-at");
         } else if (arg == "--warmup") {
-            options.timing.warmup = parse_int(need_value("--warmup"), "--warmup");
+            options.timing.warmup =
+                parse_int(measurement::named_value(argc, argv, i, "--warmup"), "--warmup");
         } else if (arg == "--repeat") {
-            options.timing.repeat = parse_int(need_value("--repeat"), "--repeat");
+            options.timing.repeat =
+                parse_int(measurement::named_value(argc, argv, i, "--repeat"), "--repeat");
 
         } else if (arg == "--top-k") {
-            options.top_k = parse_int(need_value("--top-k"), "--top-k");
+            options.top_k =
+                parse_int(measurement::named_value(argc, argv, i, "--top-k"), "--top-k");
         } else if (arg == "--mask") {
             options.mask = true;
         } else if (arg == "--row-extents") {
-            options.row_extents = measurement::integers(need_value("--row-extents"), 0);
+            options.row_extents =
+                measurement::integers(measurement::named_value(argc, argv, i, "--row-extents"), 0);
         } else if (arg == "--no-counts") {
             options.counts_active = false;
         } else if (arg == "-h" || arg == "--help") {
             usage(argc > 0 ? argv[0] : "ninfer_sampling_select_bench");
             std::exit(0);
-        } else if (!measurement::parse(options.timing, arg, need_value("option"))) {
+        } else if (!measurement::parse(options.timing, arg,
+                                       measurement::named_value(argc, argv, i, "option"))) {
             throw std::invalid_argument("unknown argument: " + std::string(arg));
         }
     }

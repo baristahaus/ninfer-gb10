@@ -6,6 +6,7 @@
 #include "serve/openai_responses.h"
 #include "serve/translate.h"
 #include "serve_tool_stream_fixture.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -21,11 +22,7 @@ namespace {
 using Json = ninfer::serve::RequestJson;
 using namespace ninfer::serve;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 RequestLimits limits() {
     RequestLimits value;

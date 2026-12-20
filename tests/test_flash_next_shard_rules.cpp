@@ -5,6 +5,7 @@
 #include "artifact/binder.h"
 #include "artifact/shard.h"
 #include "models/qwen3_8_flash_next_125b_a6b/impl/shard_rules.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -20,11 +21,7 @@ using ninfer::models::flash_next_125b_a6b::shard_parameter;
 using ninfer::models::flash_next_125b_a6b::shard_transform;
 using ninfer::models::flash_next_125b_a6b::total_extent;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 bool splits_at(const ShardAxis axis, const std::int64_t extent, const int width) {
     try {

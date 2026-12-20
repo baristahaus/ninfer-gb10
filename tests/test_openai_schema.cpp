@@ -3,6 +3,7 @@
 #include "serve/openai_chat.h"
 #include "serve/openai_common.h"
 #include "serve/translate.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -20,11 +21,7 @@ using Json = ninfer::serve::RequestJson;
 using namespace ninfer::serve;
 using ninfer::product::ServeOptions;
 
-int check(bool condition, const std::string& label) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << label << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 template <typename Function>
 ApiError api_error(Function&& function) {

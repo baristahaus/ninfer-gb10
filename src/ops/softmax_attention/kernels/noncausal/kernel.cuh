@@ -2,6 +2,7 @@
 
 #include "core/tensor.h"
 #include "core/device.h"
+#include "ops/softmax_attention/kernels/noncausal/geometry.h"
 #include "ops/common/numeric/math.cuh"
 #include "ops/common/numeric/convert.cuh"
 #include "ops/common/cuda/pipeline.cuh"
@@ -14,9 +15,6 @@
 #include <cstdint>
 
 namespace ninfer::ops::detail {
-
-inline constexpr int kNoncausalAttentionHeadDim = 72;
-inline constexpr int kNoncausalAttentionHeads   = 16;
 
 struct alignas(16) NoncausalAttentionTile {
     std::int32_t q0;
@@ -74,7 +72,7 @@ noncausal_stage_q(__nv_bfloat16* dst, const __nv_bfloat16* q, int q0, int end, i
     for (int chunk = tid; chunk < Br * VecsPerRow; chunk += Threads) {
         const int row       = chunk / VecsPerRow;
         const int d         = (chunk % VecsPerRow) * 8;
-        const bool in_range = q0 + row < end && d < kNoncausalAttentionHeadDim;
+        const bool in_range = q0 + row < end && d < noncausal::kHeadDim;
         __nv_bfloat16* smem = &dst[row * PaddedD + noncausal_shared_column<PaddedD>(row, d)];
         const __nv_bfloat16* global = noncausal_ptr(
             q, stride_d, stride_h, stride_t, in_range ? d : 0, head, in_range ? q0 + row : q0);
@@ -90,7 +88,7 @@ noncausal_stage_kv(__nv_bfloat16* dst, const __nv_bfloat16* src, int key0, int e
     for (int chunk = tid; chunk < Bc * VecsPerRow; chunk += Threads) {
         const int row       = chunk / VecsPerRow;
         const int d         = (chunk % VecsPerRow) * 8;
-        const bool in_range = key0 + row < end && d < kNoncausalAttentionHeadDim;
+        const bool in_range = key0 + row < end && d < noncausal::kHeadDim;
         __nv_bfloat16* smem = &dst[row * PaddedD + noncausal_shared_column<PaddedD>(row, d)];
         const __nv_bfloat16* global =
             noncausal_ptr(src, stride_d, stride_h, stride_t, in_range ? d : 0, head,
@@ -109,7 +107,7 @@ __launch_bounds__(Br * 2, MinBlocks) __global__ void noncausal_flash_kernel(
     std::int64_t v_stride_d, std::int64_t v_stride_h, std::int64_t v_stride_t) {
     static_assert(Br == 16 || Br == 32 || Br == 64 || Br == 128);
     static_assert(Bc == 16 || Bc == 32 || Bc == 64);
-    constexpr int D             = kNoncausalAttentionHeadDim;
+    constexpr int D             = noncausal::kHeadDim;
     constexpr int Dp            = PaddedD;
     constexpr int Threads       = Br * 2;
     constexpr int QKNt          = Bc / 8;
@@ -363,13 +361,13 @@ __launch_bounds__(Br * 2, MinBlocks) __global__ void noncausal_flash_kernel(
         const int query1 = query0 + 8;
         if (query0 < tile.end) {
             const std::int64_t offset =
-                (static_cast<std::int64_t>(query0) * kNoncausalAttentionHeads + head) * D + d0;
+                (static_cast<std::int64_t>(query0) * noncausal::kHeads + head) * D + d0;
             common::store_vec(&out[offset],
                               common::pack_bf16x2(acc[n][0] * inv_l0, acc[n][1] * inv_l0));
         }
         if (query1 < tile.end) {
             const std::int64_t offset =
-                (static_cast<std::int64_t>(query1) * kNoncausalAttentionHeads + head) * D + d0;
+                (static_cast<std::int64_t>(query1) * noncausal::kHeads + head) * D + d0;
             common::store_vec(&out[offset],
                               common::pack_bf16x2(acc[n][2] * inv_l1, acc[n][3] * inv_l1));
         }
@@ -386,8 +384,8 @@ void launch_flash(const Tensor& q, const Tensor& k, const Tensor& v,
                   std::int32_t query_tiles, Tensor& out, cudaStream_t stream) {
     constexpr int kThreads   = Br * 2;
     constexpr int kSmemBytes = (Br + 2 * Bc) * PaddedD * static_cast<int>(sizeof(__nv_bfloat16));
-    const dim3 grid(static_cast<unsigned>(query_tiles),
-                    static_cast<unsigned>(kNoncausalAttentionHeads), 1u);
+    const dim3 grid(static_cast<unsigned>(query_tiles), static_cast<unsigned>(noncausal::kHeads),
+                    1u);
     noncausal_flash_kernel<Br, Bc, PaddedD, MinBlocks><<<grid, kThreads, kSmemBytes, stream>>>(
         static_cast<const __nv_bfloat16*>(q.data), static_cast<const __nv_bfloat16*>(k.data),
         static_cast<const __nv_bfloat16*>(v.data), tiles, q.ne[2], uniform_segment_length,

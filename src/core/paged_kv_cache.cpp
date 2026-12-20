@@ -17,7 +17,7 @@ Device PagedKVBatchLayerView::device() const {
     return location;
 }
 
-namespace {
+namespace paged_kv_detail {
 
 std::int32_t checked_i32(std::uint32_t value, const char* label) {
     if (value == 0 ||
@@ -53,6 +53,12 @@ void validate_geometry(const KVPageGeometry& geometry) {
     }
 }
 
+} // namespace paged_kv_detail
+
+namespace {
+using paged_kv_detail::checked_i32;
+using paged_kv_detail::checked_table_bytes;
+using paged_kv_detail::validate_geometry;
 } // namespace
 
 PagedKVBatchLayerView single_row_paged_kv_batch_view(const PagedKVLayerView& cache) {

@@ -6,6 +6,7 @@
 #include "models/qwen3_5/execution/text.h"
 #include "models/qwen3_5/load.h"
 #include "ninfer/ops/embedding.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -25,9 +26,7 @@ namespace ctx                     = models::context;
 using Native                      = test::qwen3_5::NativeRankFixture;
 constexpr std::uint32_t kCapacity = 128, kBatch = 2, kDrafts = 3;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class T>
 std::vector<T> read(const Tensor& tensor) {

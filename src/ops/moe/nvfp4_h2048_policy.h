@@ -20,12 +20,13 @@
 //   tokens >= 3584     128-column gate/up tiles
 #include "ops/moe/kernels/cuda/block_scaled/h2048_i512_e256_k8/launch.h"
 #include "ops/moe/kernels/cuda/routing/launch.h"
+#include "ops/moe/router_thresholds.h"
 
 namespace ninfer::ops::detail::moe_nvfp4_h2048 {
 
 namespace kernel = ninfer::ops::detail::moe_cuda;
 
-inline constexpr int kGroupedRouterFirst = 47;
+inline constexpr int kGroupedRouterFirst = moe_router::kGroupedRouterFirst;
 
 inline void select_block_scaled(kernel::block_scaled::h2048_i512_e256_k8::Plan& plan, int tokens) {
     const int columns = tokens <= 16 ? 8 : tokens <= 128 ? 32 : 64;

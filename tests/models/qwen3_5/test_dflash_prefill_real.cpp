@@ -5,6 +5,7 @@
 #include "models/qwen3_5/execution/text.h"
 #include "models/qwen3_5/program/resources.h"
 #include "models/qwen3_5/program/planning/startup.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -36,9 +37,7 @@ using namespace ninfer;
 namespace qwen      = models::qwen3_5;
 namespace execution = qwen::execution;
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 void append_bytes(std::vector<std::byte>& bytes, const Tensor& tensor) {
     const auto offset = bytes.size();

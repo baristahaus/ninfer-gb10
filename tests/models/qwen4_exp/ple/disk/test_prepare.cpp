@@ -5,6 +5,7 @@
 #include "core/decode_graph.h"
 #include "core/transfer.h"
 #include "symbol_interpose.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <atomic>
@@ -17,16 +18,12 @@ using namespace ninfer;
 using namespace ninfer::models::qwen4_exp::ple;
 bool fail_event_record = false;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class F>
 void rejects(F fn) {
-    try {
-        fn();
-    } catch (const std::logic_error&) { return; }
-    throw std::runtime_error("invalid PLE lifecycle operation accepted");
+    ninfer::test::rejects<std::logic_error>(std::forward<F>(fn),
+                                            "invalid PLE lifecycle operation accepted");
 }
 
 template <class F>

@@ -4,6 +4,7 @@
 // capped one is marked truncated, and the flag cannot be enabled without the JSONL log.
 #include "product/config/options.h"
 #include "serve/request_log.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -17,11 +18,7 @@ namespace {
 using namespace ninfer::serve;
 using Json = nlohmann::json;
 
-int check(bool condition, const char* message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << "\n";
-    return 1;
-}
+using ninfer::test::check;
 
 ninfer::product::ServeOptions parse(std::vector<std::string> arguments) {
     std::vector<char*> argv;

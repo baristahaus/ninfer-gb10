@@ -1,4 +1,5 @@
 #include "artifact/reader.h"
+#include "support/expect.h"
 #include <ninfer/models/qwen3_8_flash_next/frontend.h>
 #include <ninfer/models/qwen3_8_flash_next/frontend_resources.h>
 
@@ -24,9 +25,7 @@ std::string channel_text(const flash::PublishedOutput& output, ninfer::OutputCha
     return text;
 }
 
-void require(bool ok, const char* what) {
-    if (!ok) { throw std::runtime_error(what); }
-}
+using ninfer::test::require;
 
 flash::PreparedPrompt user_prompt(const flash::Frontend& frontend, bool thinking,
                                   std::vector<std::string> tools = {}) {

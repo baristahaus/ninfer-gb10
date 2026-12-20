@@ -70,8 +70,8 @@ std::size_t capacity(const RoutedSwiGLUProfile& profile, const SwiGLUProfile* sh
     return detail::interval_capacity(
         first, last, shape.allocation_boundaries, shape.slice_tokens(subset), [&](int tokens) {
             WorkspaceLayoutBuilder layout;
-            (void)allocate(layout, shape.select(profile.ffn, tokens, shared_intermediate), tokens,
-                           subset, shared_intermediate,
+            (void)allocate(layout, shape.select(profile.ffn, tokens, shared_intermediate, subset),
+                           tokens, subset, shared_intermediate,
                            profile.ffn.gate_up_type == QType::Q8_G32_FP16);
             return layout.peak_bytes(1);
         });
@@ -121,7 +121,7 @@ void execute(const Tensor& x, const RoutedSwiGLUProfile& profile, const CudaSwiG
             term = ScaledSwiGLUTerm{shared->weights, shared->coefficients.slice(0, offset, count)};
         }
         auto scope         = workspace.scope();
-        const auto plan    = shape.select(profile.ffn, count, shared_intermediate);
+        const auto plan    = shape.select(profile.ffn, count, shared_intermediate, subset.kind);
         const auto buffers = allocate(workspace, plan, count, subset.kind, shared_intermediate,
                                       profile.ffn.gate_up_type == QType::Q8_G32_FP16);
 #if NINFER_TARGET_SPARK

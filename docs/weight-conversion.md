@@ -163,9 +163,16 @@ tiktoken whole-word shortcut; the engine accepts both and uses the converted mer
 The converter reads the PLE row width and embedding from the checkpoint, so the 35B instance
 uses 128-wide NF4 shards rather than the 125B instance's 160-wide shards.
 
-The artifact is a faithful Qwen4-35B-A3B container. The current execution leaves are the Flash
-Next 125B instance: the 35B HyperConnection (2048/256) and QSA (16 query heads) geometries are
-not yet ported, so the engine refuses that artifact at `hc_mix` until the port lands.
+The artifact is a faithful Qwen4-35B-A3B container carrying `components: [text, vision, mtp]`
+(recipe id `qwen4_35b_a3b_a16`). It serves as the vision-tower donor for the q38fn lane chain.
+
+**The served 35B artifacts are built by a different chain** — the q38fn converter
+(`tools/convert/qwen4_35b_a3b/`): `convert.py` (NVFP4 experts, BF16 dense projections) →
+`dense_fp8.py` (dense FP8 re-encode) → `dflash2_add.py` (the DFlash2 draft) → `add_vision.py`
+(the vision tower from this a16-lineage donor). Step-by-step commands, the sources, and the
+expected sizes/checksums: [artifacts.md](artifacts.md). The 35B HyperConnection (2048/256)
+and QSA (16 query heads) geometries are ported — the engine serves the 35B on the GB10 and
+the RTX 5090.
 
 ### Conversion resources
 

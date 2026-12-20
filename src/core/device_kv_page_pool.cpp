@@ -20,38 +20,9 @@ namespace ninfer {
 namespace {
 
 
-std::int32_t checked_i32(std::uint32_t value, const char* label) {
-    if (value == 0 ||
-        value > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
-        throw std::invalid_argument(std::string(label) + " must fit positive int32");
-    }
-    return static_cast<std::int32_t>(value);
-}
-
-std::size_t checked_table_bytes(const KVExecutionTableSpec& spec) {
-    const std::size_t logical =
-        checked_i32(spec.logical_page_capacity, "Paged KV logical page capacity");
-    if (spec.table_rows <= 0) {
-        throw std::invalid_argument("Paged KV table row count must be positive");
-    }
-    const std::size_t rows = static_cast<std::size_t>(spec.table_rows);
-    if (logical > std::numeric_limits<std::size_t>::max() / rows / sizeof(std::int32_t)) {
-        throw std::overflow_error("Paged KV execution table size overflow");
-    }
-    return logical * rows * sizeof(std::int32_t);
-}
-
-void validate_geometry(const KVPageGeometry& geometry) {
-    if (geometry.page_tokens != static_cast<std::uint32_t>(kPagedKVPageSize)) {
-        throw std::invalid_argument("Paged KV device geometry requires 64-token pages");
-    }
-    if (geometry.planes.empty()) { throw std::invalid_argument("Paged KV geometry has no planes"); }
-    for (const KVPlaneGeometry& plane : geometry.planes) {
-        if (plane.leading_extent <= 0 || plane.head_extent <= 0) {
-            throw std::invalid_argument("Paged KV plane extents must be positive");
-        }
-    }
-}
+using paged_kv_detail::checked_i32;
+using paged_kv_detail::checked_table_bytes;
+using paged_kv_detail::validate_geometry;
 
 void increment_generation(std::uint32_t& generation) noexcept {
     ++generation;

@@ -1,14 +1,13 @@
 #include "core/arena.h"
 #include "core/buffer.h"
 #include "core/cpu/executor.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <stdexcept>
 
 namespace {
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 } // namespace
 
 int main() {

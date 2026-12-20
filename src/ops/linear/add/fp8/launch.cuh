@@ -14,10 +14,6 @@ struct Fp8ResidualAddEpilogue : LinearResidualAddEpilogue {
 };
 
 template <class Instance>
-
-template <class Instance>
-
-template <class Instance>
 void launch_fp8_add_sliced_k_mma(const Tensor& x, const Weight& w, Tensor& out,
                                  cudaStream_t stream) {
     auto* data = static_cast<__nv_bfloat16*>(out.data);

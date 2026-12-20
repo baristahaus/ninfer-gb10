@@ -12,6 +12,7 @@
 #include "core/device.h"
 #include "ninfer/ops/allreduce.h"
 #include "ninfer/ops/peer_mailbox.h"
+#include "support/expect.h"
 
 #include <cuda_runtime.h>
 
@@ -30,11 +31,7 @@ using ninfer::Device;
 using ninfer::ExecutionContext;
 using ninfer::ops::PeerMailbox;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 int device_count() {
     int count = 0;

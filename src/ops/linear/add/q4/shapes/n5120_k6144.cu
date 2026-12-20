@@ -32,8 +32,6 @@ void launch_sliced(const Tensor& x, const Weight& w, Tensor& residual, cudaStrea
 }
 
 template <class Schedule>
-
-template <class Schedule>
 void launch_mma(const Tensor& x, const Weight& w, Tensor& out, cudaStream_t stream) {
     auto* data        = static_cast<__nv_bfloat16*>(out.data);
     const auto stride = static_cast<std::int64_t>(out.nb[1] / sizeof(__nv_bfloat16));

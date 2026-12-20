@@ -1,6 +1,7 @@
 #include "core/buffer.h"
 #include "core/decode_graph.h"
 #include "core/expert_cache.h"
+#include "support/expect.h"
 
 #include <cuda_runtime.h>
 
@@ -19,9 +20,7 @@ void expert_cache_cuda_errors(const ExpertBankSource&, const DeviceContext&);
 namespace {
 using namespace ninfer;
 
-void require(bool value, const char* message) {
-    if (!value) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 void check(cudaError_t status) {
     if (status != cudaSuccess) { throw std::runtime_error(cudaGetErrorString(status)); }

@@ -1,5 +1,6 @@
 #include "options.h"
 #include "report.h"
+#include "support/expect.h"
 
 #include <cmath>
 #include <filesystem>
@@ -12,9 +13,7 @@ namespace {
 using namespace ninfer;
 using Json = nlohmann::json;
 
-void expect(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::expect;
 
 void near(double actual, double expected, const char* message) {
     expect(std::abs(actual - expected) < 1e-8, message);

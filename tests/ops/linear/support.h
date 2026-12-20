@@ -35,6 +35,7 @@ public:
     using Run = std::function<int(std::span<const std::size_t>, std::span<const Case>)>;
     void add(std::vector<Case> cases, Run run);
     void add(Case test, std::function<int()> run);
+    [[nodiscard]] std::vector<Case> cases() const;
     int main(int argc, char** argv) const;
 
 private:

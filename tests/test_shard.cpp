@@ -2,6 +2,7 @@
 // split into, and the rejections that keep the ranks' geometries equal.
 
 #include "artifact/shard.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -19,11 +20,7 @@ using ninfer::artifact::ShardPlacement;
 using ninfer::artifact::ShardRange;
 using ninfer::artifact::split_evenly;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 bool throws_invalid(const ShardAxis axis, const std::int64_t extent, const int width) {
     try {

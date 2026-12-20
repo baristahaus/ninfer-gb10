@@ -5,6 +5,7 @@
 #include "models/qwen3_5/load.h"
 #include "models/qwen3_5/execution/profile.h"
 #include "native_fixture.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -30,9 +31,7 @@ constexpr std::uint32_t kChunk         = 128;
 constexpr std::uint32_t kPromptTokens  = 384;
 constexpr std::uint32_t kPauseFrontier = 256;
 
-void require(bool condition, std::string_view message) {
-    if (!condition) { throw std::runtime_error(std::string(message)); }
-}
+using ninfer::test::require;
 
 bool transferred(const q35::ContextProgress& progress, runtime::ContextTransferDirection direction,
                  std::optional<runtime::ContextResourceClass> resource = std::nullopt) {

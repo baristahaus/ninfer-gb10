@@ -3,6 +3,7 @@
 #include <memory>
 #include "core/buffer.h"
 #include "ninfer/ops/moe.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -19,17 +20,11 @@ namespace {
 using namespace ninfer;
 constexpr int H = 2048, I = 512, E = 256, K = 8;
 
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class F>
 void rejects(F&& f) {
-    bool rejected = false;
-    try {
-        f();
-    } catch (const std::invalid_argument&) { rejected = true; }
-    check(rejected, "invalid CPU Op input was accepted");
+    ninfer::test::rejects(std::forward<F>(f), "invalid CPU Op input was accepted");
 }
 
 double half(std::uint16_t word) {
@@ -351,29 +346,29 @@ void qualify(Fixture& f, CpuExecutor& executor, int tokens, int active, ops::Exp
     MemoryArena arena(scratch.span().subspan(0, capacity));
     ops::routed_swiglu(x, f.profile, weights, routes, subset, out, arena,
                        executor.execution_view());
-    check(arena.used() == 0 && arena.peak_used() <= capacity, "workspace cursor escaped call");
+    require(arena.used() == 0 && arena.peak_used() <= capacity, "workspace cursor escaped call");
     double worst_rms = 0, worst_point = 0;
     for (int t = 0; t < tokens; ++t) {
         double errors = 0, budgets = 0, max_error = 0, max_budget = 0;
         for (int h = 0; h < H; ++h) {
             const auto index   = t * H + h;
             const double error = std::abs(output[index + 1] - expected.result[index]);
-            check(std::isfinite(error), "nonfinite CPU SwiGLU result/error");
+            require(std::isfinite(error), "nonfinite CPU SwiGLU result/error");
             errors += error * error;
             budgets += expected.budget[index] * expected.budget[index];
             max_error  = std::max(max_error, error);
             max_budget = std::max(max_budget, expected.budget[index]);
         }
-        check(errors <= budgets && max_error <= max_budget, "RoutedSwiGLUF32Budget exceeded");
+        require(errors <= budgets && max_error <= max_budget, "RoutedSwiGLUF32Budget exceeded");
         worst_rms   = std::max(worst_rms, std::sqrt(errors / budgets));
         worst_point = std::max(worst_point, max_error / max_budget);
     }
-    check(output.front() == -123.5F && output.back() == -123.5F, "output guard overwritten");
-    check(std::all_of(bytes(scratch).begin() + capacity, bytes(scratch).end(),
-                      [](auto b) { return b == std::byte{0x6d}; }),
-          "workspace guard overwritten");
-    check(input == before_input && ids == before_ids && coefficients == before_coefficients,
-          "CPU Op modified an input");
+    require(output.front() == -123.5F && output.back() == -123.5F, "output guard overwritten");
+    require(std::all_of(bytes(scratch).begin() + capacity, bytes(scratch).end(),
+                        [](auto b) { return b == std::byte{0x6d}; }),
+            "workspace guard overwritten");
+    require(input == before_input && ids == before_ids && coefficients == before_coefficients,
+            "CPU Op modified an input");
     if (capacity) {
         MemoryArena short_arena(scratch.span().subspan(0, capacity - 1));
         rejects([&] {
@@ -521,11 +516,11 @@ void validation(Fixture& f, CpuExecutor& executor) {
         ops::routed_swiglu(x, f.profile, weights, routes, subset, out, arena, view);
     };
     call();
-    check(arena.used() == 256 && arena.peak_used() == 256 + capacity,
-          "nonzero workspace cursor was not scoped");
-    check(std::all_of(static_cast<float*>(out.data), static_cast<float*>(out.data) + H,
-                      [](float value) { return value == 0; }),
-          "zero input did not yield zero output");
+    require(arena.used() == 256 && arena.peak_used() == 256 + capacity,
+            "nonzero workspace cursor was not scoped");
+    require(std::all_of(static_cast<float*>(out.data), static_cast<float*>(out.data) + H,
+                        [](float value) { return value == 0; }),
+            "zero input did not yield zero output");
     weights.down.layout.format = QType::Q4_G64_FP16;
     rejects([&] { call(); });
     weights = f.weights();
@@ -569,14 +564,14 @@ void validation(Fixture& f, CpuExecutor& executor) {
     const auto before = arena.used();
     (void)arena.alloc_bytes(1, 1);
     rejects([&] { call(); });
-    check(arena.used() == before + 1, "rejected call changed the workspace cursor");
+    require(arena.used() == before + 1, "rejected call changed the workspace cursor");
 
     // Empty contributions need no banks; None also needs no routes and no aligned scratch cursor.
     weights = {};
     MemoryArena no_scratch(storage.span().subspan(0, 1));
     (void)no_scratch.alloc_bytes(1, 1);
     ops::routed_swiglu(x, f.profile, {}, {}, {ExpertSubsetKind::None, {}}, out, no_scratch, view);
-    check(no_scratch.used() == 1, "None rewound its caller's cursor");
+    require(no_scratch.used() == 1, "None rewound its caller's cursor");
     arena.reset();
     call({ExpertSubsetKind::MaskOnes, mask_view});
     std::fill(mask.begin(), mask.end(), 1);
@@ -647,8 +642,8 @@ int main(int argc, char** argv) {
                 qualify(fixture, executor(c.workers), c.tokens, c.active, c.subset, c.overlap,
                         c.input);
             }
-            check(weight_fingerprint(fixture) == initial_weights,
-                  "CPU Op modified immutable weights");
+            require(weight_fingerprint(fixture) == initial_weights,
+                    "CPU Op modified immutable weights");
             return 0;
         });
         enum class Recipe { Contract, CodeSweep, Corners, Tiny, Coherent };

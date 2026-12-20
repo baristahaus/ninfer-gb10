@@ -75,8 +75,10 @@ std::size_t topk_softmax_swiglu_moe_workspace_capacity_bytes(const MoeProfile& p
     return detail::interval_capacity(
         first, last, shape.allocation_boundaries, shape.slice_tokens(subset), [&](int tokens) {
             WorkspaceLayoutBuilder layout;
-            (void)allocate(layout, shape.select(tokens, profile.shared.intermediate, subset),
-                           tokens, profile, subset);
+            (void)allocate(
+                layout,
+                shape.select(profile.routed.ffn, tokens, profile.shared.intermediate, subset),
+                tokens, profile, subset);
             return layout.peak_bytes(1);
         });
 }
@@ -105,7 +107,7 @@ void topk_softmax_swiglu_moe(const Tensor& x, const MoeProfile& profile, const M
     for (std::int64_t start = 0; start < tokens; start += slice) {
         const int offset   = static_cast<int>(start);
         const int count    = std::min(tokens - offset, slice);
-        const auto plan    = shape.select(count, profile.shared.intermediate, subset.kind);
+        const auto plan    = shape.select(p.ffn, count, profile.shared.intermediate, subset.kind);
         const auto input   = x.slice(1, offset, count);
         auto output        = destination.slice(1, offset, count);
         auto scope         = workspace.scope();

@@ -1,5 +1,6 @@
 #include "tool_decoder_test_support.h"
 #include "models/common/qwen/frontend/tool_call_parser.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -20,12 +21,7 @@ using tool_decoder_test::completed;
 using Json   = nlohmann::json;
 namespace fi = ninfer::models::qwen::frontend;
 
-int fail(const std::string& message) {
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
-
-int check(bool condition, const std::string& message) { return condition ? 0 : fail(message); }
+using ninfer::test::check;
 
 std::string tool_definition(const std::string& tool_name, Json properties,
                             Json required = Json::array()) {

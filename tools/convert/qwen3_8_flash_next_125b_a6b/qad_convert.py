@@ -11,7 +11,6 @@ proposal head follow the vendor recipe unchanged.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -29,28 +28,18 @@ from tools.artifact.codecs.nvfp4 import (
     swizzle_nvfp4_scales,
 )
 from tools.artifact.codecs.mxfp8 import encode_mxfp8
-from tools.artifact.codecs.row_split import encode_row_split
+from tools.convert.artifact_rewrite import (
+    check_members,
+    encode_tensor_payload,
+    positive_reciprocal,
+    read_tensor,
+    validate_source_signatures,
+    write_conversion_report,
+)
 from tools.convert.sources.safetensors import SafetensorsSource, TensorInfo
-from tools.convert.quantization.groupwise import pick_device, quantize_matrix
+from tools.convert.quantization.groupwise import pick_device
 from . import convert as vendor
 from . import draft_head, descriptor, qad_inventory as inventory, vision
-
-
-def read_tensor(reader, name):
-    return reader.read_flat(name).reshape(reader.describe(name).shape)
-
-
-def encode_tensor_payload(value, spec, device):
-    if spec.layout == inventory.CONTIGUOUS:
-        return encode_direct(value.float() if spec.format == inventory.FP32 else value, spec.format)
-    quantized = quantize_matrix(value, spec.format, device=device)
-    return encode_row_split(quantized.codes, quantized.scales, spec.format, spec.shape)
-
-
-def check_members(label, values, expected):
-    for key, value in expected.items():
-        if values.get(key) != value:
-            raise ValueError(f"{label}.{key}: expected {value!r}, got {values.get(key)!r}")
 
 
 OUTPUT_BASENAME = inventory.OUTPUT_BASENAME
@@ -242,37 +231,9 @@ def _validate_config(model_dir: Path) -> dict[str, object]:
 def _validate_source(
     reader: SafetensorsSource,
 ) -> tuple[dict[str, TensorInfo], dict[str, int]]:
-    expected = _expected_source_signatures()
-    actual_names = frozenset(reader.weight_map)
-    expected_names = frozenset(expected)
-    unexpected = actual_names - expected_names - _QAD_PLE_METADATA
-    missing = expected_names - actual_names
-    if unexpected or missing:
-        detail = sorted(unexpected)[0] if unexpected else sorted(missing)[0]
-        kind = "unexpected" if unexpected else "missing"
-        raise ValueError(f"checkpoint tensor allocation is not closed: {kind} {detail}")
-    metadata = {name: reader.describe(name) for name in expected_names}
-    counts: Counter[str] = Counter()
-    for name, signature in expected.items():
-        item = metadata[name]
-        if (item.shape, item.dtype) != signature:
-            raise ValueError(
-                f"{name}: source signature {(item.shape, item.dtype)} != {signature}"
-            )
-        counts[item.dtype] += 1
-    return metadata, dict(sorted(counts.items()))
-
-
-def _positive_reciprocal(value: torch.Tensor, name: str) -> torch.Tensor:
-    if value.dtype != torch.float32 or value.numel() != 1:
-        raise ValueError(f"{name}: expected one FP32 scale")
-    value = value.detach().reshape(()).cpu()
-    if not bool(torch.isfinite(value)) or not bool(value > 0):
-        raise ValueError(f"{name}: scale must be finite and positive")
-    result = value.reciprocal()
-    if not bool(torch.isfinite(result)) or not bool(result > 0):
-        raise ValueError(f"{name}: reciprocal scale is not finite and positive")
-    return result
+    return validate_source_signatures(
+        reader, _expected_source_signatures(), ignored=_QAD_PLE_METADATA
+    )
 
 
 def _mtp_weight_divisors(reader: SafetensorsSource, role: str) -> Iterator[bytes]:
@@ -280,12 +241,12 @@ def _mtp_weight_divisors(reader: SafetensorsSource, role: str) -> Iterator[bytes
         divisors = torch.empty(_MTP_EXPERTS, dtype=torch.float32)
         for expert in range(_MTP_EXPERTS):
             name = _mtp_expert_source(role, expert, "gate_proj", "weight_scale_2")
-            divisors[expert] = _positive_reciprocal(read_tensor(reader, name), name)
+            divisors[expert] = positive_reciprocal(read_tensor(reader, name), name)
     else:
         divisors = torch.empty(_MTP_EXPERTS, dtype=torch.float32)
         for expert in range(_MTP_EXPERTS):
             name = _mtp_expert_source(role, expert, "down_proj", "weight_scale_2")
-            divisors[expert] = _positive_reciprocal(read_tensor(reader, name), name)
+            divisors[expert] = positive_reciprocal(read_tensor(reader, name), name)
     yield encode_direct(divisors, inventory.FP32)
 
 
@@ -469,8 +430,7 @@ def convert(
         "ple_materialization": "file-backed-read-only",
         "proposal_shortlist": "frequency-rank-plus-lm-head-norm-rank",
     }
-    report_path = Path(str(output) + ".conversion.json")
-    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report_path = write_conversion_report(output, report)
     print(f"complete: {report['file_bytes']} bytes in {elapsed:.1f}s", flush=True)
     return report_path
 

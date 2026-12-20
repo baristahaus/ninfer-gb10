@@ -3,6 +3,7 @@
 #include "core/buffer.h"
 #include "core/decode_graph.h"
 #include "core/transfer.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <chrono>
@@ -13,16 +14,12 @@ namespace {
 using namespace ninfer;
 using namespace ninfer::models::qwen4_exp::ple;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class F>
 void rejects(F fn) {
-    try {
-        fn();
-    } catch (const std::logic_error&) { return; }
-    throw std::runtime_error("invalid upload operation accepted");
+    ninfer::test::rejects<std::logic_error>(std::forward<F>(fn),
+                                            "invalid upload operation accepted");
 }
 
 template <class F>

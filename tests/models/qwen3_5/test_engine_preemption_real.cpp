@@ -1,5 +1,6 @@
 #include "models/qwen3_5/host_tier_guard.h"
 #include "ninfer/engine.h"
+#include "support/expect.h"
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -35,9 +36,7 @@ enum class CancelStage {
     Replay,
 };
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 std::string_view setting(const char* name, std::string_view fallback) {
     const char* value = std::getenv(name);

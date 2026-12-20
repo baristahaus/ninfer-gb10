@@ -1,6 +1,7 @@
 #include "models/common/context/recovery.h"
 #include "models/common/context/release_inventory.h"
 #include "runtime/contract/resources.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <random>
@@ -9,9 +10,7 @@ namespace {
 namespace context = ninfer::models::context;
 using Handle      = context::CheckpointHandle;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 struct Record {
     std::vector<std::uint32_t> tokens;

@@ -30,11 +30,6 @@ enum class ParsePurpose {
     bad_request(std::move(message), "messages", "invalid_tool_history");
 }
 
-const Json& require_object(const Json& body) {
-    if (!body.is_object()) { bad_request("request body must be a JSON object"); }
-    return body;
-}
-
 std::string require_string(const Json& object, const char* key, const char* param,
                            const char* description) {
     if (!object.contains(key) || !object.at(key).is_string()) {
@@ -79,17 +74,6 @@ CacheBoundary explicit_cache_boundary(CacheBoundary::Ttl ttl) {
     return CacheBoundary{.kind     = ninfer::PromptCacheMarkerKind::SharedStablePrefix,
                          .evidence = ninfer::SharedCandidateEvidence::ExplicitBoundary,
                          .ttl      = ttl};
-}
-
-std::string require_tool_name(const Json& object, const char* param) {
-    if (!object.contains("name") || !object.at("name").is_string()) {
-        bad_request("tool name must be a string", param);
-    }
-    std::string name = object.at("name").get<std::string>();
-    if (!valid_tool_name(name, kMaxToolNameLength)) {
-        bad_request("tool name must match [A-Za-z0-9_-]{1,128}", param);
-    }
-    return name;
 }
 
 ninfer::product::media_acquire::Source parse_image_source(const Json& block) {
@@ -245,7 +229,7 @@ std::vector<ContentPart> parse_tool_result_content(const Json& block) {
 ToolCall parse_tool_use(const Json& block) {
     ToolCall call;
     call.id   = require_tool_history_id(block, "id", "tool_use block");
-    call.name = require_tool_name(block, "messages");
+    call.name = require_tool_name(block, "messages", "tool name", kMaxToolNameLength);
     if (!block.contains("input") || !block.at("input").is_object()) {
         bad_request("tool_use blocks must contain an input object", "messages");
     }
@@ -671,7 +655,7 @@ ToolSelection parse_tool_choice(const Json& body) {
         result.kind = ToolSelectionKind::Any;
     } else if (type == "tool") {
         result.kind = ToolSelectionKind::Named;
-        result.name = require_tool_name(choice, "tool_choice");
+        result.name = require_tool_name(choice, "tool_choice", "tool name", kMaxToolNameLength);
     } else {
         bad_request("unsupported tool_choice type: " + type, "tool_choice");
     }
@@ -719,15 +703,14 @@ std::vector<ParsedTool> parse_tool_definitions(const Json& body) {
         }
 
         if (parsed.source == ToolSource::UserDefined) {
-            parsed.definition.name = require_tool_name(item, "tools");
+            parsed.definition.name =
+                require_tool_name(item, "tools", "tool name", kMaxToolNameLength);
             if (!names.insert(parsed.definition.name).second) {
                 bad_request("duplicate tool name: " + parsed.definition.name, "tools");
             }
-            if (item.contains("description") && !item.at("description").is_null()) {
-                if (!item.at("description").is_string()) {
-                    bad_request("tool description must be a string", "tools");
-                }
-                parsed.definition.description = item.at("description").get<std::string>();
+            if (auto description = optional_string_member(item, "description", "tools",
+                                                          "tool description must be a string")) {
+                parsed.definition.description = std::move(*description);
             }
             if (!item.contains("input_schema") || !item.at("input_schema").is_object()) {
                 bad_request("tool input_schema must be a JSON object", "tools");
@@ -746,22 +729,13 @@ std::vector<ParsedTool> parse_tool_definitions(const Json& body) {
             parsed.definition.name = item.at("name").get<std::string>();
         }
 
-        if (item.contains("strict") && !item.at("strict").is_null()) {
-            if (!item.at("strict").is_boolean()) {
-                bad_request("tool strict must be a boolean", "tools");
-            }
-            parsed.definition.strict = item.at("strict").get<bool>();
+        parsed.definition.strict = optional_strict_flag(item, "tool", "tools");
+        if (const auto defer_loading = optional_bool_member(
+                item, "defer_loading", "tools", "tool defer_loading must be a boolean")) {
+            parsed.defer_loading = *defer_loading;
         }
-        if (item.contains("defer_loading") && !item.at("defer_loading").is_null()) {
-            if (!item.at("defer_loading").is_boolean()) {
-                bad_request("tool defer_loading must be a boolean", "tools");
-            }
-            parsed.defer_loading = item.at("defer_loading").get<bool>();
-        }
-        if (item.contains("eager_input_streaming") && !item.at("eager_input_streaming").is_null() &&
-            !item.at("eager_input_streaming").is_boolean()) {
-            bad_request("tool eager_input_streaming must be a boolean", "tools");
-        }
+        (void)optional_bool_member(item, "eager_input_streaming", "tools",
+                                   "tool eager_input_streaming must be a boolean");
         if (item.contains("allowed_callers") && !item.at("allowed_callers").is_null()) {
             if (!item.at("allowed_callers").is_array()) {
                 bad_request("tool allowed_callers must be an array", "tools");
@@ -893,12 +867,10 @@ void parse_effort(const Json& body, GenerationRequest& request, ParsePurpose pur
         parse_json_output_format(config["format"], request, "output_config.format",
                                  JsonFormatProtocol::Anthropic);
     }
-    if (!config.contains("effort") || config.at("effort").is_null()) { return; }
-    if (!config.at("effort").is_string()) {
-        bad_request("output_config.effort must be a string", "output_config.effort");
-    }
-    const std::string value = config.at("effort").get<std::string>();
-    const auto effort       = parse_requested_reasoning_effort(value);
+    const auto value = optional_string_member(config, "effort", "output_config.effort",
+                                              "output_config.effort must be a string");
+    if (!value) { return; }
+    const auto effort = parse_requested_reasoning_effort(*value);
     if (!effort) {
         bad_request("output_config.effort is not a recognized effort value",
                     "output_config.effort");
@@ -933,14 +905,6 @@ void parse_generation_fields(const Json& body, GenerationRequest& request) {
     if (request.sampling.top_k && (*request.sampling.top_k < 0 || *request.sampling.top_k > 20)) {
         bad_request("top_k must be in [0,20]", "top_k");
     }
-}
-
-std::string parse_model(const Json& body) {
-    if (!body.contains("model") || !body.at("model").is_string() ||
-        body.at("model").get<std::string>().empty()) {
-        bad_request("missing required field: model", "model");
-    }
-    return body.at("model").get<std::string>();
 }
 
 void apply_anthropic_prompt_cache_policy(const Json& body, GenerationRequest& request) {
@@ -1023,11 +987,10 @@ void parse_common_prompt(const Json& body, GenerationRequest& request, ParsePurp
             bad_request("chat_template_kwargs must be an object", "chat_template_kwargs");
         request.chat_template_kwargs_json = body.at("chat_template_kwargs").dump();
     }
-    if (body.contains("preserve_thinking") && !body.at("preserve_thinking").is_null()) {
-        if (!body.at("preserve_thinking").is_boolean()) {
-            bad_request("preserve_thinking must be a boolean", "preserve_thinking");
-        }
-        request.preserve_thinking = body.at("preserve_thinking").get<bool>();
+    if (const auto preserve_thinking =
+            optional_bool_member(body, "preserve_thinking", "preserve_thinking",
+                                 "preserve_thinking must be a boolean")) {
+        request.preserve_thinking = *preserve_thinking;
     }
 }
 
@@ -1035,9 +998,9 @@ void parse_common_prompt(const Json& body, GenerationRequest& request, ParsePurp
 
 AnthropicMessagesRequest parse_anthropic_messages_request(const Json& body,
                                                           const RequestLimits& limits) {
-    require_object(body);
+    require_object(body, "request body must be a JSON object");
     AnthropicMessagesRequest result;
-    result.model                           = parse_model(body);
+    result.model                           = require_model(body);
     result.generation.tool_name_max_length = kMaxToolNameLength;
     result.stream                          = optional_bool(body, "stream", false);
 
@@ -1072,9 +1035,9 @@ AnthropicMessagesRequest parse_anthropic_messages_request(const Json& body,
 }
 
 AnthropicCountTokensRequest parse_anthropic_count_tokens_request(const Json& body) {
-    require_object(body);
+    require_object(body, "request body must be a JSON object");
     AnthropicCountTokensRequest result;
-    result.model                           = parse_model(body);
+    result.model                           = require_model(body);
     result.generation.tool_name_max_length = kMaxToolNameLength;
     parse_common_prompt(body, result.generation, ParsePurpose::CountTokens,
                         std::numeric_limits<int>::max());

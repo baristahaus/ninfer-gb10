@@ -15,16 +15,8 @@ namespace {
 
 using Json = RequestJson;
 
-void require_object(const Json& value, const char* message, const char* param = nullptr) {
-    if (!value.is_object()) { bad_request(message, param == nullptr ? "" : param); }
-}
-
 std::optional<bool> get_optional_bool(const Json& object, const char* key) {
-    if (!object.contains(key) || object.at(key).is_null()) { return std::nullopt; }
-    if (!object.at(key).is_boolean()) {
-        bad_request(std::string(key) + " must be a boolean or null", key);
-    }
-    return object.at(key).get<bool>();
+    return optional_bool_member(object, key, key, std::string(key) + " must be a boolean or null");
 }
 
 std::optional<double> get_number(const Json& object, const char* key) {
@@ -48,17 +40,6 @@ ChatRole parse_message_role(const std::string& role) {
     if (role == "assistant") { return ChatRole::Assistant; }
     if (role == "tool") { return ChatRole::Tool; }
     bad_request("unsupported role: " + role, "messages", "unsupported_role");
-}
-
-std::string require_function_name(const Json& object, const char* param) {
-    if (!object.contains("name") || !object.at("name").is_string()) {
-        bad_request("function name must be a string", param);
-    }
-    std::string name = object.at("name").get<std::string>();
-    if (!valid_tool_name(name, 64)) {
-        bad_request("function name must match [A-Za-z0-9_-]{1,64}", param);
-    }
-    return name;
 }
 
 void validate_standard_output_controls(const Json& body) {
@@ -106,15 +87,12 @@ void validate_standard_output_controls(const Json& body) {
             }
         }
     }
-    if (body.contains("logprobs") && !body.at("logprobs").is_null()) {
-        if (!body.at("logprobs").is_boolean()) {
-            bad_request("logprobs must be a boolean", "logprobs");
-        }
-        if (body.at("logprobs").get<bool>()) {
-            bad_request("logprobs=true requires per-token log probabilities in the response, which "
-                        "NInfer does not provide",
-                        "logprobs", "logprobs_not_supported");
-        }
+    if (const auto logprobs =
+            optional_bool_member(body, "logprobs", "logprobs", "logprobs must be a boolean");
+        logprobs && *logprobs) {
+        bad_request("logprobs=true requires per-token log probabilities in the response, which "
+                    "NInfer does not provide",
+                    "logprobs", "logprobs_not_supported");
     }
     if (const std::optional<int> top_logprobs = optional_int(body, "top_logprobs")) {
         if (*top_logprobs != 0) {
@@ -172,14 +150,12 @@ void validate_standard_output_controls(const Json& body) {
         }
     }
 
-    if (body.contains("store") && !body.at("store").is_null()) {
-        if (!body.at("store").is_boolean()) { bad_request("store must be a boolean", "store"); }
-        if (body.at("store").get<bool>()) {
-            bad_request(
-                "store=true requires a retrievable stored Chat Completion, which NInfer does not "
-                "provide",
-                "store", "store_not_supported");
-        }
+    if (const auto store = optional_bool_member(body, "store", "store", "store must be a boolean");
+        store && *store) {
+        bad_request(
+            "store=true requires a retrievable stored Chat Completion, which NInfer does not "
+            "provide",
+            "store", "store_not_supported");
     }
 }
 
@@ -232,14 +208,12 @@ ninfer::product::media_acquire::Source parse_media_url(const Json& part, const c
             bad_request(std::string(field) + " must contain a string url", "messages");
         }
         url = value.at("url").get<std::string>();
-        if (image && value.contains("detail") && !value.at("detail").is_null()) {
-            if (!value.at("detail").is_string()) {
-                bad_request("image_url.detail must be a string", "messages");
-            }
-            const std::string detail = value.at("detail").get<std::string>();
-            if (detail != "auto") {
+        if (image) {
+            if (const auto detail = optional_string_member(value, "detail", "messages",
+                                                           "image_url.detail must be a string");
+                detail && *detail != "auto") {
                 bad_request(
-                    "image_url.detail='" + detail +
+                    "image_url.detail='" + *detail +
                         "' requests an explicit preprocessing profile that NInfer's fixed Vision "
                         "frontend cannot apply; use 'auto'",
                     "messages", "image_detail_not_supported");
@@ -347,9 +321,10 @@ std::vector<ToolCall> parse_assistant_tool_calls(const Json& message, std::size_
         if (!function.contains("arguments") || !function.at("arguments").is_string()) {
             bad_request("function tool_calls must contain string arguments", "messages");
         }
-        calls.push_back(ToolCall{.id             = value.at("id").get<std::string>(),
-                                 .name           = require_function_name(function, "messages"),
-                                 .arguments_json = function.at("arguments").get<std::string>()});
+        calls.push_back(
+            ToolCall{.id             = value.at("id").get<std::string>(),
+                     .name           = require_tool_name(function, "messages", "function name", 64),
+                     .arguments_json = function.at("arguments").get<std::string>()});
     }
     return calls;
 }
@@ -369,7 +344,7 @@ std::optional<ToolCall> parse_legacy_assistant_function_call(const Json& message
         bad_request("assistant function_call must contain string arguments", "messages");
     }
     return ToolCall{.id             = {},
-                    .name           = require_function_name(call, "messages"),
+                    .name           = require_tool_name(call, "messages", "function name", 64),
                     .arguments_json = call.at("arguments").get<std::string>()};
 }
 
@@ -397,13 +372,13 @@ std::optional<std::string> parse_assistant_reasoning(const Json& message, std::s
 }
 
 void validate_message_name(const Json& item, ChatRole role) {
-    if (!item.contains("name") || item.at("name").is_null()) { return; }
-    if (!item.at("name").is_string()) { bad_request("message name must be a string", "messages"); }
-    const std::string& name = item.at("name").get_ref<const std::string&>();
+    const auto name =
+        optional_string_member(item, "name", "messages", "message name must be a string");
+    if (!name) { return; }
     // Some OpenAI-compatible clients mirror the function name onto role=tool messages. Accept
     // that non-standard field as an ignored compatibility hint; it never reaches the Engine or
     // prompt renderer.
-    if (!name.empty() && role != ChatRole::Tool) {
+    if (!name->empty() && role != ChatRole::Tool) {
         bad_request("a non-empty message name changes participant identity, which NInfer's chat "
                     "template cannot represent",
                     "messages", "message_name_not_supported");
@@ -417,22 +392,19 @@ void validate_non_assistant_fields(const Json& item, ChatRole role) {
     }
     if (role == ChatRole::Assistant) { return; }
     for (const char* key : {"reasoning", "reasoning_content"}) {
-        if (!item.contains(key) || item.at(key).is_null()) { continue; }
-        if (!item.at(key).is_string()) {
-            bad_request(std::string(key) + " must be a string", "messages");
-        }
-        if (!item.at(key).get<std::string>().empty()) {
+        const auto value =
+            optional_string_member(item, key, "messages", std::string(key) + " must be a string");
+        if (!value) { continue; }
+        if (!value->empty()) {
             bad_request(std::string(key) + " is only valid on assistant messages", "messages");
         }
     }
 }
 
 void validate_non_tool_call_id(const Json& item) {
-    if (!item.contains("tool_call_id") || item.at("tool_call_id").is_null()) { return; }
-    if (!item.at("tool_call_id").is_string()) {
-        bad_request("tool_call_id must be a string", "messages");
-    }
-    if (!item.at("tool_call_id").get<std::string>().empty()) {
+    const auto tool_call_id =
+        optional_string_member(item, "tool_call_id", "messages", "tool_call_id must be a string");
+    if (tool_call_id && !tool_call_id->empty()) {
         bad_request("a non-empty tool_call_id is only valid on tool messages", "messages");
     }
 }
@@ -484,15 +456,11 @@ ChatTurn parse_assistant_message(const Json& item, std::size_t index) {
     if (item.contains("content") && !item.at("content").is_null()) {
         parse_content_parts(item.at("content"), turn, index);
     }
-    if (item.contains("refusal") && !item.at("refusal").is_null()) {
-        if (!item.at("refusal").is_string()) {
-            bad_request("assistant refusal must be a string", "messages");
-        }
-        std::string refusal = item.at("refusal").get<std::string>();
-        if (!refusal.empty()) {
-            turn.content.push_back(ContentPart{
-                .kind = ContentKind::Text, .text = std::move(refusal), .type_raw = "refusal"});
-        }
+    if (auto refusal = optional_string_member(item, "refusal", "messages",
+                                              "assistant refusal must be a string");
+        refusal && !refusal->empty()) {
+        turn.content.push_back(ContentPart{
+            .kind = ContentKind::Text, .text = std::move(*refusal), .type_raw = "refusal"});
     }
     if (reasoning) { turn.reasoning_content = *reasoning; }
     return turn;
@@ -527,7 +495,7 @@ ChatTurn parse_message(const Json& item, std::size_t index) {
     const ChatRole role         = legacy_function ? ChatRole::Tool : parse_message_role(role_name);
 
     validate_message_name(item, role);
-    if (legacy_function) { (void)require_function_name(item, "messages"); }
+    if (legacy_function) { (void)require_tool_name(item, "messages", "function name", 64); }
     validate_non_assistant_fields(item, role);
 
     if (role == ChatRole::Tool) { return parse_tool_message(item, index, legacy_function); }
@@ -570,27 +538,13 @@ void parse_tools(const Json& body, GenerationRequest& output) {
         const Json& function = item.at("function");
         ToolDefinition tool;
         tool.schema_param = "tools/" + std::to_string(output.tools.size()) + "/function/parameters";
-        tool.name         = require_function_name(function, "tools");
-        if (function.contains("description") && !function.at("description").is_null()) {
-            if (!function.at("description").is_string()) {
-                bad_request("function description must be a string", "tools");
-            }
-            tool.description = function.at("description").get<std::string>();
+        tool.name         = require_tool_name(function, "tools", "function name", 64);
+        if (auto description = optional_string_member(function, "description", "tools",
+                                                      "function description must be a string")) {
+            tool.description = std::move(*description);
         }
-        if (!function.contains("parameters") || function.at("parameters").is_null()) {
-            tool.input_schema_json =
-                Json{{"type", "object"}, {"properties", Json::object()}}.dump();
-        } else if (!function.at("parameters").is_object()) {
-            bad_request("function parameters must be a JSON object", "tools");
-        } else {
-            tool.input_schema_json = function.at("parameters").dump();
-        }
-        if (function.contains("strict") && !function.at("strict").is_null()) {
-            if (!function.at("strict").is_boolean()) {
-                bad_request("function strict must be a boolean", "tools");
-            }
-            tool.strict = function.at("strict").get<bool>();
-        }
+        tool.input_schema_json = tool_parameters(function).dump();
+        tool.strict            = optional_strict_flag(function, "function", "tools");
         output.tools.push_back(std::move(tool));
     }
 }
@@ -622,7 +576,7 @@ void apply_allowed_tools(const Json& config, GenerationRequest& output) {
                 "custom tool output",
                 "tool_choice", "tool_type_not_supported");
         }
-        const std::string name = require_function_name(item, "tool_choice");
+        const std::string name = require_tool_name(item, "tool_choice", "function name", 64);
         const bool declared =
             std::any_of(output.tools.begin(), output.tools.end(),
                         [&](const ToolDefinition& tool) { return tool.name == name; });
@@ -642,17 +596,13 @@ void parse_tool_choice(const Json& body, GenerationRequest& output) {
     if (!body.contains("tool_choice") || body.at("tool_choice").is_null()) { return; }
     const Json& choice = body.at("tool_choice");
     if (choice.is_string()) {
-        const std::string value = choice.get<std::string>();
-        if (value == "auto") {
-            output.tool_choice.mode = ToolChoiceMode::Auto;
-        } else if (value == "none") {
-            output.tool_choice.mode = ToolChoiceMode::None;
-        } else if (value == "required") {
-            output.tool_choice.mode = ToolChoiceMode::Required;
-        } else {
+        const std::optional<ToolChoiceMode> mode =
+            openai_tool_choice_mode(choice.get<std::string>());
+        if (!mode) {
             bad_request("tool_choice must be 'auto', 'none', 'required', or a function choice",
                         "tool_choice");
         }
+        output.tool_choice.mode = *mode;
     } else if (choice.is_object()) {
         if (!choice.contains("type") || !choice.at("type").is_string()) {
             bad_request("tool_choice objects must contain a string type", "tool_choice");
@@ -665,8 +615,9 @@ void parse_tool_choice(const Json& body, GenerationRequest& output) {
             if (!choice.contains("function") || !choice.at("function").is_object()) {
                 bad_request("function tool_choice must contain a function object", "tool_choice");
             }
-            const std::string name  = require_function_name(choice.at("function"), "tool_choice");
-            output.tool_choice.mode = ToolChoiceMode::Required;
+            const std::string name =
+                require_tool_name(choice.at("function"), "tool_choice", "function name", 64);
+            output.tool_choice.mode          = ToolChoiceMode::Required;
             output.tool_choice.allowed_names = std::vector<std::string>{name};
             output.tool_choice.parallel      = false;
         } else if (type == "custom") {
@@ -682,13 +633,11 @@ void parse_tool_choice(const Json& body, GenerationRequest& output) {
 }
 
 void parse_parallel_tool_calls(const Json& body, GenerationRequest& output) {
-    if (!body.contains("parallel_tool_calls") || body.at("parallel_tool_calls").is_null()) {
-        return;
+    if (const auto parallel =
+            optional_bool_member(body, "parallel_tool_calls", "parallel_tool_calls",
+                                 "parallel_tool_calls must be a boolean")) {
+        output.tool_choice.parallel &= *parallel;
     }
-    if (!body.at("parallel_tool_calls").is_boolean()) {
-        bad_request("parallel_tool_calls must be a boolean", "parallel_tool_calls");
-    }
-    output.tool_choice.parallel &= body.at("parallel_tool_calls").get<bool>();
 }
 
 void parse_stop(const Json& body, GenerationRequest& output) {
@@ -759,7 +708,7 @@ TemplateOptions parse_template_options(const Json& body) {
         const std::optional<bool> nested = get_optional_bool(kwargs, key);
         if (top_level && nested && *top_level != *nested) {
             bad_request(std::string("conflicting ") + key + " values", key,
-                        "conflicting_template_option");
+                                "conflicting_template_option");
         }
         if (nested) { top_level = nested; }
     };
@@ -789,10 +738,8 @@ void parse_stream_options(const Json& body, OpenAIChatRequest& output) {
     const Json& options = body.at("stream_options");
     if (!options.is_object()) { bad_request("stream_options must be an object", "stream_options"); }
     output.include_usage = optional_bool(options, "include_usage", false);
-    if (options.contains("include_obfuscation") && !options.at("include_obfuscation").is_null() &&
-        !options.at("include_obfuscation").is_boolean()) {
-        bad_request("include_obfuscation must be a boolean", "stream_options");
-    }
+    (void)optional_bool_member(options, "include_obfuscation", "stream_options",
+                               "include_obfuscation must be a boolean");
 }
 
 void parse_response_observations(const Json& body, OpenAIChatRequest& output) {
@@ -824,11 +771,7 @@ OpenAIChatRequest parse_chat_completion_request(const Json& body, const RequestL
     validate_compatibility_hints(body);
 
     OpenAIChatRequest output;
-    if (!body.contains("model") || !body.at("model").is_string() ||
-        body.at("model").get<std::string>().empty()) {
-        bad_request("missing required field: model", "model");
-    }
-    output.model = body.at("model").get<std::string>();
+    output.model = require_model(body);
 
     const OpenAIPromptCachePolicy cache_policy = parse_openai_prompt_cache_policy(body);
 

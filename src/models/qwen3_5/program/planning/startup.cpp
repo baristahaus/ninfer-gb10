@@ -8,6 +8,7 @@
 #include "models/qwen3_5/program/planning/startup.h"
 #include "models/common/qwen/vision/vision.h"
 #include "models/qwen3_5/execution/workspace.h"
+#include "core/checked_arithmetic.h"
 #include "core/device.h"
 #include "core/platform.h"
 #include "ninfer/ops/gated_delta_net.h"
@@ -43,17 +44,8 @@ enum class GdnWorkspacePath : std::uint8_t {
     ReplayRecord,
 };
 
-std::size_t checked_add(std::size_t a, std::size_t b, const char* label) {
-    if (b > std::numeric_limits<std::size_t>::max() - a) { throw std::overflow_error(label); }
-    return a + b;
-}
-
-std::size_t checked_mul(std::size_t a, std::size_t b, const char* label) {
-    if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
-        throw std::overflow_error(label);
-    }
-    return a * b;
-}
+using core::checked_add;
+using core::checked_mul;
 
 std::int32_t checked_i32(std::uint64_t value, const char* label) {
     if (value == 0 ||

@@ -1,5 +1,6 @@
 #include "core/host_kv_arena.h"
 
+#include "core/checked_arithmetic.h"
 #include "core/dtype.h"
 
 #include <algorithm>
@@ -14,28 +15,9 @@ namespace {
 
 constexpr std::size_t kHostKVAlignment = 256;
 
-std::size_t checked_add(std::size_t a, std::size_t b, const char* label) {
-    if (b > std::numeric_limits<std::size_t>::max() - a) { throw std::overflow_error(label); }
-    return a + b;
-}
-
-std::size_t checked_mul(std::size_t a, std::size_t b, const char* label) {
-    if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
-        throw std::overflow_error(label);
-    }
-    return a * b;
-}
-
-std::size_t align_up(std::size_t value, std::size_t alignment, const char* label) {
-    if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
-        throw std::invalid_argument(std::string(label) + " alignment must be a power of two");
-    }
-    const std::size_t mask = alignment - 1;
-    if (value > std::numeric_limits<std::size_t>::max() - mask) {
-        throw std::overflow_error(std::string(label) + " alignment overflow");
-    }
-    return (value + mask) & ~mask;
-}
+using core::align_up;
+using core::checked_add;
+using core::checked_mul;
 
 void increment_generation(std::uint32_t& generation) noexcept {
     ++generation;

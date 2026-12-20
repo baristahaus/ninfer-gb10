@@ -24,12 +24,8 @@ Plan select_plan(int tokens, int, ExpertSubsetKind subset) {
                                    .programmatic_input = true};
     plan.integer.group          = {.columns            = tokens >= 768 ? 64 : 32,
                                    .adaptive           = false,
-                                   .spread_numerator   = 7,
-                                   .spread_denominator = 4,
                                    .queued_ctas_per_sm = 32,
-                                   .shared_columns     = 64,
-                                   .direct_numerator   = 7,
-                                   .direct_denominator = 16};
+                                   .shared_columns     = 64};
     plan.integer.group.adaptive = plan.integer.grouped && tokens <= 52;
     if (plan.integer.group.adaptive) {
         plan.integer.token = {.paths_per_block    = 3,

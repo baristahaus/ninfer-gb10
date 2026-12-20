@@ -2,6 +2,7 @@
 
 #include "ninfer/ops/softmax_attention.h"
 #include "ops/common/host/operands.h"
+#include "ops/softmax_attention/kernels/noncausal/geometry.h"
 
 #include <cmath>
 #include <stdexcept>
@@ -9,8 +10,6 @@
 
 namespace ninfer::ops::detail::noncausal {
 
-inline constexpr std::int32_t kHeadDim = 72;
-inline constexpr std::int32_t kHeads   = 16;
 inline constexpr float kExpectedScale  = 0.11785113019775792073f;
 
 inline void require_profile(AttentionHeadGeometry geometry, float scale, const char* op) {

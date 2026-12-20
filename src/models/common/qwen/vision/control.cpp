@@ -1,4 +1,5 @@
 #include "models/common/qwen/vision/control.h"
+#include "core/checked_arithmetic.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -22,12 +23,7 @@ float coordinate(std::int32_t index, std::int32_t size, std::int32_t position_si
                            static_cast<float>(size - 1);
 }
 
-std::size_t checked_mul(std::size_t left, std::size_t right, const char* label) {
-    if (left != 0 && right > std::numeric_limits<std::size_t>::max() / left) {
-        throw std::overflow_error(std::string("vision control ") + label + " exceeds size_t");
-    }
-    return left * right;
-}
+using core::vision_control::checked_mul;
 
 } // namespace
 

@@ -54,6 +54,15 @@ struct KVExecutionTableSpec {
     std::int32_t table_rows             = 0;
 };
 
+// Validation shared by the paged-KV cache planner and the device page pool bridge.
+namespace paged_kv_detail {
+
+[[nodiscard]] std::int32_t checked_i32(std::uint32_t value, const char* label);
+[[nodiscard]] std::size_t checked_table_bytes(const KVExecutionTableSpec& spec);
+void validate_geometry(const KVPageGeometry& geometry);
+
+} // namespace paged_kv_detail
+
 struct DeviceKVPlaneLayout {
     KVPlaneGeometry geometry;
     TensorRegion storage;

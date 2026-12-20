@@ -35,14 +35,20 @@ struct SharedPlan {
 };
 
 struct GroupedPlan {
+    // Scheduling thresholds shared by every shape policy that uses the grouped path.
+    static constexpr int kSpreadNumerator   = 7;
+    static constexpr int kSpreadDenominator = 4;
+    static constexpr int kDirectNumerator   = 7;
+    static constexpr int kDirectDenominator = 16;
+
     int columns            = 0;
     bool adaptive          = false;
-    int spread_numerator   = 0;
-    int spread_denominator = 0;
+    int spread_numerator   = kSpreadNumerator;
+    int spread_denominator = kSpreadDenominator;
     int queued_ctas_per_sm = 0;
     int shared_columns     = 0;
-    int direct_numerator   = 0;
-    int direct_denominator = 0;
+    int direct_numerator   = kDirectNumerator;
+    int direct_denominator = kDirectDenominator;
 };
 
 struct Plan {

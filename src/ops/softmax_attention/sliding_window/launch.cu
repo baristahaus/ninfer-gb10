@@ -1,6 +1,7 @@
 #include "ops/softmax_attention/sliding_window/launch.h"
 
 #include "core/device.h"
+#include "ops/softmax_attention/dispatch_tokens.h"
 #include "ops/softmax_attention/kernels/context_query/cyclic.cuh"
 
 #include <algorithm>
@@ -8,44 +9,6 @@
 #include <stdexcept>
 
 namespace ninfer::ops::detail {
-namespace {
-
-template <int Tokens, class Launch>
-void dispatch_token_case(Launch&& launch) {
-    constexpr int Warps = (Tokens + 3) / 4;
-    launch.template operator()<Tokens, Warps>();
-}
-
-template <class Launch>
-void dispatch_tokens(std::int32_t tokens, Launch&& launch) {
-    switch (tokens) {
-#define NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(TOKENS)                                         \
-    case TOKENS:                                                                                   \
-        dispatch_token_case<TOKENS>(launch);                                                       \
-        return
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(1);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(2);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(3);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(4);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(5);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(6);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(7);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(8);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(9);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(10);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(11);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(12);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(13);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(14);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(15);
-        NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE(16);
-#undef NINFER_SLIDING_WINDOW_ATTENTION_TOKEN_CASE
-    default:
-        throw std::invalid_argument("sliding_window_attention: unsupported T");
-    }
-}
-
-} // namespace
 
 void launch_sliding_window_attention(const Tensor& q, const Tensor& query_k, const Tensor& query_v,
                                      const Tensor& positions, const Tensor& valid_columns,
@@ -108,7 +71,7 @@ void launch_sliding_window_attention(const Tensor& q, const Tensor& query_k, con
             reduce.template operator()<4>();
         else
             reduce.template operator()<1>();
-    });
+    }, "sliding_window_attention");
 }
 
 void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query_k,
@@ -124,8 +87,8 @@ void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query
         throw std::invalid_argument("causal_sliding_window_attention: inconsistent plan");
     dispatch_tokens(plan.tokens, [&]<int Tokens, int>() {
         const auto partial = [&]<int KeyBlock>() {
-            constexpr int KVHeads    = 2;
-            constexpr int Group      = 8;
+            constexpr int KVHeads    = kCausalSlidingWindowKVHeads;
+            constexpr int Group      = kCausalSlidingWindowGroup;
             constexpr int Warps      = std::min((Tokens + 1) / 2, KeyBlock / 8);
             constexpr int QueryTiles = (Tokens * Group + Warps * 16 - 1) / (Warps * 16);
             constexpr std::size_t SmemBytes =
@@ -174,7 +137,7 @@ void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query
             partial.template operator()<16>();
         else
             partial.template operator()<32>();
-    });
+    }, "sliding_window_attention");
 }
 
 } // namespace ninfer::ops::detail

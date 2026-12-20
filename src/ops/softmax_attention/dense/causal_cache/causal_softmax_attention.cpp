@@ -25,7 +25,7 @@
 namespace ninfer::ops {
 namespace {
 
-constexpr std::int32_t kHeadDim             = 256;
+constexpr std::int32_t kHeadDim             = detail::kCausalHeadDim;
 constexpr float kExpectedScale              = 0.0625f;
 constexpr std::int32_t kMaximumVerifyTokens = 16;
 constexpr std::int32_t kMaximumBatchSize    = 8;

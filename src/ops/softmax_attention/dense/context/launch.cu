@@ -1,6 +1,7 @@
 #include "ops/softmax_attention/dense/context/launch.h"
 
 #include "core/device.h"
+#include "ops/softmax_attention/dispatch_tokens.h"
 #include "ops/softmax_attention/kernels/context_query/paged.cuh"
 
 #include <algorithm>
@@ -8,44 +9,6 @@
 #include <stdexcept>
 
 namespace ninfer::ops::detail {
-namespace {
-
-template <int Tokens, class Launch>
-void dispatch_token_case(Launch&& launch) {
-    constexpr int Warps = (Tokens + 3) / 4;
-    launch.template operator()<Tokens, Warps>();
-}
-
-template <class Launch>
-void dispatch_tokens(std::int32_t tokens, Launch&& launch) {
-    switch (tokens) {
-#define NINFER_CONTEXT_ATTENTION_TOKEN_CASE(TOKENS)                                                \
-    case TOKENS:                                                                                   \
-        dispatch_token_case<TOKENS>(launch);                                                       \
-        return
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(1);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(2);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(3);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(4);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(5);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(6);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(7);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(8);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(9);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(10);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(11);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(12);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(13);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(14);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(15);
-        NINFER_CONTEXT_ATTENTION_TOKEN_CASE(16);
-#undef NINFER_CONTEXT_ATTENTION_TOKEN_CASE
-    default:
-        throw std::invalid_argument("context_softmax_attention: unsupported T");
-    }
-}
-
-} // namespace
 
 void launch_context_attention(const Tensor& q, const Tensor& query_k, const Tensor& query_v,
                               const Tensor& context_lengths, const Tensor& valid_columns,
@@ -135,7 +98,7 @@ void launch_context_attention(const Tensor& q, const Tensor& query_k, const Tens
             }
         }
         throw std::invalid_argument("context_softmax_attention: inconsistent plan");
-    });
+    }, "context_softmax_attention");
 }
 
 } // namespace ninfer::ops::detail

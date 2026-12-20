@@ -54,16 +54,19 @@ constexpr auto swiglu_34816_5120_make_launchers(std::index_sequence<Offsets...>)
 }
 constexpr auto swiglu_34816_5120_kLaunchers = swiglu_34816_5120_make_launchers(std::make_index_sequence<swiglu_34816_5120_kLastSmallT / 8>{});
 inline constexpr LinearShapeBand<LinearSwiGluLaunch> swiglu_bands_n34816_k5120[] = {
-    {40, swiglu_34816_5120_kLaunchers[(tokens - 1) / 8]},
     {63, launch_q8_swiglu_mma<Q8A16MmaSchedule<32, 64, 128, 16, 16, 1, 3>>},
     {64, launch_q8_swiglu_mma<Q8A16MmaSchedule<64, 64, 128, 32, 16, 1, 2>>},
     {80, launch_q8_swiglu_mma<Q8A16MmaSchedule<64, 80, 128, 64, 8, 1, 2>>},
     {96, launch_q8_swiglu_mma<Q8A16MmaSchedule<64, 96, 128, 64, 8, 1, 2>>},
     {0, launch_q8_swiglu_mma<Q8A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>},
 };
+LinearSwiGluLaunch select_q8_swiglu_n34816_k5120(std::int32_t tokens) {
+    if (tokens <= 40) return swiglu_34816_5120_kLaunchers[(tokens - 1) / 8];
+    return select_linear_band<LinearSwiGluLaunch, &swiglu_bands_n34816_k5120[0]>(tokens);
+}
 constexpr LinearShapeRow<LinearSwiGluSelector> kShapeRows[] = {
     {12288, 2048, select_linear_band<LinearSwiGluLaunch, &swiglu_bands_n12288_k2048[0]>},
-    {34816, 5120, select_linear_band<LinearSwiGluLaunch, &swiglu_bands_n34816_k5120[0]>},
+    {34816, 5120, select_q8_swiglu_n34816_k5120},
 };
 constexpr LinearShapeTable<LinearSwiGluSelector> kShapes{kShapeRows};
 std::span<const LinearShapeRow<LinearSwiGluSelector>> q8_swiglu_shape_rows() { return kShapes.rows(); }

@@ -34,10 +34,13 @@ LinearAddLaunch addq8_2048_4096_select_medium(std::int32_t tokens) {
         Q8A16GroupedSlicedKMmaSchedule<128, 4, 8, 1, 1, 4096, Cache::cg, Cache::cg, false>>;
 }
 inline constexpr LinearShapeBand<LinearAddLaunch> addq8_bands_n2048_k4096[] = {
-    {128, addq8_2048_4096_select_medium(tokens)},
     {640, launch_q8_add_mma<Q8A16MmaSchedule<32, 128, 64, 32, 16, 2, 2>>},
     {0, launch_q8_add_mma<Q8A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>},
 };
+LinearAddLaunch select_q8_linear_add_n2048_k4096(std::int32_t tokens) {
+    if (tokens <= 128) return addq8_2048_4096_select_medium(tokens);
+    return select_linear_band<LinearAddLaunch, &addq8_bands_n2048_k4096[0]>(tokens);
+}
 LinearAddLaunch addq8_2048_6144_select_medium(std::int32_t tokens) {
     if (tokens <= 64)
         return launch_q8_add_grouped<
@@ -67,7 +70,6 @@ LinearAddLaunch addq8_2048_6144_select_medium(std::int32_t tokens) {
         Q8A16GroupedSlicedKMmaSchedule<128, 4, 8, 1, 1, 6144, Cache::cg, Cache::cg, false>>;
 }
 inline constexpr LinearShapeBand<LinearAddLaunch> addq8_bands_n2048_k6144[] = {
-    {128, addq8_2048_6144_select_medium(tokens)},
     {191, launch_q8_add_mma<Q8A16MmaSchedule<32, 128, 64, 32, 16, 2, 2>>},
     {192, launch_q8_add_mma<Q8A16MmaSchedule<32, 96, 64, 32, 16, 2, 2>>},
     {256, launch_q8_add_mma<Q8A16MmaSchedule<32, 128, 64, 32, 16, 2, 2>>},
@@ -99,6 +101,10 @@ inline constexpr LinearShapeBand<LinearAddLaunch> addq8_bands_n2048_k6144[] = {
     {2048, launch_q8_add_mma<Q8A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>},
     {0, launch_q8_add_mma<Q8A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>},
 };
+LinearAddLaunch select_q8_linear_add_n2048_k6144(std::int32_t tokens) {
+    if (tokens <= 128) return addq8_2048_6144_select_medium(tokens);
+    return select_linear_band<LinearAddLaunch, &addq8_bands_n2048_k6144[0]>(tokens);
+}
 using addq8_5120_3072_Access = Q8ScaleAccess;
 using addq8_5120_3072_Stage  = Q8ActivationStage;
 template <int Capacity, class Schedule>
@@ -272,8 +278,8 @@ LinearAddLaunch select_q8_linear_add_n5120_k17408(std::int32_t tokens) {
     return addq8_5120_17408_launch_sliced<64, C64>;
 }
 constexpr LinearShapeRow<LinearAddSelector> kShapeRows[] = {
-    {2048, 4096, select_linear_band<LinearAddLaunch, &addq8_bands_n2048_k4096[0]>},
-    {2048, 6144, select_linear_band<LinearAddLaunch, &addq8_bands_n2048_k6144[0]>},
+    {2048, 4096, select_q8_linear_add_n2048_k4096},
+    {2048, 6144, select_q8_linear_add_n2048_k6144},
     {5120, 6144, select_q8_linear_add_n5120_k6144},
     {5120, 17408, select_q8_linear_add_n5120_k17408},
     {5120, 8704, select_q8_linear_add_n5120_k8704},

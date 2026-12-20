@@ -12,7 +12,7 @@ void add_bank_cases(Suite& suite) {
         [&](const Weight&, ops::LinearPolicy policy, int t) {
             return ops::linear_workspace_capacity_bytes(QType::NVFP4, n, k, policy, t, t);
         },
-        [](Tensor input, const Weight& weight, const std::vector<Tensor>& outputs,
+        [](Tensor input, const Weight& weight, std::vector<Tensor>& outputs,
            ops::LinearPolicy policy, MemoryArena& workspace, CudaExecutionView cuda) {
             ops::linear(input, weight, outputs[0], policy, workspace, cuda);
         },

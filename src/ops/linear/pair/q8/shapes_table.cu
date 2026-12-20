@@ -15,35 +15,41 @@
 #include "ops/linear/pair/q8/dual_mma.cuh"
 #include "ops/common/host/launch.h"
 #include "ops/linear/kernels/q8/q8_simt_launch.cuh"
+
 namespace ninfer::ops::detail {
 constexpr int pair_1024_2048_kRows   = 1024;
 constexpr int pair_1024_2048_kHidden = 2048;
-using pair_1024_2048_PairOutput      = LinearBf16SegmentedOutput<pair_1024_2048_kRows, pair_1024_2048_kRows>;
+using pair_1024_2048_PairOutput =
+    LinearBf16SegmentedOutput<pair_1024_2048_kRows, pair_1024_2048_kRows>;
+
 template <int TileCols, int KSplits, int NGroups, int MinBlocks>
-void pair_1024_2048_launch_medium(const Tensor& x, const Weight& first_weight, const Weight&, Tensor& first_out,
-                   Tensor& second_out, cudaStream_t stream) {
+void pair_1024_2048_launch_medium(const Tensor& x, const Weight& first_weight, const Weight&,
+                                  Tensor& first_out, Tensor& second_out, cudaStream_t stream) {
     const auto* first_codes  = static_cast<const std::uint8_t*>(first_weight.qdata);
     const auto* first_scales = static_cast<const std::uint8_t*>(first_weight.scales);
     const pair_1024_2048_PairOutput output{static_cast<__nv_bfloat16*>(first_out.data),
-                            static_cast<__nv_bfloat16*>(second_out.data)};
-    launch_q8_a16_grouped_sliced_k_mma<Q8A16GroupedSlicedKMmaSchedule<
-        TileCols, KSplits, NGroups, 1, MinBlocks, pair_1024_2048_kHidden, Cache::cg, Cache::cg, false>>(
+                                           static_cast<__nv_bfloat16*>(second_out.data)};
+    launch_q8_a16_grouped_sliced_k_mma<
+        Q8A16GroupedSlicedKMmaSchedule<TileCols, KSplits, NGroups, 1, MinBlocks,
+                                       pair_1024_2048_kHidden, Cache::cg, Cache::cg, false>>(
         Q8LinearOperands{static_cast<const __nv_bfloat16*>(x.data), first_codes, first_scales,
-                         ((2 * pair_1024_2048_kRows) / 16) * 16, pair_1024_2048_kHidden, x.ne[1], pair_1024_2048_kHidden},
+                         ((2 * pair_1024_2048_kRows) / 16) * 16, pair_1024_2048_kHidden, x.ne[1],
+                         pair_1024_2048_kHidden},
         output, LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void pair_1024_2048_launch_concat(const Tensor& x, const Weight& first, const Weight&, Tensor& y0, Tensor& y1,
-                   cudaStream_t stream) {
+void pair_1024_2048_launch_concat(const Tensor& x, const Weight& first, const Weight&, Tensor& y0,
+                                  Tensor& y1, cudaStream_t stream) {
     const pair_1024_2048_PairOutput output{static_cast<__nv_bfloat16*>(y0.data),
-                            static_cast<__nv_bfloat16*>(y1.data)};
+                                           static_cast<__nv_bfloat16*>(y1.data)};
     auto operands = q8_linear_operands(x, first);
     operands.rows = 2 * pair_1024_2048_kRows;
     launch_q8_a16_mma<Schedule>(operands, output, LinearIdentityEpilogue{}, stream);
 }
 template <class Schedule>
-void pair_1024_2048_launch_concat_tail(const Tensor& x, const Weight& first, const Weight& second, Tensor& y0,
-                        Tensor& y1, cudaStream_t stream);
+void pair_1024_2048_launch_concat_tail(const Tensor& x, const Weight& first, const Weight& second,
+                                       Tensor& y0, Tensor& y1, cudaStream_t stream);
 inline constexpr LinearShapeBand<LinearPairLaunch> pair_bands_n1024_k2048[] = {
     {48, pair_1024_2048_launch_medium<48, 4, 2, 3>},
     {64, pair_1024_2048_launch_medium<64, 4, 2, 2>},
@@ -81,9 +87,10 @@ inline constexpr LinearShapeBand<LinearPairLaunch> pair_bands_n1024_k2048[] = {
     {2270, pair_1024_2048_launch_concat_tail<Q8A16MmaSchedule<96, 96, 64, 48, 16, 2, 2>>},
     {0, pair_1024_2048_launch_concat<Q8A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>},
 };
+
 template <class Schedule>
-void pair_1024_2048_launch_concat_tail(const Tensor& x, const Weight& first, const Weight& second, Tensor& y0,
-                        Tensor& y1, cudaStream_t stream) {
+void pair_1024_2048_launch_concat_tail(const Tensor& x, const Weight& first, const Weight& second,
+                                       Tensor& y0, Tensor& y1, cudaStream_t stream) {
     const int prefix = x.ne[1] / Schedule::kBlockTokens * Schedule::kBlockTokens;
     const int tail   = x.ne[1] - prefix;
     if (prefix <= 0 || tail < 1 || tail > 62)
@@ -95,11 +102,14 @@ void pair_1024_2048_launch_concat_tail(const Tensor& x, const Weight& first, con
     const auto tail_x = x.slice(1, prefix, tail);
     auto tail_y0      = y0.slice(1, prefix, tail);
     auto tail_y1      = y1.slice(1, prefix, tail);
-    select_linear_band<LinearPairLaunch, &pair_bands_n1024_k2048[0]>(tail)(tail_x, first, second, tail_y0, tail_y1, stream);
+    select_linear_band<LinearPairLaunch, &pair_bands_n1024_k2048[0]>(tail)(
+        tail_x, first, second, tail_y0, tail_y1, stream);
 }
+
 template <int TileCols, bool Full>
-void pair_1024_5120_launch_variant(const Tensor& x, const Weight& first_weight, const Weight& second_weight,
-                    Tensor& first_out, Tensor& second_out, cudaStream_t stream) {
+void pair_1024_5120_launch_variant(const Tensor& x, const Weight& first_weight,
+                                   const Weight& second_weight, Tensor& first_out,
+                                   Tensor& second_out, cudaStream_t stream) {
     constexpr int BM            = 32;
     constexpr int BN            = TileCols;
     const std::int32_t m        = first_weight.n;
@@ -119,22 +129,25 @@ void pair_1024_5120_launch_variant(const Tensor& x, const Weight& first_weight, 
         xp, first_codes, first_scales, second_codes, second_scales, first_output, second_output, m,
         k, n, padded_k);
 }
+
 template <int TileCols>
 void pair_1024_5120_launch_tile(bool full, const Tensor& x, const Weight& first_weight,
-                 const Weight& second_weight, Tensor& first_out, Tensor& second_out,
-                 cudaStream_t stream) {
+                                const Weight& second_weight, Tensor& first_out, Tensor& second_out,
+                                cudaStream_t stream) {
     if (full) {
-        pair_1024_5120_launch_variant<TileCols, true>(x, first_weight, second_weight, first_out, second_out,
-                                       stream);
+        pair_1024_5120_launch_variant<TileCols, true>(x, first_weight, second_weight, first_out,
+                                                      second_out, stream);
     } else {
-        pair_1024_5120_launch_variant<TileCols, false>(x, first_weight, second_weight, first_out, second_out,
-                                        stream);
+        pair_1024_5120_launch_variant<TileCols, false>(x, first_weight, second_weight, first_out,
+                                                       second_out, stream);
     }
     CUDA_CHECK(cudaGetLastError());
 }
+
 template <int TileCols>
-void pair_1024_5120_launch_two_simt(const Tensor& x, const Weight& first_weight, const Weight& second_weight,
-                     Tensor& first_out, Tensor& second_out, cudaStream_t stream) {
+void pair_1024_5120_launch_two_simt(const Tensor& x, const Weight& first_weight,
+                                    const Weight& second_weight, Tensor& first_out,
+                                    Tensor& second_out, cudaStream_t stream) {
     using Schedule = Q8A16SimtSchedule<8, TileCols, 1, 32, 2, Cache::cg, 1>;
     launch_q8_a16_simt<Schedule>(
         q8_linear_operands(x, first_weight),
@@ -145,9 +158,10 @@ void pair_1024_5120_launch_two_simt(const Tensor& x, const Weight& first_weight,
         LinearBf16Output{static_cast<__nv_bfloat16*>(second_out.data), second_out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <int TileCols>
-void pair_1024_5120_launch_dual(const Tensor& x, const Weight& w0, const Weight& w1, Tensor& y0, Tensor& y1,
-                 cudaStream_t stream) {
+void pair_1024_5120_launch_dual(const Tensor& x, const Weight& w0, const Weight& w1, Tensor& y0,
+                                Tensor& y1, cudaStream_t stream) {
     const bool full = x.ne[1] % TileCols == 0;
     common::for_each_token_slice(x.ne[1], TileCols, [&](int offset, int count) {
         const auto sx = x.slice(1, offset, count);
@@ -156,6 +170,7 @@ void pair_1024_5120_launch_dual(const Tensor& x, const Weight& w0, const Weight&
         pair_1024_5120_launch_tile<TileCols>(full, sx, w0, w1, s0, s1, stream);
     });
 }
+
 inline constexpr LinearShapeBand<LinearPairLaunch> pair_bands_n1024_k5120[] = {
     {85, pair_1024_5120_launch_two_simt<4>},
     {960, pair_1024_5120_launch_dual<64>},
@@ -166,5 +181,6 @@ constexpr LinearShapeRow<LinearPairSelector> kShapeRows[] = {
     {1024, 5120, select_linear_band<LinearPairLaunch, &pair_bands_n1024_k5120[0]>},
 };
 constexpr LinearShapeTable<LinearPairSelector> kShapes{kShapeRows};
+
 std::span<const LinearShapeRow<LinearPairSelector>> q8_pair_shape_rows() { return kShapes.rows(); }
 } // namespace ninfer::ops::detail

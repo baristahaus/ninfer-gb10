@@ -9,40 +9,23 @@
 namespace ninfer::ops::detail {
 namespace {
 constexpr LinearShapeRow<const Fp8LinearShape*> kShapeRows[] = {
-    {14336, 5120, &kFp8N14336K5120},
-    {16384, 5120, &kFp8N16384K5120},
-    {34816, 5120, &kFp8N34816K5120},
-    {5120, 6144, &kFp8N5120K6144},
-    {5120, 17408, &kFp8N5120K17408},
-    {248320, 5120, &kFp8N248320K5120},
-    {10240, 2560, &kFp8N10240K2560},
-    {6144, 2560, &kFp8N6144K2560},
-    {2560, 6144, &kFp8N2560K6144},
-    {320, 10240, &kFp8N320K10240},
-    {248320, 2560, &kFp8N248320K2560},
-    {12288, 2560, &kFp8ProjN12288K2560},
-    {10240, 320, &kFp8ProjN10240K320},
-    {2560, 640, &kFp8ProjN2560K640},
-    {5120, 5120, &kFp8N5120K5120},
-    {3072, 5120, &kFp8N3072K5120},
-    {512, 5120, &kFp8N512K5120},
-    {8704, 5120, &kFp8N8704K5120},
-    {7168, 5120, &kFp8N7168K5120},
-    {8192, 5120, &kFp8N8192K5120},
-    {124160, 5120, &kFp8N124160K5120},
-    {5120, 3072, &kFp8N5120K3072},
-    {5120, 8704, &kFp8N5120K8704},
-    {10240, 5120, &kFp8N10240K5120},
-    {6144, 5120, &kFp8N6144K5120},
-    {1024, 5120, &kFp8N1024K5120},
-    {17408, 5120, &kFp8N17408K5120},
-    {248320, 2048, &kFp8N248320K2048},
-    {8192, 256, &kFp8ProjN8192K256},
-    {8192, 2048, &kFp8ProjN8192K2048},
-    {4096, 2048, &kFp8ProjN4096K2048},
-    {2048, 4096, &kFp8ProjN2048K4096},
-    {512, 2048, &kFp8ProjN512K2048},
-    {128, 2048, &kFp8ProjN128K2048},
+    {14336, 5120, &kFp8N14336K5120},   {16384, 5120, &kFp8N16384K5120},
+    {34816, 5120, &kFp8N34816K5120},   {5120, 6144, &kFp8N5120K6144},
+    {5120, 17408, &kFp8N5120K17408},   {248320, 5120, &kFp8N248320K5120},
+    {10240, 2560, &kFp8N10240K2560},   {6144, 2560, &kFp8N6144K2560},
+    {2560, 6144, &kFp8N2560K6144},     {320, 10240, &kFp8N320K10240},
+    {248320, 2560, &kFp8N248320K2560}, {12288, 2560, &kFp8ProjN12288K2560},
+    {10240, 320, &kFp8ProjN10240K320}, {2560, 640, &kFp8ProjN2560K640},
+    {5120, 5120, &kFp8N5120K5120},     {3072, 5120, &kFp8N3072K5120},
+    {512, 5120, &kFp8N512K5120},       {8704, 5120, &kFp8N8704K5120},
+    {7168, 5120, &kFp8N7168K5120},     {8192, 5120, &kFp8N8192K5120},
+    {124160, 5120, &kFp8N124160K5120}, {5120, 3072, &kFp8N5120K3072},
+    {5120, 8704, &kFp8N5120K8704},     {10240, 5120, &kFp8N10240K5120},
+    {6144, 5120, &kFp8N6144K5120},     {1024, 5120, &kFp8N1024K5120},
+    {17408, 5120, &kFp8N17408K5120},   {248320, 2048, &kFp8N248320K2048},
+    {8192, 256, &kFp8ProjN8192K256},   {8192, 2048, &kFp8ProjN8192K2048},
+    {4096, 2048, &kFp8ProjN4096K2048}, {2048, 4096, &kFp8ProjN2048K4096},
+    {512, 2048, &kFp8ProjN512K2048},   {128, 2048, &kFp8ProjN128K2048},
 };
 constexpr LinearShapeTable<const Fp8LinearShape*> kShapes{kShapeRows};
 
@@ -80,9 +63,7 @@ const Fp8LinearShape& resolve_shape(const Weight& weight, LinearPolicy policy) {
 }
 } // namespace
 
-std::span<const LinearShapeRow<const Fp8LinearShape*>> fp8_shape_rows() {
-    return kShapeRows;
-}
+std::span<const LinearShapeRow<const Fp8LinearShape*>> fp8_shape_rows() { return kShapeRows; }
 
 std::size_t fp8_linear_workspace_capacity_bytes(std::int32_t n, std::int32_t k, LinearPolicy policy,
                                                 std::int32_t min_tokens, std::int32_t max_tokens,

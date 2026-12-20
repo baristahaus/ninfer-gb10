@@ -3,8 +3,10 @@
 #include "ops/linear/add/dispatch.h"
 #include "ops/linear/add/q5/launch.cuh"
 #include "ops/linear/kernels/q5/q5_instances.cuh"
+
 namespace ninfer::ops::detail {
-void addq5_5120_6144_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual, cudaStream_t stream);
+void addq5_5120_6144_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual,
+                                      cudaStream_t stream);
 inline constexpr LinearShapeBand<LinearAddLaunch> addq5_bands_n5120_k6144[] = {
     {8, launch_q5_add_sliced<q5_instances::SlicedR16T8W4S2>},
     {16, launch_q5_add_sliced<q5_instances::SlicedR16T16W4S2>},
@@ -19,7 +21,9 @@ inline constexpr LinearShapeBand<LinearAddLaunch> addq5_bands_n5120_k6144[] = {
     {512, launch_q5_add_collective<q5_instances::MmaR64T128>},
     {0, addq5_5120_6144_launch_wide_tail},
 };
-void addq5_5120_6144_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual, cudaStream_t stream) {
+
+void addq5_5120_6144_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual,
+                                      cudaStream_t stream) {
     constexpr auto wide_launch = launch_q5_add_collective<q5_instances::MmaR64T128>;
     const int wide             = (x.ne[1] / 512) * 512;
     const int tail             = x.ne[1] - wide;
@@ -29,9 +33,12 @@ void addq5_5120_6144_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& 
     wide_launch(prefix_x, w, prefix_out, stream);
     const auto tail_x = x.slice(1, wide, tail);
     auto tail_out     = residual.slice(1, wide, tail);
-    select_linear_band<LinearAddLaunch, &addq5_bands_n5120_k6144[0]>(tail)(tail_x, w, tail_out, stream);
+    select_linear_band<LinearAddLaunch, &addq5_bands_n5120_k6144[0]>(tail)(tail_x, w, tail_out,
+                                                                           stream);
 }
-void addq5_5120_17408_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual, cudaStream_t stream);
+
+void addq5_5120_17408_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual,
+                                       cudaStream_t stream);
 inline constexpr LinearShapeBand<LinearAddLaunch> addq5_bands_n5120_k17408[] = {
     {8, launch_q5_add_sliced<q5_instances::SlicedR16T8W4S2>},
     {16, launch_q5_add_sliced<q5_instances::SlicedR16T16W4S2>},
@@ -46,7 +53,9 @@ inline constexpr LinearShapeBand<LinearAddLaunch> addq5_bands_n5120_k17408[] = {
     {512, launch_q5_add_collective<q5_instances::MmaR64T128>},
     {0, addq5_5120_17408_launch_wide_tail},
 };
-void addq5_5120_17408_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual, cudaStream_t stream) {
+
+void addq5_5120_17408_launch_wide_tail(const Tensor& x, const Weight& w, Tensor& residual,
+                                       cudaStream_t stream) {
     constexpr auto wide_launch = launch_q5_add_collective<q5_instances::MmaR64T128>;
     const int wide             = (x.ne[1] / 512) * 512;
     const int tail             = x.ne[1] - wide;
@@ -56,12 +65,15 @@ void addq5_5120_17408_launch_wide_tail(const Tensor& x, const Weight& w, Tensor&
     wide_launch(prefix_x, w, prefix_out, stream);
     const auto tail_x = x.slice(1, wide, tail);
     auto tail_out     = residual.slice(1, wide, tail);
-    select_linear_band<LinearAddLaunch, &addq5_bands_n5120_k17408[0]>(tail)(tail_x, w, tail_out, stream);
+    select_linear_band<LinearAddLaunch, &addq5_bands_n5120_k17408[0]>(tail)(tail_x, w, tail_out,
+                                                                            stream);
 }
+
 constexpr LinearShapeRow<LinearAddSelector> kShapeRows[] = {
     {5120, 6144, select_linear_band<LinearAddLaunch, &addq5_bands_n5120_k6144[0]>},
     {5120, 17408, select_linear_band<LinearAddLaunch, &addq5_bands_n5120_k17408[0]>},
 };
 constexpr LinearShapeTable<LinearAddSelector> kShapes{kShapeRows};
+
 std::span<const LinearShapeRow<LinearAddSelector>> q5_add_shape_rows() { return kShapes.rows(); }
 } // namespace ninfer::ops::detail

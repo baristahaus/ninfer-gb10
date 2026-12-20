@@ -1,4 +1,5 @@
-// q8 projection shape table: one row per geometry, threshold ladders and schedule aliases preserved verbatim.
+// q8 projection shape table: one row per geometry, threshold ladders and schedule aliases preserved
+// verbatim.
 #include "ops/linear/common/shape_table.h"
 #include "ops/linear/projection/q8/q8_dispatch.h"
 #include "ops/linear/projection/q8/shapes.h"
@@ -16,6 +17,7 @@
 #include "ops/linear/kernels/q8/q8_launch.h"
 #include "ops/linear/kernels/q8/q8_instance_launch.cuh"
 #include <stdexcept>
+
 namespace ninfer::ops::detail {
 // The DFlash2 draft's context key/value slices and its selector hidden projection.
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n256_k2048[] = {
@@ -37,18 +39,23 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n1024_k5120[] = {
 using q8_2048_4096_Geometry = Q8N2048K4096;
 using q8_2048_4096_Access   = Q8ScaleAccess;
 using q8_2048_4096_Stage    = Q8ActivationStage;
-using q8_2048_4096_C4       = Q8A16SlicedKMmaSchedule<8, 16, 1, 1, q8_2048_4096_Access::Direct, Cache::cg, Cache::cg,
-                                         q8_2048_4096_Stage::RuntimeActive>;
-using q8_2048_4096_C8       = Q8A16SlicedKMmaSchedule<8, 16, 1, 1, q8_2048_4096_Access::Shared, Cache::ca, Cache::cg,
-                                         q8_2048_4096_Stage::RuntimeActive>;
+using q8_2048_4096_C4 = Q8A16SlicedKMmaSchedule<8, 16, 1, 1, q8_2048_4096_Access::Direct, Cache::cg,
+                                                Cache::cg, q8_2048_4096_Stage::RuntimeActive>;
+using q8_2048_4096_C8 = Q8A16SlicedKMmaSchedule<8, 16, 1, 1, q8_2048_4096_Access::Shared, Cache::ca,
+                                                Cache::cg, q8_2048_4096_Stage::RuntimeActive>;
 using q8_2048_4096_C40 =
-    Q8A16SlicedKMmaSchedule<40, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::cg, Cache::cg, q8_2048_4096_Stage::ActiveOnly>;
-using q8_2048_4096_C48 = Q8A16SlicedKMmaSchedule<48, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_2048_4096_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<40, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::cg, Cache::cg,
+                            q8_2048_4096_Stage::ActiveOnly>;
+using q8_2048_4096_C48 =
+    Q8A16SlicedKMmaSchedule<48, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::ca, Cache::cg,
+                            q8_2048_4096_Stage::RuntimeActive>;
 using q8_2048_4096_C56 =
-    Q8A16SlicedKMmaSchedule<56, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::ca, Cache::cg, q8_2048_4096_Stage::ActiveOnly>;
-using q8_2048_4096_C64 = Q8A16SlicedKMmaSchedule<64, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_2048_4096_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<56, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::ca, Cache::cg,
+                            q8_2048_4096_Stage::ActiveOnly>;
+using q8_2048_4096_C64 =
+    Q8A16SlicedKMmaSchedule<64, 8, 1, 2, q8_2048_4096_Access::Shared, Cache::ca, Cache::cg,
+                            q8_2048_4096_Stage::RuntimeActive>;
+
 Q8Launch select_q8_n2048_k4096(std::int32_t tokens) {
     if (tokens <= 8) return launch_q8_a16_sliced<q8_2048_4096_Geometry, 8, q8_2048_4096_C8>;
     if (tokens <= 32) return launch_q8_a16_sliced_r16_t16_w8_s2;
@@ -60,12 +67,14 @@ Q8Launch select_q8_n2048_k4096(std::int32_t tokens) {
     if (tokens < 896) return launch_q8_a16_mma_r32_t128;
     return launch_q8_a16_mma_r64_t128;
 }
+
 Q8Launch select_q8_n2048_k4608(std::int32_t tokens) {
     if (tokens > 32768) throw std::invalid_argument("q8 linear: column extent exceeds 32768");
     if (tokens <= 14 || (tokens <= 32 && tokens % 4 == 0)) return launch_q8_a16_simt_r8_t4;
     if (tokens <= 871) return launch_q8_a16_mma_r32_t128;
     return launch_q8_a16_mma_r64_t128;
 }
+
 // The DFlash2 draft's feature projection: five target taps of 2048 rows into the draft hidden.
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n2048_k10240[] = {
     {13, launch_q8_a16_simt_r8_t4},
@@ -79,23 +88,32 @@ using q8_2048_16384_C8       = Q8A16SlicedKMmaSchedule<8, 16, 2, 1, q8_2048_1638
 using q8_2048_16384_Wide32   = Q8A16SlicedKMmaSchedule<32, 4, 2, 1, q8_2048_16384_Access::Shared>;
 using q8_2048_16384_Medium16 = Q8A16SlicedKMmaSchedule<16, 8, 2, 1, q8_2048_16384_Access::Shared>;
 using q8_2048_16384_C16 =
-    Q8A16SlicedKMmaSchedule<16, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg, q8_2048_16384_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<16, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg,
+                            q8_2048_16384_Stage::ActiveOnly>;
 using q8_2048_16384_C24 =
-    Q8A16SlicedKMmaSchedule<24, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg, q8_2048_16384_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<24, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg,
+                            q8_2048_16384_Stage::ActiveOnly>;
 using q8_2048_16384_C32 =
-    Q8A16SlicedKMmaSchedule<32, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg, q8_2048_16384_Stage::ActiveOnly>;
-using q8_2048_16384_C40 = Q8A16SlicedKMmaSchedule<40, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg,
-                                    q8_2048_16384_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<32, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg,
+                            q8_2048_16384_Stage::ActiveOnly>;
+using q8_2048_16384_C40 =
+    Q8A16SlicedKMmaSchedule<40, 16, 1, 1, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg,
+                            q8_2048_16384_Stage::RuntimeActive>;
 using q8_2048_16384_C48 =
-    Q8A16SlicedKMmaSchedule<48, 8, 1, 2, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg, q8_2048_16384_Stage::ActiveOnly>;
-void q8_2048_16384_launch_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+    Q8A16SlicedKMmaSchedule<48, 8, 1, 2, q8_2048_16384_Access::Shared, Cache::cg, Cache::cg,
+                            q8_2048_16384_Stage::ActiveOnly>;
+
+void q8_2048_16384_launch_grouped(const Tensor& x, const Weight& weight, Tensor& out,
+                                  cudaStream_t stream) {
     using Schedule =
         Q8A16GroupedSlicedKMmaSchedule<128, 2, 4, 2, 1, 0, Cache::cg, Cache::cg, true, false>;
     launch_q8_a16_grouped_sliced_k_mma<Schedule>(
         q8_linear_operands(x, weight),
-        LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), q8_2048_16384_Geometry::kOutputRows},
+        LinearBf16Output{static_cast<__nv_bfloat16*>(out.data),
+                         q8_2048_16384_Geometry::kOutputRows},
         LinearIdentityEpilogue{}, stream);
 }
+
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n2048_k16384[] = {
     // Broad throughput regions; each selected MMA handles its own complete and partial tiles.
     {8, launch_q8_a16_sliced<q8_2048_16384_Geometry, 8, q8_2048_16384_C8>},
@@ -125,25 +143,30 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n2560_k2048[] = {
     {0, launch_q8_a16_mma_r64_t128},
 };
 #if NINFER_TARGET_SPARK
-using q8_2560_3072_Gemv    = Q8A16GemvSchedule<4, 2, 2, 3072, 4>;
-using q8_2560_3072_Small8  = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 3072>;
-using q8_2560_3072_Small16 = Q8A16SlicedKMmaSchedule<16, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 3072>;
-using q8_2560_3072_Small24 = Q8A16SlicedKMmaSchedule<24, 8, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 3072>;
-using q8_2560_3072_Group16 = Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 3072, Cache::cg, Cache::ca, true>;
-using q8_2560_3072_Hot32   = Q8A16TmaMmaSchedule<64, 32, 32, 16, 3, 8, 3072>;
+using q8_2560_3072_Gemv   = Q8A16GemvSchedule<4, 2, 2, 3072, 4>;
+using q8_2560_3072_Small8 = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 3072>;
+using q8_2560_3072_Small16 =
+    Q8A16SlicedKMmaSchedule<16, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 3072>;
+using q8_2560_3072_Small24 =
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 3072>;
+using q8_2560_3072_Group16 =
+    Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 3072, Cache::cg, Cache::ca, true>;
+using q8_2560_3072_Hot32        = Q8A16TmaMmaSchedule<64, 32, 32, 16, 3, 8, 3072>;
 using q8_2560_3072_Transition40 = Q8A16TmaMmaSchedule<64, 40, 32, 8, 2, 8, 3072>;
 using q8_2560_3072_Hot64        = Q8A16TmaMmaSchedule<64, 64, 64, 16, 3, 8, 3072>;
 using q8_2560_3072_Hot96        = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 3072>;
 using q8_2560_3072_Bulk128      = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 3072>;
+
 template <class Schedule>
 void q8_2560_3072_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<Schedule>(q8_linear_operands(x, weight),
                                  LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                  LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_2560_3072_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<Schedule>(
@@ -151,6 +174,7 @@ void q8_2560_3072_sliced(const Tensor& x, const Weight& weight, Tensor& out, cud
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_2560_3072_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_tma_mma<Schedule>(
@@ -158,6 +182,7 @@ void q8_2560_3072_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaSt
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_2560_3072_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<Schedule>(
@@ -165,6 +190,7 @@ void q8_2560_3072_grouped(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n2560_k3072(std::int32_t tokens) {
     if (tokens <= 8) return q8_2560_3072_sliced<q8_2560_3072_Small8>;
     if (tokens <= 16) return q8_2560_3072_sliced<q8_2560_3072_Small16>;
@@ -187,6 +213,7 @@ Q8Launch select_q8_n2560_k4096(std::int32_t tokens) {
     if (tokens <= 871) return launch_q8_a16_mma_r32_t128;
     return launch_q8_a16_mma_r64_t128;
 }
+
 Q8Launch select_q8_n2560_k4608(std::int32_t tokens) {
     if (tokens > 32768) throw std::invalid_argument("q8 linear: column extent exceeds 32768");
     if (tokens <= 14 || (tokens <= 32 && tokens % 4 == 0)) return launch_q8_a16_simt_r8_t4;
@@ -194,33 +221,43 @@ Q8Launch select_q8_n2560_k4608(std::int32_t tokens) {
     return launch_q8_a16_mma_r64_t128;
 }
 #if NINFER_TARGET_SPARK
-using q8_2560_6144_Decode  = Q8A16GemvSchedule<4, 1, 2, 6144, 4>;
-using q8_2560_6144_Small16 = Q8A16SlicedKMmaSchedule<16, 8, 1, 2, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::RuntimeActive, 6144>;
+using q8_2560_6144_Decode = Q8A16GemvSchedule<4, 1, 2, 6144, 4>;
+using q8_2560_6144_Small16 =
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::RuntimeActive, 6144>;
+
 // Give this shape its own CUDA entry.
-struct q8_2560_6144_Small32 : Q8A16SlicedKMmaSchedule<32, 8, 1, 2, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                         Q8ActivationStage::RuntimeActive, 6144> {};
+struct q8_2560_6144_Small32
+    : Q8A16SlicedKMmaSchedule<32, 8, 1, 2, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                              Q8ActivationStage::RuntimeActive, 6144> {};
+
 struct q8_2560_6144_Hot64 : Q8A16TmaMmaSchedule<32, 64, 16, 16, 1, 0, 6144, 128> {};
+
 struct q8_2560_6144_Hot128 : Q8A16TmaMmaSchedule<64, 128, 32, 32, 1, 0, 6144, 128> {};
+
 using q8_2560_6144_Bulk  = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 6144>;
 using q8_2560_6144_Large = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 0, 6144>;
+
 void q8_2560_6144_decode(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream) {
-    launch_q8_a16_gemv<q8_2560_6144_Decode>(q8_linear_operands(x, w),
-                               LinearBf16Output{static_cast<__nv_bfloat16*>(y.data), y.ne[0]},
-                               LinearIdentityEpilogue{}, stream);
+    launch_q8_a16_gemv<q8_2560_6144_Decode>(
+        q8_linear_operands(x, w), LinearBf16Output{static_cast<__nv_bfloat16*>(y.data), y.ne[0]},
+        LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_2560_6144_sliced(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<Schedule>(
         q8_linear_operands(x, w), LinearBf16Output{static_cast<__nv_bfloat16*>(y.data), y.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_2560_6144_tma(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream) {
     launch_q8_a16_tma_mma<Schedule>(q8_linear_operands(x, w),
                                     LinearBf16Output{static_cast<__nv_bfloat16*>(y.data), y.ne[0]},
                                     LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n2560_k6144(std::int32_t tokens) {
     if (tokens <= 8) return launch_q8_a16_sliced_r16_t16_w8_s2;
     if (tokens <= 16) return q8_2560_6144_sliced<q8_2560_6144_Small16>;
@@ -232,19 +269,24 @@ Q8Launch select_q8_n2560_k6144(std::int32_t tokens) {
     return q8_2560_6144_tma<q8_2560_6144_Large>;
 }
 #else
-using q8_2560_6144_Grouped = Q8A16GroupedSlicedKMmaSchedule<32, 4, 2, 1, 1, 6144, Cache::cg, Cache::ca, true>;
-using q8_2560_6144_Mma     = Q8A16MmaSchedule<32, 32, 128, 16, 16, 2, 3>;
+using q8_2560_6144_Grouped =
+    Q8A16GroupedSlicedKMmaSchedule<32, 4, 2, 1, 1, 6144, Cache::cg, Cache::ca, true>;
+using q8_2560_6144_Mma = Q8A16MmaSchedule<32, 32, 128, 16, 16, 2, 3>;
+
 void q8_2560_6144_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<q8_2560_6144_Grouped>(
         q8_linear_operands(x, weight),
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 void q8_2560_6144_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
-    launch_q8_a16_mma<q8_2560_6144_Mma>(q8_linear_operands(x, weight),
-                           LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
-                           LinearIdentityEpilogue{}, stream);
+    launch_q8_a16_mma<q8_2560_6144_Mma>(
+        q8_linear_operands(x, weight),
+        LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
+        LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n2560_k6144(std::int32_t tokens) {
     if (tokens <= 32) return launch_q8_a16_sliced_r16_t16_w8_s2;
     if (tokens <= 50) return launch_q8_a16_sliced_r16_t32_w4_s2;
@@ -262,18 +304,23 @@ Q8Launch select_q8_n2560_k7680(std::int32_t tokens) {
 #if NINFER_TARGET_SPARK
 template <class Base>
 struct q8_4096_4096_Q8N4096K4096Schedule : Base {};
-using q8_4096_4096_Gemv    = Q8A16GemvSchedule<4, 2, 2, 4096, 4>;
-using q8_4096_4096_Small8  = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 4096>;
-using q8_4096_4096_Small24 = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 4096>;
-using q8_4096_4096_Group32 = Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 1, 1, 4096, Cache::cg, Cache::ca, true>;
-using q8_4096_4096_Small40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 4096>;
+
+using q8_4096_4096_Gemv   = Q8A16GemvSchedule<4, 2, 2, 4096, 4>;
+using q8_4096_4096_Small8 = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 4096>;
+using q8_4096_4096_Small24 =
+    Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 4096>;
+using q8_4096_4096_Group32 =
+    Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 1, 1, 4096, Cache::cg, Cache::ca, true>;
+using q8_4096_4096_Small40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 4096>;
 using q8_4096_4096_Hot32   = Q8A16TmaMmaSchedule<64, 32, 32, 16, 3, 8, 4096>;
 using q8_4096_4096_Hot64   = Q8A16TmaMmaSchedule<64, 64, 64, 16, 3, 8, 4096>;
 using q8_4096_4096_Hot96   = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 4096>;
 using q8_4096_4096_Bulk128 = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 4096>;
+
 template <class Schedule>
 void q8_4096_4096_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<q8_4096_4096_Q8N4096K4096Schedule<Schedule>>(
@@ -281,6 +328,7 @@ void q8_4096_4096_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_4096_4096_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<q8_4096_4096_Q8N4096K4096Schedule<Schedule>>(
@@ -288,6 +336,7 @@ void q8_4096_4096_sliced(const Tensor& x, const Weight& weight, Tensor& out, cud
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_4096_4096_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<Schedule>(
@@ -295,6 +344,7 @@ void q8_4096_4096_grouped(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_4096_4096_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_tma_mma<q8_4096_4096_Q8N4096K4096Schedule<Schedule>>(
@@ -302,6 +352,7 @@ void q8_4096_4096_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaSt
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n4096_k4096(std::int32_t tokens) {
     if (tokens <= 8) return q8_4096_4096_sliced<q8_4096_4096_Small8>;
     if (tokens <= 24) return q8_4096_4096_sliced<q8_4096_4096_Small24>;
@@ -321,6 +372,7 @@ Q8Launch select_q8_n4608_k4608(std::int32_t tokens) {
     if (tokens <= 256) return launch_q8_a16_mma_r32_t128;
     return launch_q8_a16_mma_r64_t128;
 }
+
 // the MTP block's attention output projection at width 2: the 5120x6144 Columns shard, which halves
 // K rather than the rows.
 //
@@ -334,24 +386,31 @@ Q8Launch select_q8_n4608_k4608(std::int32_t tokens) {
 using q8_5120_3072_Geometry = Q8N5120K3072;
 using q8_5120_3072_Access   = Q8ScaleAccess;
 using q8_5120_3072_Stage    = Q8ActivationStage;
-using q8_5120_3072_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_3072_Access::Direct, Cache::ca, Cache::cg, q8_5120_3072_Stage::RuntimeActive>;
-using q8_5120_3072_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg, q8_5120_3072_Stage::RuntimeActive>;
+using q8_5120_3072_C4 = Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_3072_Access::Direct, Cache::ca,
+                                                Cache::cg, q8_5120_3072_Stage::RuntimeActive>;
+using q8_5120_3072_C8 = Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca,
+                                                Cache::cg, q8_5120_3072_Stage::RuntimeActive>;
 using q8_5120_3072_C16 =
-    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg, q8_5120_3072_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_3072_Stage::PaddedZero>;
 using q8_5120_3072_C24 =
-    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg, q8_5120_3072_Stage::PaddedZero>;
-using q8_5120_3072_C32 = Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_3072_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_3072_Stage::PaddedZero>;
+using q8_5120_3072_C32 =
+    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_3072_Stage::RuntimeActive>;
 using q8_5120_3072_C40 =
-    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg, q8_5120_3072_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_3072_Stage::PaddedZero>;
 using q8_5120_3072_C48 =
-    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg, q8_5120_3072_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_3072_Stage::PaddedZero>;
 using q8_5120_3072_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg, q8_5120_3072_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_3072_Stage::PaddedZero>;
 using q8_5120_3072_C64 =
-    Q8A16SlicedKMmaSchedule<64, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg, q8_5120_3072_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<64, 4, 1, 2, q8_5120_3072_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_3072_Stage::PaddedZero>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k3072[] = {
     {8, launch_q8_a16_sliced<q8_5120_3072_Geometry, 8, q8_5120_3072_C8>},
     {16, launch_q8_a16_sliced<q8_5120_3072_Geometry, 16, q8_5120_3072_C16>},
@@ -364,31 +423,40 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k3072[] = {
     {128, launch_q8_a16_mma_r32_t128},
     {0, launch_q8_a16_mma_r64_t128},
 };
+
 Q8Launch select_q8_n5120_k4608(std::int32_t tokens) {
     if (tokens > 32768) throw std::invalid_argument("q8 linear: column extent exceeds 32768");
     return launch_q8_a16_mma_r64_t128;
 }
+
 using q8_5120_6144_Geometry = Q8N5120K6144;
 using q8_5120_6144_Access   = Q8ScaleAccess;
 using q8_5120_6144_Stage    = Q8ActivationStage;
-using q8_5120_6144_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_6144_Access::Direct, Cache::ca, Cache::cg, q8_5120_6144_Stage::RuntimeActive>;
-using q8_5120_6144_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg, q8_5120_6144_Stage::RuntimeActive>;
+using q8_5120_6144_C4 = Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_6144_Access::Direct, Cache::ca,
+                                                Cache::cg, q8_5120_6144_Stage::RuntimeActive>;
+using q8_5120_6144_C8 = Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca,
+                                                Cache::cg, q8_5120_6144_Stage::RuntimeActive>;
 using q8_5120_6144_C16 =
-    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg, q8_5120_6144_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_6144_Stage::PaddedZero>;
 using q8_5120_6144_C24 =
-    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg, q8_5120_6144_Stage::PaddedZero>;
-using q8_5120_6144_C32 = Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_6144_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_6144_Stage::PaddedZero>;
+using q8_5120_6144_C32 =
+    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_6144_Stage::RuntimeActive>;
 using q8_5120_6144_C40 =
-    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg, q8_5120_6144_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_6144_Stage::PaddedZero>;
 using q8_5120_6144_C48 =
-    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg, q8_5120_6144_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_6144_Stage::PaddedZero>;
 using q8_5120_6144_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg, q8_5120_6144_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_6144_Stage::PaddedZero>;
 using q8_5120_6144_C64 =
-    Q8A16SlicedKMmaSchedule<64, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg, q8_5120_6144_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<64, 4, 1, 2, q8_5120_6144_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_6144_Stage::PaddedZero>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k6144[] = {
     {8, launch_q8_a16_sliced<q8_5120_6144_Geometry, 8, q8_5120_6144_C8>},
     {16, launch_q8_a16_sliced<q8_5120_6144_Geometry, 16, q8_5120_6144_C16>},
@@ -413,24 +481,31 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k6144[] = {
 using q8_5120_8704_Geometry = Q8N5120K8704;
 using q8_5120_8704_Access   = Q8ScaleAccess;
 using q8_5120_8704_Stage    = Q8ActivationStage;
-using q8_5120_8704_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_8704_Access::Direct, Cache::ca, Cache::cg, q8_5120_8704_Stage::RuntimeActive>;
-using q8_5120_8704_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg, q8_5120_8704_Stage::RuntimeActive>;
+using q8_5120_8704_C4 = Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_8704_Access::Direct, Cache::ca,
+                                                Cache::cg, q8_5120_8704_Stage::RuntimeActive>;
+using q8_5120_8704_C8 = Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca,
+                                                Cache::cg, q8_5120_8704_Stage::RuntimeActive>;
 using q8_5120_8704_C16 =
-    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg, q8_5120_8704_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_8704_Stage::PaddedZero>;
 using q8_5120_8704_C24 =
-    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg, q8_5120_8704_Stage::PaddedZero>;
-using q8_5120_8704_C32 = Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_8704_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_8704_Stage::PaddedZero>;
+using q8_5120_8704_C32 =
+    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_8704_Stage::RuntimeActive>;
 using q8_5120_8704_C40 =
-    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg, q8_5120_8704_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_8704_Stage::PaddedZero>;
 using q8_5120_8704_C48 =
-    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg, q8_5120_8704_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_8704_Stage::PaddedZero>;
 using q8_5120_8704_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg, q8_5120_8704_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_8704_Stage::PaddedZero>;
 using q8_5120_8704_C64 =
-    Q8A16SlicedKMmaSchedule<64, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg, q8_5120_8704_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<64, 4, 1, 2, q8_5120_8704_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_8704_Stage::PaddedZero>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k8704[] = {
     {8, launch_q8_a16_sliced<q8_5120_8704_Geometry, 8, q8_5120_8704_C8>},
     {16, launch_q8_a16_sliced<q8_5120_8704_Geometry, 16, q8_5120_8704_C16>},
@@ -447,19 +522,26 @@ using q8_5120_10240_Geometry = Q8N5120K10240;
 using q8_5120_10240_Access   = Q8ScaleAccess;
 using q8_5120_10240_Stage    = Q8ActivationStage;
 using q8_5120_10240_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_10240_Access::Direct, Cache::ca, Cache::cg, q8_5120_10240_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_10240_Access::Direct, Cache::ca, Cache::cg,
+                            q8_5120_10240_Stage::RuntimeActive>;
 using q8_5120_10240_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg, q8_5120_10240_Stage::RuntimeActive>;
-using q8_5120_10240_C16 = Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_10240_Stage::RuntimeActive>;
-using q8_5120_10240_C24 = Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_10240_Stage::RuntimeActive>;
-using q8_5120_10240_C32 = Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_10240_Stage::RuntimeActive>;
-using q8_5120_10240_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_10240_Stage::RuntimeActive>;
-using q8_5120_10240_C48 = Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_10240_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_10240_Stage::RuntimeActive>;
+using q8_5120_10240_C16 =
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_10240_Stage::RuntimeActive>;
+using q8_5120_10240_C24 =
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_10240_Stage::RuntimeActive>;
+using q8_5120_10240_C32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_10240_Stage::RuntimeActive>;
+using q8_5120_10240_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_10240_Stage::RuntimeActive>;
+using q8_5120_10240_C48 =
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_10240_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_10240_Stage::RuntimeActive>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k10240[] = {
     {8, launch_q8_a16_sliced<q8_5120_10240_Geometry, 8, q8_5120_10240_C8>},
     {16, launch_q8_a16_sliced<q8_5120_10240_Geometry, 16, q8_5120_10240_C16>},
@@ -473,23 +555,32 @@ using q8_5120_17408_Geometry = Q8N5120K17408;
 using q8_5120_17408_Access   = Q8ScaleAccess;
 using q8_5120_17408_Stage    = Q8ActivationStage;
 using q8_5120_17408_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_17408_Access::Direct, Cache::ca, Cache::cg, q8_5120_17408_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_17408_Access::Direct, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::RuntimeActive>;
 using q8_5120_17408_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg, q8_5120_17408_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::RuntimeActive>;
 using q8_5120_17408_C16 =
-    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg, q8_5120_17408_Stage::ActiveOnly>;
-using q8_5120_17408_C24 = Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_17408_Stage::RuntimeActive>;
-using q8_5120_17408_C32 = Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_17408_Stage::RuntimeActive>;
-using q8_5120_17408_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_5120_17408_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::ActiveOnly>;
+using q8_5120_17408_C24 =
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::RuntimeActive>;
+using q8_5120_17408_C32 =
+    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::RuntimeActive>;
+using q8_5120_17408_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::RuntimeActive>;
 using q8_5120_17408_C48 =
-    Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg, q8_5120_17408_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::ActiveOnly>;
 using q8_5120_17408_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg, q8_5120_17408_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::ActiveOnly>;
 using q8_5120_17408_C64 =
-    Q8A16SlicedKMmaSchedule<64, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg, q8_5120_17408_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<64, 4, 1, 3, q8_5120_17408_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_17408_Stage::ActiveOnly>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k17408[] = {
     {8, launch_q8_a16_sliced<q8_5120_17408_Geometry, 8, q8_5120_17408_C8>},
     {16, launch_q8_a16_sliced<q8_5120_17408_Geometry, 16, q8_5120_17408_C16>},
@@ -506,21 +597,30 @@ using q8_5120_25600_Geometry = Q8N5120K25600;
 using q8_5120_25600_Access   = Q8ScaleAccess;
 using q8_5120_25600_Stage    = Q8ActivationStage;
 using q8_5120_25600_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg, q8_5120_25600_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_25600_Stage::ActiveOnly>;
 using q8_5120_25600_C16 =
-    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg, q8_5120_25600_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_25600_Stage::ActiveOnly>;
 using q8_5120_25600_C24 =
-    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg, q8_5120_25600_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_25600_Stage::ActiveOnly>;
 using q8_5120_25600_C32 =
-    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg, q8_5120_25600_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_25600_Stage::ActiveOnly>;
 using q8_5120_25600_C40 =
-    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg, q8_5120_25600_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_25600_Stage::ActiveOnly>;
 using q8_5120_25600_C48 =
-    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg, q8_5120_25600_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_25600_Stage::ActiveOnly>;
 using q8_5120_25600_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg, q8_5120_25600_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_5120_25600_Access::Shared, Cache::ca, Cache::cg,
+                            q8_5120_25600_Stage::ActiveOnly>;
+
 template <int Rows>
-void q8_5120_25600_launch_tiled(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_5120_25600_launch_tiled(const Tensor& x, const Weight& weight, Tensor& out,
+                                cudaStream_t stream) {
     // Retain the predicated variant on complete tiles: the Full variant regresses T=64.
     using Schedule = Q8A16MmaSchedule<Rows, 64, 128, 16, 16, 1, 1, Q8MmaFragmentPipeline::PingPong,
                                       Cache::cg, Cache::cg, Cache::ca, true>;
@@ -529,6 +629,7 @@ void q8_5120_25600_launch_tiled(const Tensor& x, const Weight& weight, Tensor& o
                                 stream);
     CUDA_CHECK(cudaGetLastError());
 }
+
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k25600[] = {
     {8, launch_q8_a16_sliced<q8_5120_25600_Geometry, 8, q8_5120_25600_C8>},
     {16, launch_q8_a16_sliced<q8_5120_25600_Geometry, 16, q8_5120_25600_C16>},
@@ -544,18 +645,23 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n5120_k25600[] = {
 #if NINFER_TARGET_SPARK
 template <class Base>
 struct q8_6144_2560_Q8N6144K2560Schedule : Base {};
-using q8_6144_2560_Gemv    = Q8A16GemvSchedule<4, 2, 2, 2560, 4>;
-using q8_6144_2560_Small8  = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_6144_2560_Small16 = Q8A16SlicedKMmaSchedule<16, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_6144_2560_Small24 = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_6144_2560_Small40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
+
+using q8_6144_2560_Gemv   = Q8A16GemvSchedule<4, 2, 2, 2560, 4>;
+using q8_6144_2560_Small8 = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_6144_2560_Small16 =
+    Q8A16SlicedKMmaSchedule<16, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 2560>;
+using q8_6144_2560_Small24 =
+    Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 2560>;
+using q8_6144_2560_Small40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 2560>;
 using q8_6144_2560_Hot64   = Q8A16TmaMmaSchedule<64, 64, 64, 16, 3, 8, 2560>;
 using q8_6144_2560_Hot96   = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 2560>;
 using q8_6144_2560_Bulk128 = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 2560>;
+
 template <class Schedule>
 void q8_6144_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<q8_6144_2560_Q8N6144K2560Schedule<Schedule>>(
@@ -563,6 +669,7 @@ void q8_6144_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_6144_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<Schedule>(
@@ -570,6 +677,7 @@ void q8_6144_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cud
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_6144_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_tma_mma<q8_6144_2560_Q8N6144K2560Schedule<Schedule>>(
@@ -577,6 +685,7 @@ void q8_6144_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaSt
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n6144_k2560(std::int32_t tokens) {
     if (tokens <= 8) return q8_6144_2560_sliced<q8_6144_2560_Small8>;
     if (tokens <= 16) return q8_6144_2560_sliced<q8_6144_2560_Small16>;
@@ -590,31 +699,34 @@ Q8Launch select_q8_n6144_k2560(std::int32_t tokens) {
     return q8_6144_2560_tma<q8_6144_2560_Bulk128>;
 }
 #else
-using q8_6144_2560_S0  = Q8A16GemvSchedule<16, 1, 2, 2560, 4>;
-using q8_6144_2560_S1  = Q8A16SlicedKMmaSchedule<16, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_6144_2560_S2  = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_6144_2560_S3  = Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 2, 1, 2560, Cache::cg, Cache::ca, true>;
-using q8_6144_2560_S4  = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_6144_2560_S5  = Q8A16MmaSchedule<32, 32, 128, 16, 16, 2, 3>;
-using q8_6144_2560_S6  = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_6144_2560_S7  = Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
-using q8_6144_2560_S8  = Q8A16MmaSchedule<48, 96, 64, 16, 24, 2, 2, Q8MmaFragmentPipeline::PingPong>;
-using q8_6144_2560_S9  = Q8A16MmaSchedule<64, 48, 128, 16, 24, 1, 2>;
+using q8_6144_2560_S0 = Q8A16GemvSchedule<16, 1, 2, 2560, 4>;
+using q8_6144_2560_S1 = Q8A16SlicedKMmaSchedule<16, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_6144_2560_S2 = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_6144_2560_S3 =
+    Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 2, 1, 2560, Cache::cg, Cache::ca, true>;
+using q8_6144_2560_S4 = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_6144_2560_S5 = Q8A16MmaSchedule<32, 32, 128, 16, 16, 2, 3>;
+using q8_6144_2560_S6 = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_6144_2560_S7 = Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
+using q8_6144_2560_S8 = Q8A16MmaSchedule<48, 96, 64, 16, 24, 2, 2, Q8MmaFragmentPipeline::PingPong>;
+using q8_6144_2560_S9 = Q8A16MmaSchedule<64, 48, 128, 16, 24, 1, 2>;
 using q8_6144_2560_S10 = Q8A16MmaSchedule<48, 128, 64, 16, 16, 2, 2, Q8MmaFragmentPipeline::Serial>;
-using q8_6144_2560_S11 = Q8A16MmaSchedule<64, 64, 64, 32, 16, 2, 3, Q8MmaFragmentPipeline::Serial, Cache::cg,
-                             Cache::cg, Cache::ca, false, 2560, 20>;
-using q8_6144_2560_S12 = Q8A16MmaSchedule<64, 128, 64, 32, 32, 2, 2, Q8MmaFragmentPipeline::Serial, Cache::cg,
-                             Cache::cg, Cache::ca, false, 2560, 20>;
+using q8_6144_2560_S11 = Q8A16MmaSchedule<64, 64, 64, 32, 16, 2, 3, Q8MmaFragmentPipeline::Serial,
+                                          Cache::cg, Cache::cg, Cache::ca, false, 2560, 20>;
+using q8_6144_2560_S12 = Q8A16MmaSchedule<64, 128, 64, 32, 32, 2, 2, Q8MmaFragmentPipeline::Serial,
+                                          Cache::cg, Cache::cg, Cache::ca, false, 2560, 20>;
+
 template <class Schedule>
 void q8_6144_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<Schedule>(q8_linear_operands(x, weight),
                                  LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                  LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_6144_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<Schedule>(
@@ -622,12 +734,14 @@ void q8_6144_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_6144_2560_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_mma<Schedule>(q8_linear_operands(x, weight),
                                 LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                 LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_6144_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<Schedule>(
@@ -635,6 +749,7 @@ void q8_6144_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cud
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n6144_k2560(std::int32_t tokens) {
     if (tokens <= 16) return q8_6144_2560_sliced<q8_6144_2560_S1>;
     if (tokens <= 24) return q8_6144_2560_sliced<q8_6144_2560_S2>;
@@ -654,23 +769,29 @@ Q8Launch select_q8_n6144_k2560(std::int32_t tokens) {
 using q8_6144_5120_Geometry = Q8N6144K5120;
 using q8_6144_5120_Access   = Q8ScaleAccess;
 using q8_6144_5120_Stage    = Q8ActivationStage;
-using q8_6144_5120_C4       = Q8A16SlicedKMmaSchedule<8, 16, 1, 2, q8_6144_5120_Access::Direct, Cache::ca, Cache::cg,
-                                         q8_6144_5120_Stage::RuntimeActive>;
-using q8_6144_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg, q8_6144_5120_Stage::ActiveOnly>;
+using q8_6144_5120_C4 = Q8A16SlicedKMmaSchedule<8, 16, 1, 2, q8_6144_5120_Access::Direct, Cache::ca,
+                                                Cache::cg, q8_6144_5120_Stage::RuntimeActive>;
+using q8_6144_5120_C8 = Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_6144_5120_Access::Shared, Cache::ca,
+                                                Cache::cg, q8_6144_5120_Stage::ActiveOnly>;
 // Bound registers to allow three resident 256-thread CTAs per SM.
 using q8_6144_5120_C16 =
-    Q8A16SlicedKMmaSchedule<16, 8, 1, 3, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg, q8_6144_5120_Stage::ActiveOnly>;
-using q8_6144_5120_C24 = Q8A16SlicedKMmaSchedule<24, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_6144_5120_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 3, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_6144_5120_Stage::ActiveOnly>;
+using q8_6144_5120_C24 =
+    Q8A16SlicedKMmaSchedule<24, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_6144_5120_Stage::RuntimeActive>;
 using q8_6144_5120_C32 =
-    Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg, q8_6144_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_6144_5120_Stage::ActiveOnly>;
 using q8_6144_5120_C40 =
-    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg, q8_6144_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_6144_5120_Stage::ActiveOnly>;
 using q8_6144_5120_C48 =
-    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg, q8_6144_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_6144_5120_Stage::ActiveOnly>;
 using q8_6144_5120_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg, q8_6144_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_6144_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_6144_5120_Stage::ActiveOnly>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n6144_k5120[] = {
     {8, launch_q8_a16_sliced<q8_6144_5120_Geometry, 8, q8_6144_5120_C8>},
     {16, launch_q8_a16_sliced<q8_6144_5120_Geometry, 16, q8_6144_5120_C16>},
@@ -695,23 +816,29 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n6144_k5120[] = {
 using q8_7168_5120_Geometry = Q8N7168K5120;
 using q8_7168_5120_Access   = Q8ScaleAccess;
 using q8_7168_5120_Stage    = Q8ActivationStage;
-using q8_7168_5120_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_7168_5120_Access::Direct, Cache::ca, Cache::cg, q8_7168_5120_Stage::RuntimeActive>;
-using q8_7168_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg, q8_7168_5120_Stage::ActiveOnly>;
+using q8_7168_5120_C4 = Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_7168_5120_Access::Direct, Cache::ca,
+                                                Cache::cg, q8_7168_5120_Stage::RuntimeActive>;
+using q8_7168_5120_C8 = Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca,
+                                                Cache::cg, q8_7168_5120_Stage::ActiveOnly>;
 // Bound registers to allow six resident 128-thread CTAs per SM.
-using q8_7168_5120_C16 = Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_7168_5120_Stage::RuntimeActive>;
-using q8_7168_5120_C24 = Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_7168_5120_Stage::RuntimeActive>;
-using q8_7168_5120_C32 = Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_7168_5120_Stage::RuntimeActive>;
-using q8_7168_5120_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_7168_5120_Stage::RuntimeActive>;
-using q8_7168_5120_C48 = Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_7168_5120_Stage::RuntimeActive>;
-using q8_7168_5120_C56 = Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_7168_5120_Stage::RuntimeActive>;
+using q8_7168_5120_C16 =
+    Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_7168_5120_Stage::RuntimeActive>;
+using q8_7168_5120_C24 =
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_7168_5120_Stage::RuntimeActive>;
+using q8_7168_5120_C32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_7168_5120_Stage::RuntimeActive>;
+using q8_7168_5120_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_7168_5120_Stage::RuntimeActive>;
+using q8_7168_5120_C48 =
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_7168_5120_Stage::RuntimeActive>;
+using q8_7168_5120_C56 =
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_7168_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_7168_5120_Stage::RuntimeActive>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n7168_k5120[] = {
     {8, launch_q8_a16_sliced<q8_7168_5120_Geometry, 8, q8_7168_5120_C8>},
     {16, launch_q8_a16_sliced<q8_7168_5120_Geometry, 16, q8_7168_5120_C16>},
@@ -726,19 +853,24 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n7168_k5120[] = {
 #if NINFER_TARGET_SPARK
 template <class Base>
 struct q8_8192_2560_Q8N8192K2560Schedule : Base {};
-using q8_8192_2560_Gemv    = Q8A16GemvSchedule<4, 2, 2, 2560, 4>;
-using q8_8192_2560_Small8  = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_8192_2560_Small16 = Q8A16SlicedKMmaSchedule<16, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_8192_2560_Small24 = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_8192_2560_Small40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
+
+using q8_8192_2560_Gemv   = Q8A16GemvSchedule<4, 2, 2, 2560, 4>;
+using q8_8192_2560_Small8 = Q8A16SlicedKMmaSchedule<8, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_8192_2560_Small16 =
+    Q8A16SlicedKMmaSchedule<16, 8, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 2560>;
+using q8_8192_2560_Small24 =
+    Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 2560>;
+using q8_8192_2560_Small40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 2560>;
 using q8_8192_2560_Hot32   = Q8A16TmaMmaSchedule<64, 32, 32, 16, 3, 8, 2560>;
 using q8_8192_2560_Hot64   = Q8A16TmaMmaSchedule<64, 64, 64, 16, 3, 8, 2560>;
 using q8_8192_2560_Hot96   = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 2560>;
 using q8_8192_2560_Bulk128 = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 2560>;
+
 template <class Schedule>
 void q8_8192_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<q8_8192_2560_Q8N8192K2560Schedule<Schedule>>(
@@ -746,6 +878,7 @@ void q8_8192_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_8192_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<q8_8192_2560_Q8N8192K2560Schedule<Schedule>>(
@@ -753,6 +886,7 @@ void q8_8192_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cud
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_8192_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_tma_mma<q8_8192_2560_Q8N8192K2560Schedule<Schedule>>(
@@ -760,6 +894,7 @@ void q8_8192_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaSt
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n8192_k2560(std::int32_t tokens) {
     if (tokens <= 8) return q8_8192_2560_sliced<q8_8192_2560_Small8>;
     if (tokens <= 16) return q8_8192_2560_sliced<q8_8192_2560_Small16>;
@@ -784,23 +919,29 @@ Q8Launch select_q8_n8192_k2560(std::int32_t tokens) {
 using q8_8704_5120_Geometry = Q8N8704K5120;
 using q8_8704_5120_Access   = Q8ScaleAccess;
 using q8_8704_5120_Stage    = Q8ActivationStage;
-using q8_8704_5120_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_8704_5120_Access::Direct, Cache::ca, Cache::cg, q8_8704_5120_Stage::RuntimeActive>;
-using q8_8704_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg, q8_8704_5120_Stage::ActiveOnly>;
+using q8_8704_5120_C4 = Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_8704_5120_Access::Direct, Cache::ca,
+                                                Cache::cg, q8_8704_5120_Stage::RuntimeActive>;
+using q8_8704_5120_C8 = Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca,
+                                                Cache::cg, q8_8704_5120_Stage::ActiveOnly>;
 // Bound registers to allow six resident 128-thread CTAs per SM.
-using q8_8704_5120_C16 = Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_8704_5120_Stage::RuntimeActive>;
-using q8_8704_5120_C24 = Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_8704_5120_Stage::RuntimeActive>;
-using q8_8704_5120_C32 = Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_8704_5120_Stage::RuntimeActive>;
-using q8_8704_5120_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_8704_5120_Stage::RuntimeActive>;
-using q8_8704_5120_C48 = Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_8704_5120_Stage::RuntimeActive>;
-using q8_8704_5120_C56 = Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_8704_5120_Stage::RuntimeActive>;
+using q8_8704_5120_C16 =
+    Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_8704_5120_Stage::RuntimeActive>;
+using q8_8704_5120_C24 =
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_8704_5120_Stage::RuntimeActive>;
+using q8_8704_5120_C32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_8704_5120_Stage::RuntimeActive>;
+using q8_8704_5120_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_8704_5120_Stage::RuntimeActive>;
+using q8_8704_5120_C48 =
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_8704_5120_Stage::RuntimeActive>;
+using q8_8704_5120_C56 =
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_8704_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_8704_5120_Stage::RuntimeActive>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n8704_k5120[] = {
     {8, launch_q8_a16_sliced<q8_8704_5120_Geometry, 8, q8_8704_5120_C8>},
     {16, launch_q8_a16_sliced<q8_8704_5120_Geometry, 16, q8_8704_5120_C16>},
@@ -817,37 +958,43 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n9216_k2048[] = {
     {128, launch_q8_a16_mma_r32_t128},
     {0, launch_q8_a16_mma_r64_t128},
 };
-using q8_10240_2560_S0  = Q8A16GemvSchedule<4, 1, 2, 2560, 4>;
-using q8_10240_2560_S1  = Q8A16SlicedKMmaSchedule<16, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_10240_2560_S2  = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_10240_2560_S3  = Q8A16SlicedKMmaSchedule<32, 2, 2, 2, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_10240_2560_S4  = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_10240_2560_S5  = Q8A16SlicedKMmaSchedule<32, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_10240_2560_S6  = Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
-using q8_10240_2560_S7  = Q8A16MmaSchedule<32, 80, 64, 32, 16, 2, 3, Q8MmaFragmentPipeline::PingPong>;
-using q8_10240_2560_S8  = Q8A16MmaSchedule<64, 48, 128, 16, 24, 1, 2>;
-using q8_10240_2560_S9  = Q8A16MmaSchedule<64, 128, 64, 64, 16, 2, 2, Q8MmaFragmentPipeline::PingPong, Cache::cg,
-                             Cache::cg, Cache::cg>;
-using q8_10240_2560_S10 = Q8A16MmaSchedule<64, 128, 64, 32, 16, 2, 2, Q8MmaFragmentPipeline::Serial>;
-using q8_10240_2560_S11 = Q8A16MmaSchedule<64, 128, 64, 32, 32, 2, 2, Q8MmaFragmentPipeline::Serial, Cache::cg,
-                             Cache::cg, Cache::ca, false, 2560, 20>;
+using q8_10240_2560_S0 = Q8A16GemvSchedule<4, 1, 2, 2560, 4>;
+using q8_10240_2560_S1 = Q8A16SlicedKMmaSchedule<16, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                 Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_10240_2560_S2 = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                 Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_10240_2560_S3 = Q8A16SlicedKMmaSchedule<32, 2, 2, 2, Q8ScaleAccess::Shared, Cache::ca,
+                                                 Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_10240_2560_S4 = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                 Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_10240_2560_S5 = Q8A16SlicedKMmaSchedule<32, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                 Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_10240_2560_S6 = Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
+using q8_10240_2560_S7 =
+    Q8A16MmaSchedule<32, 80, 64, 32, 16, 2, 3, Q8MmaFragmentPipeline::PingPong>;
+using q8_10240_2560_S8 = Q8A16MmaSchedule<64, 48, 128, 16, 24, 1, 2>;
+using q8_10240_2560_S9 =
+    Q8A16MmaSchedule<64, 128, 64, 64, 16, 2, 2, Q8MmaFragmentPipeline::PingPong, Cache::cg,
+                     Cache::cg, Cache::cg>;
+using q8_10240_2560_S10 =
+    Q8A16MmaSchedule<64, 128, 64, 32, 16, 2, 2, Q8MmaFragmentPipeline::Serial>;
+using q8_10240_2560_S11 = Q8A16MmaSchedule<64, 128, 64, 32, 32, 2, 2, Q8MmaFragmentPipeline::Serial,
+                                           Cache::cg, Cache::cg, Cache::ca, false, 2560, 20>;
+
 template <class Schedule>
 void q8_10240_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<Schedule>(q8_linear_operands(x, weight),
                                  LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                  LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_10240_2560_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_mma<Schedule>(q8_linear_operands(x, weight),
                                 LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                 LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_10240_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<Schedule>(
@@ -855,17 +1002,13 @@ void q8_10240_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n10240_k2560[] = {
-    {16, q8_10240_2560_sliced<q8_10240_2560_S1>},
-    {24, q8_10240_2560_sliced<q8_10240_2560_S2>},
-    {32, q8_10240_2560_sliced<q8_10240_2560_S3>},
-    {40, q8_10240_2560_sliced<q8_10240_2560_S4>},
-    {48, q8_10240_2560_sliced<q8_10240_2560_S5>},
-    {64, q8_10240_2560_mma<q8_10240_2560_S6>},
-    {67, q8_10240_2560_mma<q8_10240_2560_S7>},
-    {96, q8_10240_2560_mma<q8_10240_2560_S8>},
-    {127, q8_10240_2560_mma<q8_10240_2560_S9>},
-    {128, q8_10240_2560_mma<q8_10240_2560_S10>},
+    {16, q8_10240_2560_sliced<q8_10240_2560_S1>}, {24, q8_10240_2560_sliced<q8_10240_2560_S2>},
+    {32, q8_10240_2560_sliced<q8_10240_2560_S3>}, {40, q8_10240_2560_sliced<q8_10240_2560_S4>},
+    {48, q8_10240_2560_sliced<q8_10240_2560_S5>}, {64, q8_10240_2560_mma<q8_10240_2560_S6>},
+    {67, q8_10240_2560_mma<q8_10240_2560_S7>},    {96, q8_10240_2560_mma<q8_10240_2560_S8>},
+    {127, q8_10240_2560_mma<q8_10240_2560_S9>},   {128, q8_10240_2560_mma<q8_10240_2560_S10>},
     {0, q8_10240_2560_mma<q8_10240_2560_S11>},
 };
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n12288_k2048[] = {
@@ -873,19 +1016,23 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n12288_k2048[] = {
     {0, launch_q8_a16_mma_r64_t128},
 };
 #if NINFER_TARGET_SPARK
-using q8_12288_2560_Gemv    = Q8A16GemvSchedule<8, 1, 2, 2560, 1>;
-using q8_12288_2560_Small   = Q8A16SlicedKMmaSchedule<16, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_12288_2560_Medium  = Q8A16MmaSchedule<32, 32, 128, 16, 16, 2, 3>;
-using q8_12288_2560_Group32 = Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 1, 1, 2560, Cache::cg, Cache::ca, true>;
-using q8_12288_2560_Mid1    = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_12288_2560_Mid2    = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
+using q8_12288_2560_Gemv  = Q8A16GemvSchedule<8, 1, 2, 2560, 1>;
+using q8_12288_2560_Small = Q8A16SlicedKMmaSchedule<16, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_12288_2560_Medium = Q8A16MmaSchedule<32, 32, 128, 16, 16, 2, 3>;
+using q8_12288_2560_Group32 =
+    Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 1, 1, 2560, Cache::cg, Cache::ca, true>;
+using q8_12288_2560_Mid1 = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                   Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_12288_2560_Mid2 = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                   Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+
 template <class Base>
 struct q8_12288_2560_Q8N12288K2560Schedule : Base {};
+
 using q8_12288_2560_Hot96   = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 2560>;
 using q8_12288_2560_Bulk128 = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 2560>;
+
 template <class Schedule>
 void q8_12288_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_tma_mma<q8_12288_2560_Q8N12288K2560Schedule<Schedule>>(
@@ -893,6 +1040,7 @@ void q8_12288_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_12288_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<q8_12288_2560_Q8N12288K2560Schedule<Schedule>>(
@@ -900,6 +1048,7 @@ void q8_12288_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cuda
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_12288_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<q8_12288_2560_Q8N12288K2560Schedule<Schedule>>(
@@ -907,13 +1056,16 @@ void q8_12288_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void q8_12288_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_12288_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out,
+                           cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<q8_12288_2560_Q8N12288K2560Schedule<Schedule>>(
         q8_linear_operands(x, weight),
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_12288_2560_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_mma<q8_12288_2560_Q8N12288K2560Schedule<Schedule>>(
@@ -921,6 +1073,7 @@ void q8_12288_2560_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n12288_k2560(std::int32_t tokens) {
     if (tokens <= 16) return q8_12288_2560_sliced<q8_12288_2560_Small>;
     if (tokens == 32) return q8_12288_2560_grouped<q8_12288_2560_Group32>;
@@ -930,49 +1083,61 @@ Q8Launch select_q8_n12288_k2560(std::int32_t tokens) {
     if (tokens == 64) return q8_12288_2560_mma<q8_instances::MmaR48T64>;
     if (tokens < 64) return q8_12288_2560_mma<q8_instances::MmaR32T64>;
     if (tokens >= 1024 && tokens % 128 == 0) return launch_q8_n12288_k2560_bulk_full;
-    if (tokens <= 96 || (tokens > 128 && tokens <= 192)) return q8_12288_2560_tma<q8_12288_2560_Hot96>;
+    if (tokens <= 96 || (tokens > 128 && tokens <= 192))
+        return q8_12288_2560_tma<q8_12288_2560_Hot96>;
     return q8_12288_2560_tma<q8_12288_2560_Bulk128>;
 }
 #else
 template <class Schedule>
-void q8_12288_2560_packed_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_12288_2560_packed_gemv(const Tensor& x, const Weight& weight, Tensor& out,
+                               cudaStream_t stream) {
     launch_q8_a16_gemv<Schedule>(q8_linear_operands(x, weight),
                                  LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                  LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void q8_12288_2560_packed_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_12288_2560_packed_sliced(const Tensor& x, const Weight& weight, Tensor& out,
+                                 cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<Schedule>(
         q8_linear_operands(x, weight),
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void q8_12288_2560_packed_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_12288_2560_packed_grouped(const Tensor& x, const Weight& weight, Tensor& out,
+                                  cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<Schedule>(
         q8_linear_operands(x, weight),
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void q8_12288_2560_packed_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_12288_2560_packed_mma(const Tensor& x, const Weight& weight, Tensor& out,
+                              cudaStream_t stream) {
     launch_q8_a16_mma<Schedule>(q8_linear_operands(x, weight),
                                 LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                 LinearIdentityEpilogue{}, stream);
 }
+
 struct q8_12288_2560_Routes {
     template <class S>
     static Q8Launch gemv() {
         return q8_12288_2560_packed_gemv<S>;
     }
+
     template <class S>
     static Q8Launch sliced() {
         return q8_12288_2560_packed_sliced<S>;
     }
+
     template <class S>
     static Q8Launch grouped() {
         return q8_12288_2560_packed_grouped<S>;
     }
+
     template <class S>
     static Q8Launch mma() {
         if constexpr (std::is_same_v<S, q8_instances::MmaR32T64>)
@@ -983,6 +1148,7 @@ struct q8_12288_2560_Routes {
             return q8_12288_2560_packed_mma<S>;
     }
 };
+
 Q8Launch select_q8_n12288_k2560(std::int32_t tokens) {
     return q8_n12288_k2560::select(tokens, q8_12288_2560_Routes{});
 }
@@ -990,23 +1156,30 @@ Q8Launch select_q8_n12288_k2560(std::int32_t tokens) {
 #if NINFER_TARGET_SPARK
 template <class Base>
 struct q8_12288_4096_Q8N12288K4096Schedule : Base {};
-using q8_12288_4096_Simt4   = Q8A16SimtSchedule<4, 4, 2, 16, 2, Cache::cg, 2>;
-using q8_12288_4096_Simt8   = Q8A16SimtSchedule<8, 8, 1, 32, 2, Cache::cg, 1>;
-using q8_12288_4096_Small32 = Q8A16SlicedKMmaSchedule<32, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 4096>;
-using q8_12288_4096_Group16 = Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 4096, Cache::cg, Cache::ca, true>;
-using q8_12288_4096_Group32 = Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 1, 1, 4096, Cache::cg, Cache::ca, true>;
-using q8_12288_4096_Small40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 4096>;
+
+using q8_12288_4096_Simt4 = Q8A16SimtSchedule<4, 4, 2, 16, 2, Cache::cg, 2>;
+using q8_12288_4096_Simt8 = Q8A16SimtSchedule<8, 8, 1, 32, 2, Cache::cg, 1>;
+using q8_12288_4096_Small32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 4096>;
+using q8_12288_4096_Group16 =
+    Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 4096, Cache::cg, Cache::ca, true>;
+using q8_12288_4096_Group32 =
+    Q8A16GroupedSlicedKMmaSchedule<32, 2, 2, 1, 1, 4096, Cache::cg, Cache::ca, true>;
+using q8_12288_4096_Small40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
+                            Q8ActivationStage::PaddedZero, 4096>;
 using q8_12288_4096_Hot64   = Q8A16TmaMmaSchedule<64, 64, 64, 16, 3, 8, 4096>;
 using q8_12288_4096_Hot96   = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 4096>;
 using q8_12288_4096_Bulk128 = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 4096>;
+
 template <class Schedule>
 void q8_12288_4096_simt(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_simt<Schedule>(q8_linear_operands(x, weight),
                                  LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                  LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_12288_4096_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<q8_12288_4096_Q8N12288K4096Schedule<Schedule>>(
@@ -1014,13 +1187,16 @@ void q8_12288_4096_sliced(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void q8_12288_4096_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_12288_4096_grouped(const Tensor& x, const Weight& weight, Tensor& out,
+                           cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<Schedule>(
         q8_linear_operands(x, weight),
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_12288_4096_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_tma_mma<q8_12288_4096_Q8N12288K4096Schedule<Schedule>>(
@@ -1028,6 +1204,7 @@ void q8_12288_4096_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n12288_k4096(std::int32_t tokens) {
     if (tokens <= 8) return q8_12288_4096_simt<q8_12288_4096_Simt8>;
     if (tokens <= 32) return q8_12288_4096_sliced<q8_12288_4096_Small32>;
@@ -1044,22 +1221,30 @@ using q8_14336_5120_Geometry = Q8N14336K5120;
 using q8_14336_5120_Access   = Q8ScaleAccess;
 using q8_14336_5120_Stage    = Q8ActivationStage;
 using q8_14336_5120_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_14336_5120_Access::Direct, Cache::ca, Cache::cg, q8_14336_5120_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_14336_5120_Access::Direct, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::RuntimeActive>;
 using q8_14336_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg, q8_14336_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::ActiveOnly>;
 // Bound registers to allow six resident 128-thread CTAs per SM.
-using q8_14336_5120_C16 = Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_14336_5120_Stage::RuntimeActive>;
-using q8_14336_5120_C24 = Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_14336_5120_Stage::RuntimeActive>;
-using q8_14336_5120_C32 = Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_14336_5120_Stage::RuntimeActive>;
-using q8_14336_5120_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_14336_5120_Stage::RuntimeActive>;
-using q8_14336_5120_C48 = Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_14336_5120_Stage::RuntimeActive>;
-using q8_14336_5120_C56 = Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_14336_5120_Stage::RuntimeActive>;
+using q8_14336_5120_C16 =
+    Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::RuntimeActive>;
+using q8_14336_5120_C24 =
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::RuntimeActive>;
+using q8_14336_5120_C32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::RuntimeActive>;
+using q8_14336_5120_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::RuntimeActive>;
+using q8_14336_5120_C48 =
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::RuntimeActive>;
+using q8_14336_5120_C56 =
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_14336_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_14336_5120_Stage::RuntimeActive>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n14336_k5120[] = {
     {8, launch_q8_a16_sliced<q8_14336_5120_Geometry, 8, q8_14336_5120_C8>},
     {16, launch_q8_a16_sliced<q8_14336_5120_Geometry, 16, q8_14336_5120_C16>},
@@ -1074,21 +1259,24 @@ inline constexpr LinearShapeBand<Q8Launch> q8_bands_n14336_k5120[] = {
 #if NINFER_TARGET_SPARK
 template <class Base>
 struct q8_16384_2560_Q8N16384K2560Schedule : Base {};
-using q8_16384_2560_S0      = Q8A16GemvSchedule<8, 1, 2, 2560, 8>;
-using q8_16384_2560_S1      = Q8A16SlicedKMmaSchedule<8, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_16384_2560_S2      = Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 2560, Cache::cg, Cache::ca, true>;
-using q8_16384_2560_S3      = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_16384_2560_S4      = Q8A16SlicedKMmaSchedule<32, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_16384_2560_S5      = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                        Q8ActivationStage::PaddedZero, 2560>;
-using q8_16384_2560_S6      = Q8A16MmaSchedule<64, 48, 128, 16, 24, 1, 2>;
-using q8_16384_2560_S7      = Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
-using q8_16384_2560_S8      = Q8A16MmaSchedule<64, 64, 128, 32, 16, 1, 2>;
-using q8_16384_2560_Hot96   = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 2560>;
+
+using q8_16384_2560_S0 = Q8A16GemvSchedule<8, 1, 2, 2560, 8>;
+using q8_16384_2560_S1 = Q8A16SlicedKMmaSchedule<8, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                 Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S2 =
+    Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 2560, Cache::cg, Cache::ca, true>;
+using q8_16384_2560_S3    = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S4    = Q8A16SlicedKMmaSchedule<32, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S5    = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                    Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S6    = Q8A16MmaSchedule<64, 48, 128, 16, 24, 1, 2>;
+using q8_16384_2560_S7    = Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
+using q8_16384_2560_S8    = Q8A16MmaSchedule<64, 64, 128, 32, 16, 1, 2>;
+using q8_16384_2560_Hot96 = Q8A16TmaMmaSchedule<64, 96, 64, 16, 2, 8, 2560>;
 using q8_16384_2560_Bulk128 = Q8A16TmaMmaSchedule<64, 128, 64, 16, 2, 8, 2560>;
+
 template <class Schedule>
 void q8_16384_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<q8_16384_2560_Q8N16384K2560Schedule<Schedule>>(
@@ -1096,13 +1284,16 @@ void q8_16384_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cuda
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void q8_16384_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_16384_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out,
+                           cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<q8_16384_2560_Q8N16384K2560Schedule<Schedule>>(
         q8_linear_operands(x, weight),
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_16384_2560_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_mma<q8_16384_2560_Q8N16384K2560Schedule<Schedule>>(
@@ -1110,6 +1301,7 @@ void q8_16384_2560_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_16384_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<q8_16384_2560_Q8N16384K2560Schedule<Schedule>>(
@@ -1117,6 +1309,7 @@ void q8_16384_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_16384_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_tma_mma<q8_16384_2560_Q8N16384K2560Schedule<Schedule>>(
@@ -1124,6 +1317,7 @@ void q8_16384_2560_tma(const Tensor& x, const Weight& weight, Tensor& out, cudaS
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n16384_k2560(std::int32_t tokens) {
     if (tokens <= 8) return q8_16384_2560_sliced<q8_16384_2560_S1>;
     if (tokens <= 16) return q8_16384_2560_grouped<q8_16384_2560_S2>;
@@ -1141,43 +1335,49 @@ Q8Launch select_q8_n16384_k2560(std::int32_t tokens) {
     return q8_16384_2560_tma<q8_16384_2560_Bulk128>;
 }
 #else
-using q8_16384_2560_S0  = Q8A16GemvSchedule<8, 1, 2, 2560, 8>;
-using q8_16384_2560_S1  = Q8A16SlicedKMmaSchedule<8, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_16384_2560_S2  = Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 2560, Cache::cg, Cache::ca, true>;
-using q8_16384_2560_S3  = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_16384_2560_S4  = Q8A16SlicedKMmaSchedule<32, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
-using q8_16384_2560_S5  = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca, Cache::cg,
-                                    Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S0 = Q8A16GemvSchedule<8, 1, 2, 2560, 8>;
+using q8_16384_2560_S1 = Q8A16SlicedKMmaSchedule<8, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                 Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S2 =
+    Q8A16GroupedSlicedKMmaSchedule<16, 2, 2, 2, 1, 2560, Cache::cg, Cache::ca, true>;
+using q8_16384_2560_S3  = Q8A16SlicedKMmaSchedule<24, 4, 1, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                  Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S4  = Q8A16SlicedKMmaSchedule<32, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                  Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
+using q8_16384_2560_S5  = Q8A16SlicedKMmaSchedule<40, 4, 2, 1, Q8ScaleAccess::Shared, Cache::ca,
+                                                  Cache::cg, Q8ActivationStage::PaddedZero, 2560>;
 using q8_16384_2560_S6  = Q8A16MmaSchedule<64, 48, 128, 16, 24, 1, 2>;
 using q8_16384_2560_S7  = Q8A16MmaSchedule<32, 64, 64, 32, 16, 2, 3>;
 using q8_16384_2560_S8  = Q8A16MmaSchedule<64, 64, 128, 32, 16, 1, 2>;
 using q8_16384_2560_S9  = Q8A16MmaSchedule<64, 96, 64, 64, 16, 2, 2>;
-using q8_16384_2560_S10 = Q8A16MmaSchedule<64, 128, 64, 32, 32, 2, 2, Q8MmaFragmentPipeline::Serial, Cache::cg,
-                             Cache::cg, Cache::ca, false, 2560, 20>;
-using q8_16384_2560_S11 = Q8A16MmaSchedule<64, 64, 64, 32, 16, 2, 3, Q8MmaFragmentPipeline::Serial, Cache::cg,
-                             Cache::cg, Cache::ca, false, 2560, 20>;
+using q8_16384_2560_S10 = Q8A16MmaSchedule<64, 128, 64, 32, 32, 2, 2, Q8MmaFragmentPipeline::Serial,
+                                           Cache::cg, Cache::cg, Cache::ca, false, 2560, 20>;
+using q8_16384_2560_S11 = Q8A16MmaSchedule<64, 64, 64, 32, 16, 2, 3, Q8MmaFragmentPipeline::Serial,
+                                           Cache::cg, Cache::cg, Cache::ca, false, 2560, 20>;
+
 template <class Schedule>
 void q8_16384_2560_gemv(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_gemv<Schedule>(q8_linear_operands(x, weight),
                                  LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                  LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
-void q8_16384_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
+void q8_16384_2560_grouped(const Tensor& x, const Weight& weight, Tensor& out,
+                           cudaStream_t stream) {
     launch_q8_a16_grouped_sliced_k_mma<Schedule>(
         q8_linear_operands(x, weight),
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_16384_2560_mma(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_mma<Schedule>(q8_linear_operands(x, weight),
                                 LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
                                 LinearIdentityEpilogue{}, stream);
 }
+
 template <class Schedule>
 void q8_16384_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
     launch_q8_a16_sliced_k_mma<Schedule>(
@@ -1185,6 +1385,7 @@ void q8_16384_2560_sliced(const Tensor& x, const Weight& weight, Tensor& out, cu
         LinearBf16Output{static_cast<__nv_bfloat16*>(out.data), out.ne[0]},
         LinearIdentityEpilogue{}, stream);
 }
+
 Q8Launch select_q8_n16384_k2560(std::int32_t tokens) {
     if (tokens <= 8) return q8_16384_2560_sliced<q8_16384_2560_S1>;
     if (tokens <= 16) return q8_16384_2560_grouped<q8_16384_2560_S2>;
@@ -1215,19 +1416,26 @@ using q8_17408_5120_Geometry = Q8N17408K5120;
 using q8_17408_5120_Access   = Q8ScaleAccess;
 using q8_17408_5120_Stage    = Q8ActivationStage;
 using q8_17408_5120_C4 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_17408_5120_Access::Direct, Cache::ca, Cache::cg, q8_17408_5120_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_17408_5120_Access::Direct, Cache::ca, Cache::cg,
+                            q8_17408_5120_Stage::PaddedZero>;
 using q8_17408_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg, q8_17408_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_17408_5120_Stage::ActiveOnly>;
 using q8_17408_5120_C16 =
-    Q8A16SlicedKMmaSchedule<16, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg, q8_17408_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<16, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_17408_5120_Stage::ActiveOnly>;
 using q8_17408_5120_C24 =
-    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg, q8_17408_5120_Stage::ActiveOnly>;
-using q8_17408_5120_C32 = Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_17408_5120_Stage::RuntimeActive>;
-using q8_17408_5120_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_17408_5120_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_17408_5120_Stage::ActiveOnly>;
+using q8_17408_5120_C32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_17408_5120_Stage::RuntimeActive>;
+using q8_17408_5120_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_17408_5120_Stage::RuntimeActive>;
 using q8_17408_5120_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg, q8_17408_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_17408_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_17408_5120_Stage::ActiveOnly>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n17408_k5120[] = {
     {8, launch_q8_a16_sliced<q8_17408_5120_Geometry, 8, q8_17408_5120_C8>},
     {16, launch_q8_a16_sliced<q8_17408_5120_Geometry, 16, q8_17408_5120_C16>},
@@ -1243,19 +1451,26 @@ using q8_34816_5120_Geometry = Q8N34816K5120;
 using q8_34816_5120_Access   = Q8ScaleAccess;
 using q8_34816_5120_Stage    = Q8ActivationStage;
 using q8_34816_5120_C4 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_34816_5120_Access::Direct, Cache::ca, Cache::cg, q8_34816_5120_Stage::PaddedZero>;
+    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_34816_5120_Access::Direct, Cache::ca, Cache::cg,
+                            q8_34816_5120_Stage::PaddedZero>;
 using q8_34816_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg, q8_34816_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<8, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_34816_5120_Stage::ActiveOnly>;
 using q8_34816_5120_C16 =
-    Q8A16SlicedKMmaSchedule<16, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg, q8_34816_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<16, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_34816_5120_Stage::ActiveOnly>;
 using q8_34816_5120_C24 =
-    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg, q8_34816_5120_Stage::ActiveOnly>;
-using q8_34816_5120_C32 = Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_34816_5120_Stage::RuntimeActive>;
-using q8_34816_5120_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_34816_5120_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_34816_5120_Stage::ActiveOnly>;
+using q8_34816_5120_C32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_34816_5120_Stage::RuntimeActive>;
+using q8_34816_5120_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_34816_5120_Stage::RuntimeActive>;
 using q8_34816_5120_C56 =
-    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg, q8_34816_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 2, q8_34816_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_34816_5120_Stage::ActiveOnly>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n34816_k5120[] = {
     {8, launch_q8_a16_sliced<q8_34816_5120_Geometry, 8, q8_34816_5120_C8>},
     {16, launch_q8_a16_sliced<q8_34816_5120_Geometry, 16, q8_34816_5120_C16>},
@@ -1281,22 +1496,30 @@ using q8_124160_5120_Geometry = Q8N124160K5120;
 using q8_124160_5120_Access   = Q8ScaleAccess;
 using q8_124160_5120_Stage    = Q8ActivationStage;
 using q8_124160_5120_C4 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_124160_5120_Access::Direct, Cache::ca, Cache::cg, q8_124160_5120_Stage::RuntimeActive>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 3, q8_124160_5120_Access::Direct, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::RuntimeActive>;
 using q8_124160_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg, q8_124160_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<8, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::ActiveOnly>;
 // Bound registers to allow six resident 128-thread CTAs per SM.
-using q8_124160_5120_C16 = Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_124160_5120_Stage::RuntimeActive>;
-using q8_124160_5120_C24 = Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_124160_5120_Stage::RuntimeActive>;
-using q8_124160_5120_C32 = Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_124160_5120_Stage::RuntimeActive>;
-using q8_124160_5120_C40 = Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_124160_5120_Stage::RuntimeActive>;
-using q8_124160_5120_C48 = Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_124160_5120_Stage::RuntimeActive>;
-using q8_124160_5120_C56 = Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
-                                    q8_124160_5120_Stage::RuntimeActive>;
+using q8_124160_5120_C16 =
+    Q8A16SlicedKMmaSchedule<16, 4, 1, 6, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::RuntimeActive>;
+using q8_124160_5120_C24 =
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::RuntimeActive>;
+using q8_124160_5120_C32 =
+    Q8A16SlicedKMmaSchedule<32, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::RuntimeActive>;
+using q8_124160_5120_C40 =
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::RuntimeActive>;
+using q8_124160_5120_C48 =
+    Q8A16SlicedKMmaSchedule<48, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::RuntimeActive>;
+using q8_124160_5120_C56 =
+    Q8A16SlicedKMmaSchedule<56, 4, 1, 3, q8_124160_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_124160_5120_Stage::RuntimeActive>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n124160_k5120[] = {
     {8, launch_q8_a16_sliced<q8_124160_5120_Geometry, 8, q8_124160_5120_C8>},
     {16, launch_q8_a16_sliced<q8_124160_5120_Geometry, 16, q8_124160_5120_C16>},
@@ -1312,15 +1535,20 @@ using q8_248320_5120_Geometry = Q8N248320K5120;
 using q8_248320_5120_Access   = Q8ScaleAccess;
 using q8_248320_5120_Stage    = Q8ActivationStage;
 using q8_248320_5120_C8 =
-    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg, q8_248320_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<8, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_248320_5120_Stage::ActiveOnly>;
 using q8_248320_5120_C16 =
-    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg, q8_248320_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<16, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_248320_5120_Stage::ActiveOnly>;
 using q8_248320_5120_C24 =
-    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg, q8_248320_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<24, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_248320_5120_Stage::ActiveOnly>;
 using q8_248320_5120_C32 =
-    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg, q8_248320_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<32, 8, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_248320_5120_Stage::ActiveOnly>;
 using q8_248320_5120_C40 =
-    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg, q8_248320_5120_Stage::ActiveOnly>;
+    Q8A16SlicedKMmaSchedule<40, 4, 1, 2, q8_248320_5120_Access::Shared, Cache::ca, Cache::cg,
+                            q8_248320_5120_Stage::ActiveOnly>;
 inline constexpr LinearShapeBand<Q8Launch> q8_bands_n248320_k5120[] = {
     {8, launch_q8_a16_sliced<q8_248320_5120_Geometry, 8, q8_248320_5120_C8>},
     {16, launch_q8_a16_sliced<q8_248320_5120_Geometry, 16, q8_248320_5120_C16>},
@@ -1379,5 +1607,6 @@ constexpr LinearShapeRow<Q8LaunchSelector> kShapeRows[] = {
     {17408, 5120, select_linear_band<Q8Launch, &q8_bands_n17408_k5120[0]>},
 };
 constexpr LinearShapeTable<Q8LaunchSelector> kShapes{kShapeRows};
+
 std::span<const LinearShapeRow<Q8LaunchSelector>> q8_shape_rows() { return kShapes.rows(); }
 } // namespace ninfer::ops::detail

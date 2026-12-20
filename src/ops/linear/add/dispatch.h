@@ -9,7 +9,7 @@
 
 namespace ninfer::ops::detail {
 
-using LinearAddLaunch = void (*)(const Tensor&, const Weight&, Tensor&, cudaStream_t);
+using LinearAddLaunch   = void (*)(const Tensor&, const Weight&, Tensor&, cudaStream_t);
 using LinearAddSelector = LinearAddLaunch (*)(std::int32_t);
 [[nodiscard]] std::span<const LinearShapeRow<LinearAddSelector>> q5_add_shape_rows();
 [[nodiscard]] std::span<const LinearShapeRow<LinearAddSelector>> q8_add_shape_rows();

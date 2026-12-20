@@ -10,7 +10,7 @@ namespace ninfer::ops::detail {
 
 void validate_swiglu_geometry(QType type, int rows, int k);
 
-using LinearSwiGluLaunch = void (*)(const Tensor&, const Weight&, Tensor&, cudaStream_t);
+using LinearSwiGluLaunch   = void (*)(const Tensor&, const Weight&, Tensor&, cudaStream_t);
 using LinearSwiGluSelector = LinearSwiGluLaunch (*)(int);
 [[nodiscard]] std::span<const LinearShapeRow<LinearSwiGluSelector>> q8_swiglu_shape_rows();
 LinearSwiGluLaunch select_q8_linear_swiglu(int rows, int k, int tokens);

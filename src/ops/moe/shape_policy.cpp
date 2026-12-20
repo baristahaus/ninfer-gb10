@@ -22,9 +22,9 @@ template <Family F>
 void select_integer_router(kernel::routing::RouterPlan& router, int tokens, bool grouped,
                            ExpertSubsetKind subset) {
     if constexpr (F == Family::Complete) {
-        router = {.algorithm         = tokens == 1            ? RouterAlgorithm::Vector
-                                        : grouped             ? RouterAlgorithm::Mma
-                                                              : RouterAlgorithm::TokenTile,
+        router = {.algorithm         = tokens == 1 ? RouterAlgorithm::Vector
+                                       : grouped   ? RouterAlgorithm::Mma
+                                                   : RouterAlgorithm::TokenTile,
                   .programmatic      = !grouped,
                   .count_assignments = grouped && subset == ExpertSubsetKind::All};
     }
@@ -35,15 +35,14 @@ void select_integer_router(kernel::routing::RouterPlan& router, int tokens, bool
 template <Family F>
 Plan select_q4(int tokens, int shared_intermediate, ExpertSubsetKind subset, int row_split,
                int complete_adaptive) {
-    constexpr bool complete = F == Family::Complete;
+    constexpr bool complete     = F == Family::Complete;
     constexpr int kGroupedFirst = 47;
-    const bool shared = complete || shared_intermediate != 0;
+    const bool shared           = complete || shared_intermediate != 0;
     Plan plan;
     plan.integer.grouped = tokens >= kGroupedFirst;
     select_integer_router<F>(plan.router, tokens, plan.integer.grouped, subset);
-    plan.integer.token = {.paths_per_block    = tokens == 1 ? (shared ? 9 : 8)
-                                                            : (shared ? 3 : 4),
-                          .output_rows        = tokens <= 2     ? 1
+    plan.integer.token = {.paths_per_block    = tokens == 1 ? (shared ? 9 : 8) : (shared ? 3 : 4),
+                          .output_rows        = tokens <= 2           ? 1
                                                 : tokens <= row_split ? 2
                                                                       : 4,
                           .single_token       = tokens == 1,
@@ -87,27 +86,27 @@ Plan select_q4_q6(const SwiGLUProfile&, int tokens, int shared_intermediate,
 template <Family F>
 Plan select_q8_q8(const SwiGLUProfile&, int tokens, int shared_intermediate,
                   ExpertSubsetKind subset) {
-    constexpr bool complete = F == Family::Complete;
+    constexpr bool complete     = F == Family::Complete;
     constexpr int kGroupedFirst = 20;
     constexpr int kWideFirst    = 384;
-    const bool shared = complete || shared_intermediate != 0;
+    const bool shared           = complete || shared_intermediate != 0;
     Plan plan;
     plan.integer.grouped = tokens >= kGroupedFirst;
     select_integer_router<F>(plan.router, tokens, plan.integer.grouped, subset);
-    plan.integer.token = {.paths_per_block    = tokens == 1 ? (shared ? 9 : 8)
-                                                           : tokens <= 5 ? 1
-                                                                         : (shared ? 9 : 8),
-                          .output_rows        = tokens <= 8 ? 1 : 4,
-                          .single_token       = tokens == 1,
-                          .programmatic_input = complete};
-    plan.integer.group = {.columns            = tokens >= kWideFirst ? 64 : 32,
-                          .adaptive           = false,
-                          .spread_numerator   = 7,
-                          .spread_denominator = 4,
-                          .queued_ctas_per_sm = 32,
-                          .shared_columns     = 64,
-                          .direct_numerator   = 7,
-                          .direct_denominator = 16};
+    plan.integer.token  = {.paths_per_block    = tokens == 1   ? (shared ? 9 : 8)
+                                                 : tokens <= 5 ? 1
+                                                               : (shared ? 9 : 8),
+                           .output_rows        = tokens <= 8 ? 1 : 4,
+                           .single_token       = tokens == 1,
+                           .programmatic_input = complete};
+    plan.integer.group  = {.columns            = tokens >= kWideFirst ? 64 : 32,
+                           .adaptive           = false,
+                           .spread_numerator   = 7,
+                           .spread_denominator = 4,
+                           .queued_ctas_per_sm = 32,
+                           .shared_columns     = 64,
+                           .direct_numerator   = 7,
+                           .direct_denominator = 16};
     plan.integer.shared = {.token   = {.paths_per_block    = 1,
                                        .output_rows        = tokens == 1 ? 1 : 4,
                                        .single_token       = tokens == 1,
@@ -121,9 +120,7 @@ Plan select_nvfp4_h2048(const SwiGLUProfile&, int tokens, int, ExpertSubsetKind)
     Plan plan;
     plan.implementation = ExpertImplementation::BlockScaledH2048;
     moe_nvfp4_h2048::select_block_scaled(plan.block_scaled_h2048, tokens);
-    if constexpr (F == Family::Complete) {
-        moe_nvfp4_h2048::select_router(plan.router, tokens);
-    }
+    if constexpr (F == Family::Complete) { moe_nvfp4_h2048::select_router(plan.router, tokens); }
     return plan;
 }
 
@@ -137,25 +134,24 @@ Plan select_nvfp4_h2560(const SwiGLUProfile&, int tokens, int shared_intermediat
     // standalone route op enables it from 129 tokens (topk_softmax_route/bf16/
     // dgx_spark/shapes/h2560_e512_k10.cpp). The difference is preserved.
 #if NINFER_TARGET_SPARK
-    plan.block_scaled = {.format                 = QType::NVFP4,
-                         .gate_columns           = 8,
-                         .down_columns           = 8,
-                         .vector                 = tokens == 1,
-                         .atomic_output          = tokens >= 128,
-                         .single_block_grouping  = tokens <= 64,
-                         .column_major_down      = tokens >= 1024,
-                         .preserve_balanced_down = true,
-                         .shared_algorithm =
-                             tokens < 8 ? SharedAlgorithm::Vector : SharedAlgorithm::Mma,
-                         .shared_split_activation = shared_intermediate != 320 || tokens < 128,
-                         .network_topk            = complete,
-                         .shared_columns =
-                             complete ? (tokens >= 512 ? 64 : 32)
-                                      : (shared_intermediate == 320 && tokens >= 512 ? 64 : 32),
-                         .queued_ctas_per_sm = 6};
-    auto& p             = plan.block_scaled;
-    p.nvfp4.pipeline    = Nvfp4Pipeline::K256Deep;
-    p.nvfp4.cache       = Nvfp4CachePolicy::BypassWeightL1;
+    plan.block_scaled = {
+        .format                  = QType::NVFP4,
+        .gate_columns            = 8,
+        .down_columns            = 8,
+        .vector                  = tokens == 1,
+        .atomic_output           = tokens >= 128,
+        .single_block_grouping   = tokens <= 64,
+        .column_major_down       = tokens >= 1024,
+        .preserve_balanced_down  = true,
+        .shared_algorithm        = tokens < 8 ? SharedAlgorithm::Vector : SharedAlgorithm::Mma,
+        .shared_split_activation = shared_intermediate != 320 || tokens < 128,
+        .network_topk            = complete,
+        .shared_columns     = complete ? (tokens >= 512 ? 64 : 32)
+                                       : (shared_intermediate == 320 && tokens >= 512 ? 64 : 32),
+        .queued_ctas_per_sm = 6};
+    auto& p          = plan.block_scaled;
+    p.nvfp4.pipeline = Nvfp4Pipeline::K256Deep;
+    p.nvfp4.cache    = Nvfp4CachePolicy::BypassWeightL1;
     if (tokens > 16 && tokens <= 64) {
         p.gate_columns = 32;
         p.down_columns = 16;
@@ -212,37 +208,35 @@ Plan select_nvfp4_h2560(const SwiGLUProfile&, int tokens, int shared_intermediat
                          .vector                = tokens == 1,
                          .atomic_output         = tokens >= 128,
                          .single_block_grouping = tokens <= 64,
-                         .shared_algorithm   = tokens < 8 ? SharedAlgorithm::Vector
-                                                          : SharedAlgorithm::Mma,
+                         .shared_algorithm =
+                             tokens < 8 ? SharedAlgorithm::Vector : SharedAlgorithm::Mma,
                          .queued_ctas_per_sm = 6};
 #endif
     return plan;
 }
 
 template <Family F>
-Plan select_fp8_h2560(const SwiGLUProfile&, int tokens, int shared_intermediate,
-                      ExpertSubsetKind) {
+Plan select_fp8_h2560(const SwiGLUProfile&, int tokens, int shared_intermediate, ExpertSubsetKind) {
     constexpr bool complete = F == Family::Complete;
     Plan plan;
     plan.implementation = ExpertImplementation::BlockScaled;
     const int columns   = tokens <= 16 ? 8 : tokens <= 32 ? 16 : tokens <= 64 ? 32 : 64;
 #if NINFER_TARGET_SPARK
-    plan.block_scaled = {.format                 = QType::FP8_E4M3FN_BLOCK128X128_BF16,
-                         .gate_columns           = tokens >= 257 ? 128 : columns,
-                         .down_columns           = columns,
-                         .vector                 = tokens <= 2,
-                         .atomic_output          = tokens >= 128,
-                         .single_block_grouping  = tokens <= 64,
-                         .column_major_down      = tokens >= 3072,
-                         .preserve_balanced_down = true,
-                         .shared_algorithm =
-                             tokens < 8 ? SharedAlgorithm::Vector : SharedAlgorithm::Mma,
-                         .shared_split_activation = shared_intermediate != 320 || tokens < 128,
-                         .network_topk            = complete,
-                         .shared_columns =
-                             complete ? (tokens >= 512 ? 64 : 32)
-                                      : (shared_intermediate == 320 && tokens >= 512 ? 64 : 32),
-                         .queued_ctas_per_sm = 6};
+    plan.block_scaled = {
+        .format                  = QType::FP8_E4M3FN_BLOCK128X128_BF16,
+        .gate_columns            = tokens >= 257 ? 128 : columns,
+        .down_columns            = columns,
+        .vector                  = tokens <= 2,
+        .atomic_output           = tokens >= 128,
+        .single_block_grouping   = tokens <= 64,
+        .column_major_down       = tokens >= 3072,
+        .preserve_balanced_down  = true,
+        .shared_algorithm        = tokens < 8 ? SharedAlgorithm::Vector : SharedAlgorithm::Mma,
+        .shared_split_activation = shared_intermediate != 320 || tokens < 128,
+        .network_topk            = complete,
+        .shared_columns     = complete ? (tokens >= 512 ? 64 : 32)
+                                       : (shared_intermediate == 320 && tokens >= 512 ? 64 : 32),
+        .queued_ctas_per_sm = 6};
 #else
     plan.block_scaled = {.format                = QType::FP8_E4M3FN_BLOCK128X128_BF16,
                          .gate_columns          = tokens >= 257 ? 128 : columns,
@@ -250,8 +244,8 @@ Plan select_fp8_h2560(const SwiGLUProfile&, int tokens, int shared_intermediate,
                          .vector                = tokens <= 2,
                          .atomic_output         = tokens >= 128,
                          .single_block_grouping = tokens <= 64,
-                         .shared_algorithm   = tokens < 8 ? SharedAlgorithm::Vector
-                                                          : SharedAlgorithm::Mma,
+                         .shared_algorithm =
+                             tokens < 8 ? SharedAlgorithm::Vector : SharedAlgorithm::Mma,
                          .queued_ctas_per_sm = 6};
 #endif
     return plan;
@@ -316,25 +310,25 @@ constexpr int kH4096Boundaries[]{2, 3, 17, 33, 65, 128, 129, 257, 512, 1024};
 #endif
 
 const ShapePolicy& q4_q5_policy(Family family) {
-    static const ShapePolicy routed{.select = select_q4_q5<Family::Routed>,
+    static const ShapePolicy routed{.select                = select_q4_q5<Family::Routed>,
                                     .allocation_boundaries = kQ4RoutedBoundaries};
-    static const ShapePolicy complete{.select = select_q4_q5<Family::Complete>,
+    static const ShapePolicy complete{.select                = select_q4_q5<Family::Complete>,
                                       .allocation_boundaries = kQ4CompleteBoundaries};
     return family == Family::Complete ? complete : routed;
 }
 
 const ShapePolicy& q4_q6_policy(Family family) {
-    static const ShapePolicy routed{.select = select_q4_q6<Family::Routed>,
+    static const ShapePolicy routed{.select                = select_q4_q6<Family::Routed>,
                                     .allocation_boundaries = kQ4RoutedBoundaries};
-    static const ShapePolicy complete{.select = select_q4_q6<Family::Complete>,
+    static const ShapePolicy complete{.select                = select_q4_q6<Family::Complete>,
                                       .allocation_boundaries = kQ4CompleteBoundaries};
     return family == Family::Complete ? complete : routed;
 }
 
 const ShapePolicy& q8_q8_policy(Family family) {
-    static const ShapePolicy routed{.select = select_q8_q8<Family::Routed>,
+    static const ShapePolicy routed{.select                = select_q8_q8<Family::Routed>,
                                     .allocation_boundaries = kQ8RoutedBoundaries};
-    static const ShapePolicy complete{.select = select_q8_q8<Family::Complete>,
+    static const ShapePolicy complete{.select                = select_q8_q8<Family::Complete>,
                                       .allocation_boundaries = kQ8CompleteBoundaries};
     return family == Family::Complete ? complete : routed;
 }
@@ -343,7 +337,7 @@ const ShapePolicy& nvfp4_h2048_policy(Family family) {
     static const ShapePolicy routed{.select                = select_nvfp4_h2048<Family::Routed>,
                                     .allocation_boundaries = kNvfp4H2048Boundaries,
                                     .all_slice_tokens      = 65536};
-    static const ShapePolicy complete{.select = select_nvfp4_h2048<Family::Complete>,
+    static const ShapePolicy complete{.select                = select_nvfp4_h2048<Family::Complete>,
                                       .allocation_boundaries = kNvfp4H2048Boundaries,
                                       .all_slice_tokens      = 65536};
     return family == Family::Complete ? complete : routed;
@@ -353,7 +347,7 @@ const ShapePolicy& nvfp4_h2560_policy(Family family) {
     static const ShapePolicy routed{.select                = select_nvfp4_h2560<Family::Routed>,
                                     .allocation_boundaries = kNvfp4H2560Boundaries,
                                     .masked_slice_tokens   = kNvfp4H2560MaskedSlice};
-    static const ShapePolicy complete{.select = select_nvfp4_h2560<Family::Complete>,
+    static const ShapePolicy complete{.select                = select_nvfp4_h2560<Family::Complete>,
                                       .allocation_boundaries = kNvfp4H2560Boundaries,
                                       .masked_slice_tokens   = kNvfp4H2560MaskedSlice};
     return family == Family::Complete ? complete : routed;
@@ -373,7 +367,7 @@ const ShapePolicy& nvfp4_h4096_policy(Family family) {
                                     .allocation_boundaries = kH4096Boundaries,
                                     .scaled_shared         = false,
                                     .accumulate            = false};
-    static const ShapePolicy complete{.select = select_nvfp4_h4096<Family::Complete>,
+    static const ShapePolicy complete{.select                = select_nvfp4_h4096<Family::Complete>,
                                       .allocation_boundaries = kH4096Boundaries,
                                       .scaled_shared         = false,
                                       .accumulate            = false};
@@ -385,7 +379,7 @@ const ShapePolicy& fp8_h4096_policy(Family family) {
                                     .allocation_boundaries = kH4096Boundaries,
                                     .scaled_shared         = false,
                                     .accumulate            = false};
-    static const ShapePolicy complete{.select = select_fp8_h4096<Family::Complete>,
+    static const ShapePolicy complete{.select                = select_fp8_h4096<Family::Complete>,
                                       .allocation_boundaries = kH4096Boundaries,
                                       .scaled_shared         = false,
                                       .accumulate            = false};

@@ -6,8 +6,8 @@
 
 namespace ninfer::ops::detail {
 
-using LinearPairLaunch = void (*)(const Tensor&, const Weight&, const Weight&, Tensor&, Tensor&,
-                                  cudaStream_t);
+using LinearPairLaunch   = void (*)(const Tensor&, const Weight&, const Weight&, Tensor&, Tensor&,
+                                    cudaStream_t);
 using LinearPairSelector = LinearPairLaunch (*)(int);
 [[nodiscard]] std::span<const LinearShapeRow<LinearPairSelector>> q8_pair_shape_rows();
 LinearPairLaunch select_linear_pair(int k, int tokens);

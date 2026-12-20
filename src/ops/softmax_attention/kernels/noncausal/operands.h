@@ -10,7 +10,7 @@
 
 namespace ninfer::ops::detail::noncausal {
 
-inline constexpr float kExpectedScale  = 0.11785113019775792073f;
+inline constexpr float kExpectedScale = 0.11785113019775792073f;
 
 inline void require_profile(AttentionHeadGeometry geometry, float scale, const char* op) {
     if (!valid_attention_head_geometry(geometry) || geometry.head_dim != kHeadDim ||

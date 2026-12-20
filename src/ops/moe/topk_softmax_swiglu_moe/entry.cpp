@@ -75,10 +75,10 @@ std::size_t topk_softmax_swiglu_moe_workspace_capacity_bytes(const MoeProfile& p
     return detail::interval_capacity(
         first, last, shape.allocation_boundaries, shape.slice_tokens(subset), [&](int tokens) {
             WorkspaceLayoutBuilder layout;
-            (void)allocate(layout,
-                           shape.select(profile.routed.ffn, tokens, profile.shared.intermediate,
-                                        subset),
-                           tokens, profile, subset);
+            (void)allocate(
+                layout,
+                shape.select(profile.routed.ffn, tokens, profile.shared.intermediate, subset),
+                tokens, profile, subset);
             return layout.peak_bytes(1);
         });
 }

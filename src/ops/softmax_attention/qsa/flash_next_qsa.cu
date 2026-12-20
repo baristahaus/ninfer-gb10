@@ -63,7 +63,7 @@ using detail::require_weight;
 using detail::qsa::kHeadDim;
 using detail::qsa::kIndexDim;
 using detail::qsa::kIndexHeads;
-constexpr int kTopGroups   = 512;
+constexpr int kTopGroups = 512;
 using detail::qsa::kRatio;
 constexpr int kOutputWidth = kTopGroups * kRatio + kRatio - 1;
 // Prefill score/selection runs in query-token windows. Selection is independent per query

@@ -95,10 +95,10 @@ constexpr std::array kQwen4_35BFp8Shapes{
 // Shapes present in the FP8 projection table that had no case. Each declares uses_a8 false, so
 // the A16 band sweep is the complete route set.
 constexpr std::array kRemainingFp8Shapes{
-    WidthTwoShape{10240, 2560, 911U}, WidthTwoShape{6144, 2560, 913U},
-    WidthTwoShape{2560, 6144, 915U},  WidthTwoShape{320, 10240, 917U},
+    WidthTwoShape{10240, 2560, 911U},  WidthTwoShape{6144, 2560, 913U},
+    WidthTwoShape{2560, 6144, 915U},   WidthTwoShape{320, 10240, 917U},
     WidthTwoShape{248320, 2560, 919U}, WidthTwoShape{12288, 2560, 921U},
-    WidthTwoShape{10240, 320, 923U},  WidthTwoShape{2560, 640, 925U},
+    WidthTwoShape{10240, 320, 923U},   WidthTwoShape{2560, 640, 925U},
     WidthTwoShape{248320, 2048, 927U}, WidthTwoShape{8192, 256, 929U},
 };
 

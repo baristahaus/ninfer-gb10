@@ -132,8 +132,7 @@ int check_descriptor_table(const char* format, std::span<const LinearShapeRow<co
             }
         } else {
             if (row.value->a4 == nullptr || row.value->uses_a4 == nullptr) {
-                std::cerr << format << " shape N" << row.n << "K" << row.k
-                          << " has no A4 route\n";
+                std::cerr << format << " shape N" << row.n << "K" << row.k << " has no A4 route\n";
                 ++failures;
             }
         }
@@ -157,7 +156,7 @@ int check_descriptor_table(const char* format, std::span<const LinearShapeRow<co
 
 int main() {
     const auto covered = catalogue_cases();
-    auto cases = [&](const char* format) -> const std::set<ShapeKey>& {
+    auto cases         = [&](const char* format) -> const std::set<ShapeKey>& {
         static const std::set<ShapeKey> empty;
         const auto it = covered.find(format);
         return it == covered.end() ? empty : it->second;

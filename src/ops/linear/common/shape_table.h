@@ -49,11 +49,11 @@ Launch select_linear_band(std::int32_t tokens) {
     }
 }
 
-[[noreturn]] inline void throw_unsupported_shape(const char* family, std::int32_t n,
-                                                 std::int32_t k, std::int32_t tokens = 0,
+[[noreturn]] inline void throw_unsupported_shape(const char* family, std::int32_t n, std::int32_t k,
+                                                 std::int32_t tokens     = 0,
                                                  std::string_view detail = {}) {
-    std::string message = std::string(family) + " linear: unsupported shape N" +
-                          std::to_string(n) + "K" + std::to_string(k);
+    std::string message = std::string(family) + " linear: unsupported shape N" + std::to_string(n) +
+                          "K" + std::to_string(k);
     if (tokens > 0) message += " T" + std::to_string(tokens);
     if (!detail.empty()) message += " " + std::string(detail);
     throw std::invalid_argument(std::move(message));
@@ -69,8 +69,7 @@ resolve_shape(const LinearShapeTable<Selector>& table, std::int32_t n, std::int3
 
 template <class Shape>
 const Shape& resolve_shape_entry(const LinearShapeTable<const Shape*>& table, std::int32_t n,
-                                 std::int32_t k, const char* family,
-                                 std::string_view detail = {}) {
+                                 std::int32_t k, const char* family, std::string_view detail = {}) {
     if (const auto* row = table.find(n, k)) return *row->value;
     throw_unsupported_shape(family, n, k, 0, detail);
 }

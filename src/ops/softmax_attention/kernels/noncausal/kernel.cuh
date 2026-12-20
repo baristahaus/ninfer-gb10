@@ -384,8 +384,8 @@ void launch_flash(const Tensor& q, const Tensor& k, const Tensor& v,
                   std::int32_t query_tiles, Tensor& out, cudaStream_t stream) {
     constexpr int kThreads   = Br * 2;
     constexpr int kSmemBytes = (Br + 2 * Bc) * PaddedD * static_cast<int>(sizeof(__nv_bfloat16));
-    const dim3 grid(static_cast<unsigned>(query_tiles),
-                    static_cast<unsigned>(noncausal::kHeads), 1u);
+    const dim3 grid(static_cast<unsigned>(query_tiles), static_cast<unsigned>(noncausal::kHeads),
+                    1u);
     noncausal_flash_kernel<Br, Bc, PaddedD, MinBlocks><<<grid, kThreads, kSmemBytes, stream>>>(
         static_cast<const __nv_bfloat16*>(q.data), static_cast<const __nv_bfloat16*>(k.data),
         static_cast<const __nv_bfloat16*>(v.data), tiles, q.ne[2], uniform_segment_length,

@@ -20,7 +20,9 @@ enum class ExpertImplementation {
     // Block-scaled NVFP4 at the 2048/512/256/8 geometry. The kernels live in
     // their own namespace because the tile widths, not just the policy, are
     // shape-specific; the shared term is the Q8 row-split FFN, not BF16.
-    BlockScaledH2048
+    BlockScaledH2048,
+    // Clamped block-scaled at the spark 4096/2048/288/8 geometry (routed family).
+    ClampedBlockScaled
 };
 
 inline void launch_zero(Tensor& destination, CudaExecutionView execution) {

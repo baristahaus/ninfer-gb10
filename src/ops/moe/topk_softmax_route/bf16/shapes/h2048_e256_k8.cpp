@@ -1,10 +1,11 @@
 #include "ops/moe/topk_softmax_route/dispatch.h"
+#include "ops/moe/router_thresholds.h"
 
 #include <array>
 
 namespace ninfer::ops::detail::moe_route {
 namespace {
-constexpr int kMmaFirst = 33;
+constexpr int kMmaFirst = moe_router::kRouteMmaFirst;
 constexpr std::array kBoundaries{2, kMmaFirst};
 } // namespace
 

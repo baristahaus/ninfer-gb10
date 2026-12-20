@@ -23,7 +23,8 @@ Download the four repositories with the Hugging Face CLI (`hf download <repo>`).
 | **base** | `qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2.ninfer` | text + vision + DFlash2 | `--spec dflash2 --draft-tokens 7 --vision` | the full chain below |
 | text+DFlash2 | `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2.ninfer` | text + DFlash2 | `--spec dflash2 --draft-tokens 7` | steps 1–4 |
 | speed (MTP) | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` | text + MTP | `--spec mtp` | steps 1–2 |
-| quality (MTP) | `qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer` | text + MTP | `--spec mtp` | `convert.py --moe gwi` then `dense_fp8.py --lane q4g64` |
+| quality (MTP) | `qwen4_35b_a3b_q38fn_q4g64.ninfer` | text + MTP | `--spec mtp` | `convert.py --moe gwi` (the measured 93.4 lane) |
+| quality FP8 | `qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer` | text + MTP | `--spec mtp` | `dense_fp8.py --lane q4g64` on the q4g64 artifact |
 | Q8 (reference) | `qwen4_35b_a3b_q38fn_q8.ninfer` | text | — | `convert.py --moe q8` |
 | a16 donor | `qwen4_35b_a3b.ninfer` | text + vision + MTP | — (the vision-tower donor) | step 0 |
 
@@ -71,7 +72,9 @@ python3 -m tools.convert.qwen4_35b_a3b.dense_fp8 \
   --out qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer
 ```
 
-(`--lane q4g64` is the quality lane; use it after `convert.py --moe gwi`.)
+(`--lane q4g64` re-encodes the q4g64 quality-lane artifact to `q4g64_fp8`; the measured
+quality lane in [performance.md](performance.md) is the `convert.py --moe gwi` output
+itself.)
 
 ### 3. The DFlash2 companion (prepare + append)
 

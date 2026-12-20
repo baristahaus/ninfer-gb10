@@ -122,7 +122,7 @@ the machine in your office does, and the engine's tuning work targets that box.
 | `qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2` | text + vision + DFlash2 | `--spec dflash2 --draft-tokens 7 --vision` — **the base** | the full chain |
 | `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2` | text + DFlash2 | `--spec dflash2 --draft-tokens 7` | steps 1–4 |
 | `qwen4_35b_a3b_q38fn_nvfp4_fp8` | text + MTP (speed first) | `--spec mtp` | steps 1–2 |
-| `qwen4_35b_a3b_q38fn_q4g64_fp8` | text + MTP (quality first) | `--spec mtp` | `convert.py --moe gwi` → `dense_fp8.py --lane q4g64` |
+| `qwen4_35b_a3b_q38fn_q4g64` | text + MTP (quality first) | `--spec mtp` | `convert.py --moe gwi` (then optionally `dense_fp8.py --lane q4g64` → `q4g64_fp8`) |
 
 Scores: 92.0 (speed), 93.4 (quality), 92.3 ± 2.5 (GB10). Do not pass `--vision` to an
 artifact without the vision component — the load fails with a missing-component error.

@@ -2,16 +2,11 @@
 
 #include "core/device.h"
 #include "ninfer/types.h"
+#include "runtime/engine/causal_score_queue.h"
 #include "runtime/engine/kv_capacity.h"
 
-#include <condition_variable>
 #include <cstdint>
-#include <exception>
-#include <future>
-#include <memory>
 #include <mutex>
-#include <stdexcept>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -30,56 +25,17 @@ public:
     static constexpr EnginePurpose purpose = EnginePurpose::CausalScoring;
 
     CausalScoreCore(Instance& instance, DeviceContext& device)
-        : instance_(instance), device_(device) {
-        std::promise<void> startup;
-        std::future<void> started = startup.get_future();
-        worker_                   = std::thread([this, startup = std::move(startup)]() mutable {
-            try {
-                device_.bind_to_current_thread();
-                startup.set_value();
-            } catch (...) {
-                startup.set_exception(std::current_exception());
-                return;
-            }
-            worker_loop();
-        });
-        try {
-            started.get();
-        } catch (...) {
-            if (worker_.joinable()) { worker_.join(); }
-            throw;
-        }
+        : instance_(instance), device_(device), queue_(*this, "causal scoring engine is stopping") {
+        queue_.start([this] { device_.bind_to_current_thread(); });
     }
 
-    ~CausalScoreCore() noexcept {
-        {
-            std::lock_guard lock(queue_mutex_);
-            stopping_ = true;
-        }
-        queue_cv_.notify_all();
-        if (worker_.joinable()) { worker_.join(); }
-    }
+    ~CausalScoreCore() noexcept = default;
 
     CausalScoreCore(const CausalScoreCore&)            = delete;
     CausalScoreCore& operator=(const CausalScoreCore&) = delete;
 
     [[nodiscard]] std::vector<float> score(PreparedPrompt prompt, std::uint32_t first_target) {
-        // One synchronous public call owns the sole job slot until its result is delivered.
-        std::scoped_lock call_lock(call_mutex_);
-        auto job                               = std::make_unique<Job>();
-        job->prompt                            = std::move(prompt);
-        job->first_target                      = first_target;
-        std::future<std::vector<float>> result = job->promise.get_future();
-        {
-            std::lock_guard queue_lock(queue_mutex_);
-            if (stopping_) { throw std::runtime_error("causal scoring engine is stopping"); }
-            if (job_ != nullptr) {
-                throw std::logic_error("causal scoring core already has an in-flight job");
-            }
-            job_ = std::move(job);
-        }
-        queue_cv_.notify_one();
-        return result.get();
+        return queue_.score(std::move(prompt), first_target);
     }
 
     [[nodiscard]] MemorySummary memory_summary() const {
@@ -103,10 +59,7 @@ public:
 
     [[nodiscard]] EngineSnapshot snapshot() const noexcept { return {}; }
 
-    [[nodiscard]] bool is_available() const {
-        std::lock_guard lock(queue_mutex_);
-        return !stopping_;
-    }
+    [[nodiscard]] bool is_available() const { return queue_.is_available(); }
 
     void reset_measurement_peaks() noexcept {
         try {
@@ -116,49 +69,28 @@ public:
     }
 
 private:
-    struct Job {
-        PreparedPrompt prompt;
-        std::uint32_t first_target = 0;
-        std::promise<std::vector<float>> promise;
-    };
+    template <class, class>
+    friend class ninfer::runtime::CausalScoreQueue;
 
-    void worker_loop() noexcept {
-        for (;;) {
-            std::unique_ptr<Job> job;
-            {
-                std::unique_lock lock(queue_mutex_);
-                queue_cv_.wait(lock, [&] { return stopping_ || job_ != nullptr; });
-                if (job_ == nullptr) {
-                    if (stopping_) { return; }
-                    continue;
-                }
-                job = std::move(job_);
-            }
-            try {
-                std::vector<float> result;
-                {
-                    std::scoped_lock lock(execution_mutex_);
-                    result =
-                        instance_.program->causal_score(std::move(job->prompt), job->first_target);
-                }
-                job->promise.set_value(std::move(result));
-            } catch (...) {
-                try {
-                    job->promise.set_exception(std::current_exception());
-                } catch (...) {}
-            }
-        }
+    [[nodiscard]] std::uint64_t job_started() const noexcept { return 0; }
+
+    void job_begin() noexcept {}
+
+    void job_succeeded(const std::vector<float>&, std::uint64_t) noexcept {}
+
+    bool job_failure_cleanup() noexcept { return false; }
+
+    void job_failure_published(std::uint64_t) noexcept {}
+
+    std::vector<float> run(PreparedPrompt prompt, std::uint32_t first_target) {
+        std::scoped_lock lock(execution_mutex_);
+        return instance_.program->causal_score(std::move(prompt), first_target);
     }
 
     Instance& instance_;
     DeviceContext& device_;
     mutable std::mutex execution_mutex_;
-    std::mutex call_mutex_;
-    mutable std::mutex queue_mutex_;
-    std::condition_variable queue_cv_;
-    std::unique_ptr<Job> job_;
-    bool stopping_ = false;
-    std::thread worker_;
+    CausalScoreQueue<PreparedPrompt, CausalScoreCore> queue_;
 };
 
 } // namespace ninfer::flashnext_runtime

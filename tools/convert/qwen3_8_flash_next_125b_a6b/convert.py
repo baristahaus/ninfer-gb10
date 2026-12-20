@@ -10,7 +10,6 @@ or requantizing them.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import json
 from pathlib import Path
 import time
@@ -22,28 +21,18 @@ from tools.artifact.writer import ArtifactWriter
 from tools.artifact.reader import Artifact
 from tools.artifact.schema import ResourceSpec, plan_objects
 from tools.artifact.codecs.direct import encode_direct
-from tools.artifact.codecs.nvfp4 import swizzle_nvfp4_scales
-from tools.artifact.codecs.row_split import encode_row_split
+from tools.convert.artifact_rewrite import (
+    check_members,
+    encode_tensor_payload,
+    expert_bank_payload as shared_expert_bank_payload,
+    input_divisors as shared_input_divisors,
+    read_tensor,
+    validate_source_signatures,
+    write_conversion_report,
+)
 from tools.convert.sources.safetensors import SafetensorsSource, TensorInfo
-from tools.convert.quantization.groupwise import pick_device, quantize_matrix
+from tools.convert.quantization.groupwise import pick_device
 from . import draft_head, inventory, descriptor, vision
-
-
-def read_tensor(reader, name):
-    return reader.read_flat(name).reshape(reader.describe(name).shape)
-
-
-def encode_tensor_payload(value, spec, device):
-    if spec.layout == inventory.CONTIGUOUS:
-        return encode_direct(value.float() if spec.format == inventory.FP32 else value, spec.format)
-    quantized = quantize_matrix(value, spec.format, device=device)
-    return encode_row_split(quantized.codes, quantized.scales, spec.format, spec.shape)
-
-
-def check_members(label, values, expected):
-    for key, value in expected.items():
-        if values.get(key) != value:
-            raise ValueError(f"{label}.{key}: expected {value!r}, got {values.get(key)!r}")
 
 
 OUTPUT_BASENAME = "qwen3_8_flash_next_125b_a6b_nvfp4.ninfer"
@@ -212,52 +201,9 @@ def _validate_config(model_dir: Path) -> dict[str, object]:
 def _validate_source(
     reader: SafetensorsSource,
 ) -> tuple[dict[str, TensorInfo], dict[str, int]]:
-    expected = _expected_source_signatures()
-    actual_names = frozenset(reader.weight_map)
-    expected_names = frozenset(expected)
-    unexpected = actual_names - expected_names - _PLE_METADATA
-    missing = expected_names - actual_names
-    if unexpected or missing:
-        detail = sorted(unexpected)[0] if unexpected else sorted(missing)[0]
-        kind = "unexpected" if unexpected else "missing"
-        raise ValueError(f"checkpoint tensor allocation is not closed: {kind} {detail}")
-    metadata = {name: reader.describe(name) for name in expected_names}
-    counts: Counter[str] = Counter()
-    for name, signature in expected.items():
-        item = metadata[name]
-        if (item.shape, item.dtype) != signature:
-            raise ValueError(
-                f"{name}: source signature {(item.shape, item.dtype)} != {signature}"
-            )
-        counts[item.dtype] += 1
-    return metadata, dict(sorted(counts.items()))
-
-
-def _positive_reciprocal(value: torch.Tensor, name: str) -> torch.Tensor:
-    if value.dtype != torch.float32 or value.numel() != 1:
-        raise ValueError(f"{name}: expected one FP32 scale")
-    value = value.detach().reshape(()).cpu()
-    if not bool(torch.isfinite(value)) or not bool(value > 0):
-        raise ValueError(f"{name}: scale must be finite and positive")
-    result = value.reciprocal()
-    if not bool(torch.isfinite(result)) or not bool(result > 0):
-        raise ValueError(f"{name}: reciprocal scale is not finite and positive")
-    return result
-
-
-def _matching_pair(
-    reader: SafetensorsSource,
-    layer: int,
-    expert: int,
-    field: str,
-) -> torch.Tensor:
-    gate_name = _expert_source(layer, expert, "gate_proj", field)
-    up_name = _expert_source(layer, expert, "up_proj", field)
-    gate = read_tensor(reader, gate_name).detach().contiguous().cpu()
-    up = read_tensor(reader, up_name).detach().contiguous().cpu()
-    if gate.dtype != up.dtype or gate.shape != up.shape or not torch.equal(gate, up):
-        raise ValueError(f"layer {layer} expert {expert}: gate/up {field} words differ")
-    return gate
+    return validate_source_signatures(
+        reader, _expected_source_signatures(), ignored=_PLE_METADATA
+    )
 
 
 def _expert_bank_payload(
@@ -269,54 +215,16 @@ def _expert_bank_payload(
         raise ValueError(f"invalid expert bank role: {role}")
     projections = ("gate_proj", "up_proj") if role == "gate_up" else ("down_proj",)
     n, k = (1280, 2560) if role == "gate_up" else (2560, 640)
-
-    for expert in range(inventory.EXPERTS):
-        pieces = [
-            read_tensor(reader, _expert_source(layer, expert, projection, "weight"))
-            for projection in projections
-        ]
-        if any(piece.dtype != torch.uint8 for piece in pieces):
-            raise ValueError(f"layer {layer} expert {expert}: packed weight is not U8")
-        packed = pieces[0].contiguous() if len(pieces) == 1 else torch.cat(pieces, dim=0)
-        if tuple(packed.shape) != (n, k // 2):
-            raise ValueError(f"layer {layer} expert {expert}: packed weight shape mismatch")
-        yield packed.numpy().tobytes()
-
-    for expert in range(inventory.EXPERTS):
-        pieces = [
-            read_tensor(reader, _expert_source(layer, expert, projection, "weight_scale"))
-            for projection in projections
-        ]
-        if any(piece.dtype != torch.float8_e4m3fn for piece in pieces):
-            raise ValueError(f"layer {layer} expert {expert}: weight scale is not E4M3FN")
-        scales = pieces[0].contiguous() if len(pieces) == 1 else torch.cat(pieces, dim=0)
-        if tuple(scales.shape) != (n, k // 16):
-            raise ValueError(f"layer {layer} expert {expert}: weight scale shape mismatch")
-        yield swizzle_nvfp4_scales(scales.view(torch.uint8), (n, k)).numpy().tobytes()
-
-    divisors = torch.empty(inventory.EXPERTS, dtype=torch.float32)
-    for expert in range(inventory.EXPERTS):
-        if role == "gate_up":
-            scale = _matching_pair(reader, layer, expert, "weight_scale_2")
-            name = _expert_source(layer, expert, "gate_proj", "weight_scale_2")
-        else:
-            name = _expert_source(layer, expert, "down_proj", "weight_scale_2")
-            scale = read_tensor(reader, name)
-        divisors[expert] = _positive_reciprocal(scale, name)
-    yield encode_direct(divisors, inventory.FP32)
+    yield from shared_expert_bank_payload(
+        reader, layer, role, experts=inventory.EXPERTS, source_name=_expert_source,
+        projections=projections, n=n, k=k,
+    )
 
 
 def _input_divisors(reader: SafetensorsSource, layer: int, role: str) -> bytes:
-    projection = "gate_proj" if role == "gate_up" else "down_proj"
-    values = torch.empty(inventory.EXPERTS, dtype=torch.float32)
-    for expert in range(inventory.EXPERTS):
-        if role == "gate_up":
-            scale = _matching_pair(reader, layer, expert, "input_scale")
-        else:
-            scale = read_tensor(reader, _expert_source(layer, expert, projection, "input_scale"))
-        name = _expert_source(layer, expert, projection, "input_scale")
-        values[expert] = _positive_reciprocal(scale, name)
-    return encode_direct(values, inventory.FP32)
+    return shared_input_divisors(
+        reader, layer, role, experts=inventory.EXPERTS, source_name=_expert_source
+    )
 
 
 def _ple_payload(reader: SafetensorsSource) -> Iterator[bytes]:
@@ -425,8 +333,7 @@ def convert(
         "ple_materialization": "file-backed-read-only",
         "proposal_shortlist": "frequency-rank-plus-lm-head-norm-rank",
     }
-    report_path = Path(str(output) + ".conversion.json")
-    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report_path = write_conversion_report(output, report)
     print(f"complete: {file_bytes} bytes in {elapsed:.1f}s", flush=True)
     return report_path
 

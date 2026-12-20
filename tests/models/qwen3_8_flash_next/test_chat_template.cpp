@@ -3,6 +3,7 @@
 // assistant open, off-effort close, standalone tool blocks) and the unchanged
 // 125B reasoning-effort class beside it.
 #include "models/qwen3_8_flash_next/impl/frontend/chat_template.h"
+#include "support/expect.h"
 
 #include <fstream>
 #include <iostream>
@@ -36,13 +37,7 @@ fi::ChatMessage chat_message(ninfer::ChatRole role, std::string content) {
     return message;
 }
 
-int check(bool condition, const char* message) {
-    if (!condition) {
-        std::cerr << "FAIL: " << message << '\n';
-        return 1;
-    }
-    return 0;
-}
+using ninfer::test::check;
 
 } // namespace
 

@@ -3,6 +3,7 @@
 // device, so the test is useful on any box.
 
 #include "core/device.h"
+#include "support/expect.h"
 
 #include <cuda_runtime.h>
 
@@ -15,11 +16,7 @@ namespace {
 
 using ninfer::ExecutionContext;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 int device_count() {
     int count = 0;

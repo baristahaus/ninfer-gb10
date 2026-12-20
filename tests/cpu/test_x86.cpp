@@ -1,4 +1,5 @@
 #include "core/cpu/system.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -6,9 +7,7 @@
 namespace {
 using namespace ninfer;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 void features() {
     cpu_detail::FeatureRegisters r{0xffffffffU, 0xffffffffU, 0xffffffffU, 0xffffffffU, 0xe6};

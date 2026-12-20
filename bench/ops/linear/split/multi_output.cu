@@ -102,29 +102,16 @@ struct Measurement {
 
 std::int32_t parse_i32(std::string_view text, std::int32_t minimum, std::int32_t maximum,
                        const char* flag) {
-    const std::string value(text);
-    errno       = 0;
-    char* end   = nullptr;
-    long parsed = std::strtol(value.c_str(), &end, 10);
-    if (errno != 0 || end == value.c_str() || *end != '\0' || parsed < minimum ||
-        parsed > maximum) {
-        usage(flag);
-    }
-    return static_cast<std::int32_t>(parsed);
+    std::int32_t value = 0;
+    if (!bench::measurement::parse_integer(text, value, minimum, maximum)) usage(flag);
+    return value;
 }
 
 std::vector<std::int32_t> parse_list(const char* text, const char* flag) {
     std::vector<std::int32_t> result;
-    std::string_view remaining(text);
-    while (!remaining.empty()) {
-        const std::size_t comma     = remaining.find(',');
-        const std::string_view item = remaining.substr(0, comma);
-        if (item.empty()) { usage(flag); }
-        result.push_back(parse_i32(item, 1, std::numeric_limits<std::int32_t>::max(), flag));
-        if (comma == std::string_view::npos) { break; }
-        remaining.remove_prefix(comma + 1);
-    }
-    if (result.empty()) { usage(flag); }
+    if (!bench::measurement::parse_integers(text, result, 1,
+                                            std::numeric_limits<std::int32_t>::max()))
+        usage(flag);
     return result;
 }
 

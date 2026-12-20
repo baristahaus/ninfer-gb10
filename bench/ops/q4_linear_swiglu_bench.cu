@@ -59,24 +59,25 @@ Options parse_options(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++index >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[index];
-        };
         if (argument == "--t-sweep") {
-            options.tokens = bench::measurement::integers(next("--t-sweep value"));
+            options.tokens = bench::measurement::integers(
+                bench::measurement::value(argc, argv, index, "--t-sweep value"));
         } else if (argument == "--warmup") {
-            options.warmup = bench::measurement::integer(next("--warmup value"), 0);
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--warmup value"), 0);
         } else if (argument == "--repeat") {
-            options.repeat = bench::measurement::integer(next("--repeat value"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "--repeat value"));
         } else if (argument == "--execution") {
-            const std::string_view mode = next("--execution value");
+            const std::string_view mode =
+                bench::measurement::value(argc, argv, index, "--execution value");
             if (mode != "eager" && mode != "graph") {
                 throw std::invalid_argument("--execution must be eager or graph");
             }
             options.graph = mode == "graph";
         } else if (argument == "--csv-out") {
-            options.csv_out = std::string(next("--csv-out value"));
+            options.csv_out =
+                std::string(bench::measurement::value(argc, argv, index, "--csv-out value"));
         } else if (argument == "--profile") {
             options.profile = true;
         } else if (argument == "--help" || argument == "-h") {

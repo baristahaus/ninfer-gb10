@@ -3,6 +3,7 @@
 #include "core/buffer.h"
 #include "core/device.h"
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 
 #include <cuda_profiler_api.h>
 #include <algorithm>
@@ -24,23 +25,17 @@ struct Options {
 };
 
 int integer(const std::string& text, int lower, int upper) {
-    std::size_t end = 0;
-    const int value = std::stoi(text, &end);
-    if (end != text.size() || value < lower || value > upper)
+    int value = 0;
+    if (!bench::measurement::parse_integer(text, value, lower, upper))
         throw std::invalid_argument("integer out of range");
     return value;
 }
 
 std::vector<int> list(const std::string& text, int upper) {
     std::vector<int> result;
-    std::size_t start = 0;
-    while (start < text.size()) {
-        const auto end = text.find(',', start);
-        result.push_back(integer(text.substr(start, end - start), 1, upper));
-        if (end == std::string::npos) break;
-        start = end + 1;
-    }
-    if (result.empty()) throw std::invalid_argument("empty extent list");
+    if (text.empty()) throw std::invalid_argument("empty extent list");
+    if (!bench::measurement::parse_integers(text, result, 1, upper))
+        throw std::invalid_argument("integer out of range");
     return result;
 }
 

@@ -2,6 +2,7 @@
 #include "serve/translate.h"
 #include "serve/openai_chat.h"
 #include "product/logging/configuration.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <limits>
@@ -20,16 +21,12 @@ ServeOptions parse(std::vector<std::string> arguments) {
     return ninfer::product::parse_serve_options(static_cast<int>(argv.size()), argv.data());
 }
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class Function>
 void rejects(Function&& function) {
-    try {
-        function();
-    } catch (const std::invalid_argument&) { return; }
-    throw std::runtime_error("invalid server configuration was accepted");
+    ninfer::test::rejects<std::invalid_argument>(std::forward<Function>(function),
+                                                 "invalid server configuration was accepted");
 }
 
 void test_resources_and_units() {

@@ -5,6 +5,7 @@
 
 #include "core/device.h"
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 #include "quantized_weight.cuh"
 #include "timing.h"
 
@@ -329,12 +330,8 @@ Options parse_options(int argc, char** argv) {
     bool have_sweep  = false;
     for (int index = 1; index < argc; ++index) {
         const std::string_view argument(argv[index]);
-        const auto next = [&](const char* label) -> std::string_view {
-            if (++index >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[index];
-        };
         if (argument == "--op") {
-            const auto value = next("op");
+            const auto value = bench::measurement::value(argc, argv, index, "op");
             if (value == "complete") {
                 options.operation = Operation::Complete;
             } else if (value == "route") {
@@ -347,7 +344,7 @@ Options parse_options(int argc, char** argv) {
                 throw std::invalid_argument("invalid --op");
             }
         } else if (argument == "--subset") {
-            const auto value = next("subset");
+            const auto value = bench::measurement::value(argc, argv, index, "subset");
             if (value == "all") {
                 options.subset = ops::ExpertSubsetKind::All;
             } else if (value == "mask-ones") {
@@ -360,38 +357,45 @@ Options parse_options(int argc, char** argv) {
                 throw std::invalid_argument("invalid --subset");
             }
         } else if (argument == "--codec") {
-            options.codec = next("codec");
+            options.codec = bench::measurement::value(argc, argv, index, "codec");
         } else if (argument == "--tokens") {
-            const std::int32_t tokens = parse_positive_i32(next("tokens"), "tokens");
-            options.tokens            = {tokens, tokens, 1};
-            have_tokens               = true;
+            const std::int32_t tokens = parse_positive_i32(
+                bench::measurement::value(argc, argv, index, "tokens"), "tokens");
+            options.tokens = {tokens, tokens, 1};
+            have_tokens    = true;
         } else if (argument == "--sweep") {
-            options.tokens = parse_sweep(next("sweep"));
+            options.tokens = parse_sweep(bench::measurement::value(argc, argv, index, "sweep"));
             have_sweep     = true;
         } else if (argument == "--distribution") {
-            options.distribution = parse_distribution(next("distribution"));
+            options.distribution =
+                parse_distribution(bench::measurement::value(argc, argv, index, "distribution"));
         } else if (argument == "--execution") {
-            options.execution = parse_execution(next("execution"));
+            options.execution =
+                parse_execution(bench::measurement::value(argc, argv, index, "execution"));
         } else if (argument == "--cache") {
-            options.cache = parse_cache(next("cache"));
+            options.cache = parse_cache(bench::measurement::value(argc, argv, index, "cache"));
         } else if (argument == "--seed") {
-            const std::uint64_t seed = parse_u64(next("seed"), "seed");
+            const std::uint64_t seed =
+                parse_u64(bench::measurement::value(argc, argv, index, "seed"), "seed");
             if (seed > std::numeric_limits<std::uint32_t>::max()) {
                 throw std::invalid_argument("seed exceeds uint32");
             }
             options.seed = static_cast<std::uint32_t>(seed);
         } else if (argument == "--warmup") {
-            options.warmup = parse_nonnegative_int(next("warmup"), "warmup");
+            options.warmup = parse_nonnegative_int(
+                bench::measurement::value(argc, argv, index, "warmup"), "warmup");
         } else if (argument == "--repeat") {
-            options.repeat = parse_nonnegative_int(next("repeat"), "repeat");
+            options.repeat = parse_nonnegative_int(
+                bench::measurement::value(argc, argv, index, "repeat"), "repeat");
         } else if (argument == "--flush-mib") {
-            const std::uint64_t mib = parse_u64(next("flush-mib"), "flush-mib");
+            const std::uint64_t mib =
+                parse_u64(bench::measurement::value(argc, argv, index, "flush-mib"), "flush-mib");
             if (mib == 0 || mib > std::numeric_limits<std::uint64_t>::max() / (1ULL << 20)) {
                 throw std::invalid_argument("flush-mib is out of range");
             }
             options.flush_bytes = mib << 20;
         } else if (argument == "--csv-out") {
-            options.csv_out = next("CSV output path");
+            options.csv_out = bench::measurement::value(argc, argv, index, "CSV output path");
         } else if (argument == "--help" || argument == "-h") {
             usage(argv[0]);
             std::exit(0);

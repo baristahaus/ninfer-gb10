@@ -2,6 +2,7 @@
 #include "core/buffer.h"
 #include "core/layout.h"
 #include "core/transfer.h"
+#include "support/expect.h"
 
 #include <cstring>
 #include <iostream>
@@ -10,16 +11,12 @@
 
 namespace {
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 template <class Exception, class Function>
 void rejects(Function&& function) {
-    try {
-        function();
-    } catch (const Exception&) { return; }
-    throw std::runtime_error("expected invalid memory operation to fail");
+    ninfer::test::rejects<Exception>(std::forward<Function>(function),
+                                     "expected invalid memory operation to fail");
 }
 
 } // namespace

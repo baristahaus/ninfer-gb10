@@ -36,6 +36,53 @@ inline std::string_view take(int argc, char** argv, int& index) {
     return argv[index];
 }
 
+inline std::string_view value(int argc, char** argv, int& index, const char* label) {
+    if (++index >= argc) throw std::invalid_argument(std::string("missing ") + label);
+    return argv[index];
+}
+
+inline std::string_view named_value(int argc, char** argv, int& index, const char* name) {
+    if (++index >= argc) throw std::invalid_argument(std::string(name) + " needs a value");
+    return argv[index];
+}
+
+// Non-throwing strict integer parse for benches whose own usage handler owns the error text.
+template <class Integer = int>
+inline bool parse_integer(std::string_view text, Integer& value,
+                          Integer minimum = std::numeric_limits<Integer>::min(),
+                          Integer maximum = std::numeric_limits<Integer>::max()) {
+    if (text.empty()) return false;
+    Integer parsed          = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    if (error != std::errc{} || end != text.data() + text.size() || parsed < minimum ||
+        parsed > maximum)
+        return false;
+    value = parsed;
+    return true;
+}
+
+template <class Integer = int>
+inline bool parse_integers(std::string_view text, std::vector<Integer>& values, Integer minimum,
+                           Integer maximum) {
+    values.clear();
+    if (text.empty()) return false;
+    while (true) {
+        const auto comma = text.find(',');
+        Integer parsed   = 0;
+        if (!parse_integer(text.substr(0, comma), parsed, minimum, maximum)) return false;
+        values.push_back(parsed);
+        if (comma == text.npos) return true;
+        text.remove_prefix(comma + 1);
+    }
+}
+
+inline int named_integer(std::string_view text, const char* name) {
+    int parsed = 0;
+    if (!parse_integer(text, parsed))
+        throw std::invalid_argument(std::string(name) + " expects an integer");
+    return parsed;
+}
+
 inline std::vector<int> integers(std::string_view text, int minimum = 1,
                                  int maximum = std::numeric_limits<int>::max()) {
     std::vector<int> values;

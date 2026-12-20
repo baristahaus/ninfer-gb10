@@ -3,6 +3,7 @@
 #include "models/common/qwen/frontend/tool_grammar.h"
 #include "models/common/qwen/frontend/tool_call_parser.h"
 #include "text/grammar.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -17,9 +18,7 @@ using tool_decoder_test::finish;
 namespace frontend = ninfer::models::qwen::frontend;
 using Json         = nlohmann::ordered_json;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 ninfer::text::GrammarCompiler compiler() {
     std::vector<std::string> tokens;

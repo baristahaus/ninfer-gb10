@@ -32,34 +32,22 @@ void usage(const char* argv0) {
 }
 
 int parse_int(std::string_view value, const char* name) {
-    try {
-        std::size_t parsed = 0;
-        const int out      = std::stoi(std::string(value), &parsed);
-        if (parsed != value.size()) { throw std::invalid_argument("trailing"); }
-        return out;
-    } catch (const std::exception&) {
-        throw std::invalid_argument(std::string(name) + " expects an integer");
-    }
+    return measurement::named_integer(value, name);
 }
 
 Options parse_args(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
-        auto need_value = [&](const char* name) -> std::string_view {
-            if (i + 1 >= argc) {
-                throw std::invalid_argument(std::string(name) + " needs a value");
-            }
-            return argv[++i];
-        };
         if (arg == "--shape") {
-            options.shape = need_value("--shape");
+            options.shape = measurement::named_value(argc, argv, i, "--shape");
         } else if (arg == "--cols") {
-            options.cols = parse_int(need_value("--cols"), "--cols");
+            options.cols = parse_int(measurement::named_value(argc, argv, i, "--cols"), "--cols");
         } else if (arg == "-h" || arg == "--help") {
             usage(argc > 0 ? argv[0] : "ninfer_argmax_bench");
             std::exit(0);
-        } else if (!measurement::parse(options.timing, arg, need_value("option"))) {
+        } else if (!measurement::parse(options.timing, arg,
+                                       measurement::named_value(argc, argv, i, "option"))) {
             throw std::invalid_argument("unknown argument: " + std::string(arg));
         }
     }

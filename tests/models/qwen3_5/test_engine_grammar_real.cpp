@@ -1,5 +1,6 @@
 #include "models/qwen3_5/host_tier_guard.h"
 #include "ninfer/engine.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -10,9 +11,7 @@
 #include <stdexcept>
 
 namespace {
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 ninfer::PromptInput prompt(bool thinking = false) {
     ninfer::PromptInput input;

@@ -2,6 +2,7 @@
 #include "models/qwen4_exp/runtime_types.h"
 #include "models/qwen4_exp/session/internal.h"
 #include "runtime/executor/local_executor.h"
+#include "support/expect.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -14,9 +15,7 @@ namespace q4      = models::qwen4_exp;
 namespace context = models::context;
 using Executor    = runtime::LocalExecutor<q4::RuntimeTypes>;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 q4::ContextResult retire_context(Executor& executor, runtime::ExecutionTicket ticket) {
     std::optional<q4::ContextResult> result;

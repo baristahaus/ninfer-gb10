@@ -4,6 +4,7 @@
 
 #include "direct_bf16_weight.cuh"
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 
 #include <cuda_runtime.h>
 
@@ -40,23 +41,24 @@ struct Options {
 Options parse_args(int argc, char** argv) {
     Options options;
     for (int index = 1; index < argc; ++index) {
-        auto next = [&](const char* label) -> const char* {
-            if (index + 1 >= argc) { throw std::invalid_argument(std::string("missing ") + label); }
-            return argv[++index];
-        };
         if (!std::strcmp(argv[index], "--width")) {
-            options.width = std::atoi(next("width"));
+            options.width = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "width"), 0);
         } else if (!std::strcmp(argv[index], "--batch")) {
-            options.batch = std::atoi(next("batch"));
+            options.batch = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "batch"), 0);
 
         } else if (!std::strcmp(argv[index], "--warmup")) {
-            options.warmup = std::atoi(next("warmup"));
+            options.warmup = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "warmup"), 0);
         } else if (!std::strcmp(argv[index], "--repeat")) {
-            options.repeat = std::atoi(next("repeat"));
+            options.repeat = bench::measurement::integer(
+                bench::measurement::value(argc, argv, index, "repeat"), 1);
         } else if (!std::strcmp(argv[index], "--flush-mib")) {
-            const long mib = std::strtol(next("flush MiB"), nullptr, 10);
-            if (mib <= 0) { throw std::invalid_argument("flush MiB must be positive"); }
-            options.flush_bytes = static_cast<std::size_t>(mib) << 20;
+            const auto mib = bench::measurement::integer<std::size_t>(
+                bench::measurement::value(argc, argv, index, "flush MiB"), 1,
+                std::numeric_limits<std::size_t>::max() >> 20);
+            options.flush_bytes = mib << 20;
         } else if (!std::strcmp(argv[index], "--help") || !std::strcmp(argv[index], "-h")) {
             std::printf(
                 "usage: %s [--width W] [--batch B] [--warmup N] [--repeat N] [--flush-mib N]\n",

@@ -22,6 +22,7 @@
 #include "artifact/reader.h"
 
 #include "ninfer/engine.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -54,9 +55,7 @@ void apply_mode_env() {
     return std::string(path);
 }
 
-void require(bool ok, const std::string& what) {
-    if (!ok) { throw std::runtime_error(what); }
-}
+using ninfer::test::require;
 
 ninfer::PromptInput brief_answer_prompt() {
     ninfer::PromptInput input;

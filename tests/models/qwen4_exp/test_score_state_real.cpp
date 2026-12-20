@@ -2,6 +2,7 @@
 #include "models/qwen4_exp/program/internal.h"
 #include "models/qwen4_exp/session/session.h"
 #include "runtime/executor/local_executor.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <chrono>
@@ -14,9 +15,7 @@ namespace {
 using namespace ninfer;
 namespace q4 = models::qwen4_exp;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class T>
 std::vector<T> read_tensor(const Tensor& tensor) {

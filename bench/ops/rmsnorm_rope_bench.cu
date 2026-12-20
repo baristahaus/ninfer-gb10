@@ -3,6 +3,7 @@
 #include "core/buffer.h"
 
 #include "ninfer_bench_common.h"
+#include "op_measurement.cuh"
 
 #include <cuda_profiler_api.h>
 #include <cuda_runtime.h>
@@ -48,27 +49,14 @@ struct Options {
 }
 
 int parse_i32(std::string_view text, int minimum, int maximum, const char* flag) {
-    const std::string value(text);
-    char* end         = nullptr;
-    const long parsed = std::strtol(value.c_str(), &end, 10);
-    if (end == value.c_str() || *end != '\0' || parsed < minimum || parsed > maximum) {
-        usage(flag);
-    }
-    return static_cast<int>(parsed);
+    int value = 0;
+    if (!bench::measurement::parse_integer(text, value, minimum, maximum)) usage(flag);
+    return value;
 }
 
 std::vector<int> parse_list(const char* text, int minimum, int maximum, const char* flag) {
     std::vector<int> values;
-    std::string_view remaining(text);
-    while (!remaining.empty()) {
-        const std::size_t comma     = remaining.find(',');
-        const std::string_view item = remaining.substr(0, comma);
-        if (item.empty()) { usage(flag); }
-        values.push_back(parse_i32(item, minimum, maximum, flag));
-        if (comma == std::string_view::npos) { break; }
-        remaining.remove_prefix(comma + 1);
-    }
-    if (values.empty()) { usage(flag); }
+    if (!bench::measurement::parse_integers(text, values, minimum, maximum)) usage(flag);
     return values;
 }
 

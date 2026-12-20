@@ -4,6 +4,7 @@
 // directory.
 
 #include "core/io/file.h"
+#include "support/expect.h"
 
 #include <cstdint>
 #include <iostream>
@@ -12,11 +13,7 @@
 
 namespace {
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 // The kernel's superblock magic numbers, restated here rather than read from the header so the test
 // fails if the mapping drifts rather than silently following it.

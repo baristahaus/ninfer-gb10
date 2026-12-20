@@ -6,6 +6,7 @@
 // device.
 
 #include "core/weight_view.h"
+#include "support/expect.h"
 
 #include <array>
 #include <cstring>
@@ -16,10 +17,7 @@
 
 namespace {
 
-int fail(const std::string& message) {
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::fail;
 
 struct HostParent {
     std::vector<std::uint16_t> words;

@@ -1,6 +1,7 @@
 #include "ops/suite.h"
 #include "core/buffer.h"
 #include "ninfer/ops/moe.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -18,17 +19,11 @@ namespace {
 using namespace ninfer;
 constexpr int H = 2560, I = 640, E = 512, K = 10;
 
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 template <class F>
 void rejects(F&& f) {
-    bool caught = false;
-    try {
-        f();
-    } catch (const std::invalid_argument&) { caught = true; }
-    check(caught, "invalid CPU NVFP4 operand accepted");
+    ninfer::test::rejects(std::forward<F>(f), "invalid CPU NVFP4 operand accepted");
 }
 
 unsigned random(unsigned& state) {
@@ -170,7 +165,7 @@ struct Fixture {
 void compare(const float* actual, const std::vector<double>& expected) {
     double error2 = 0, norm2 = 0, worst = 0, scale = 0;
     for (std::size_t i = 0; i < expected.size(); ++i) {
-        check(std::isfinite(actual[i]), "nonfinite CPU NVFP4 output");
+        require(std::isfinite(actual[i]), "nonfinite CPU NVFP4 output");
         const double error = std::abs(double(actual[i]) - expected[i]);
         error2 += error * error;
         norm2 += expected[i] * expected[i];
@@ -179,8 +174,8 @@ void compare(const float* actual, const std::vector<double>& expected) {
     }
     const double relative = std::sqrt(error2 / std::max(norm2, 1e-300));
     // FP32 contractions and full-precision SwiGLU, with no activation quantization.
-    check(relative <= 5e-5 && worst <= 3e-5 * scale + 1e-37,
-          "CPU NVFP4 differs from FP64 mathematics");
+    require(relative <= 5e-5 && worst <= 3e-5 * scale + 1e-37,
+            "CPU NVFP4 differs from FP64 mathematics");
     std::cout << " relative_l2=" << relative << " max_error=" << worst << '\n';
 }
 
@@ -236,14 +231,14 @@ void qualify(Fixture& f, CpuExecutor& executor, int tokens, int active, bool sam
                        kind == ops::ExpertSubsetKind::None ? ops::CpuSwiGLUExperts{} : weights,
                        kind == ops::ExpertSubsetKind::None ? ops::ExpertRoutes{} : routes, subset,
                        out, arena, executor.execution_view());
-    check(arena.used() == 256 && arena.peak_used() == capacity + 256,
-          "CPU NVFP4 capacity disagrees with execution");
+    require(arena.used() == 256 && arena.peak_used() == capacity + 256,
+            "CPU NVFP4 capacity disagrees with execution");
     for (int b = 0; b < 256; ++b) {
-        check(static_cast<unsigned char*>(scratch.data())[b] == 0x5a &&
-                  static_cast<unsigned char*>(scratch.data())[capacity + 256 + b] == 0x5a,
-              "CPU NVFP4 scratch guard overwritten");
-        check(static_cast<unsigned char*>(output.data())[std::size_t(H) * tokens * 4 + b] == 0x6b,
-              "CPU NVFP4 output guard overwritten");
+        require(static_cast<unsigned char*>(scratch.data())[b] == 0x5a &&
+                    static_cast<unsigned char*>(scratch.data())[capacity + 256 + b] == 0x5a,
+                "CPU NVFP4 scratch guard overwritten");
+        require(static_cast<unsigned char*>(output.data())[std::size_t(H) * tokens * 4 + b] == 0x6b,
+                "CPU NVFP4 output guard overwritten");
     }
     std::cout << "T=" << tokens << " active=" << active << " same=" << same
               << " subset=" << int(kind);
@@ -333,9 +328,9 @@ void validation(Fixture& f, CpuExecutor& executor) {
         x, f.profile, {}, routes,
         {ops::ExpertSubsetKind::MaskOnes, Tensor(zeros.data(), Device::cpu(), DType::I32, {E})},
         out, arena, executor.execution_view());
-    check(std::all_of(static_cast<float*>(out.data), static_cast<float*>(out.data) + H,
-                      [](float v) { return v == 0; }),
-          "empty subset is not zero");
+    require(std::all_of(static_cast<float*>(out.data), static_cast<float*>(out.data) + H,
+                        [](float v) { return v == 0; }),
+            "empty subset is not zero");
 }
 } // namespace
 

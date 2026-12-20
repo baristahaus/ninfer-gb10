@@ -53,22 +53,19 @@ Options parse(int argc, char** argv) {
         } else if (key == "--format") {
             o.format = value;
         } else if (key == "--tokens") {
-            o.tokens.clear();
-            std::stringstream input(value);
-            std::string part;
-            while (std::getline(input, part, ',')) { o.tokens.push_back(std::stoi(part)); }
+            o.tokens = bench::measurement::integers(value, 1);
         } else if (key == "--distribution") {
             o.distribution = value;
         } else if (key == "--operation") {
             o.operation = value;
         } else if (key == "--shared-intermediate") {
-            o.shared_intermediate = std::stoi(value);
+            o.shared_intermediate = bench::measurement::integer(value, 0);
         } else if (key == "--cache") {
             o.cache = value;
         } else if (key == "--warmup") {
-            o.warmup = std::stoi(value);
+            o.warmup = bench::measurement::integer(value, 0);
         } else if (key == "--repeat") {
-            o.repeat = std::stoi(value);
+            o.repeat = bench::measurement::integer(value, 1);
         } else {
             throw std::invalid_argument("unknown option: " + key);
         }

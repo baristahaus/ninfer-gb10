@@ -1,4 +1,5 @@
 #include "text/grammar.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -9,9 +10,7 @@
 #include <stdexcept>
 
 namespace {
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 std::vector<std::uint32_t> mask(ninfer::text::GrammarSession& session) {
     std::vector<std::uint32_t> result(session.mask_words());

@@ -16,6 +16,7 @@
 
 #include "core/buffer.h"
 #include "core/device.h"
+#include "support/expect.h"
 
 #include <cuda_runtime.h>
 
@@ -37,11 +38,7 @@ using ninfer::models::ShardedGroupOwner;
 using ninfer::models::qwen3_5::execution::LogitsGatherPlan;
 using ninfer::models::qwen3_5::execution::plan_logits_gather;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 template <typename Exception, typename Fn>
 int expect_throws(Fn&& fn, const std::string& label) {

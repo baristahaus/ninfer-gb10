@@ -1,5 +1,7 @@
 #pragma once
 
+#include "support/expect.h"
+
 #include "artifact/schema.h"
 
 #include <nlohmann/json.hpp>
@@ -20,16 +22,11 @@ namespace ninfer::test::artifact_fixture {
 
 using Json = nlohmann::json;
 
-inline void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 template <class Error = ninfer::artifact::ArtifactError, class Fn>
 void rejects(Fn&& fn, const char* message) {
-    try {
-        fn();
-    } catch (const Error&) { return; }
-    throw std::runtime_error(message);
+    ninfer::test::rejects<Error>(std::forward<Fn>(fn), message);
 }
 
 inline void put_word(std::span<std::byte> bytes, std::size_t offset, std::uint64_t value,

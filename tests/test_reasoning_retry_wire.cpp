@@ -6,6 +6,7 @@
 #include "serve/generation_service.h"
 #include "serve/reasoning_retry.h"
 #include "serve/request_log.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -18,11 +19,7 @@ namespace {
 using namespace ninfer::serve;
 using Json = nlohmann::json;
 
-int check(bool condition, const char* message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << "\n";
-    return 1;
-}
+using ninfer::test::check;
 
 ninfer::product::ServeOptions parse(std::vector<std::string> arguments) {
     std::vector<char*> argv;

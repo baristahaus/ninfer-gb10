@@ -3,6 +3,7 @@
 #include "core/decode_graph.h"
 #include "models/common/moe/offload/plan.h"
 #include "ops/moe/fixture.h"
+#include "support/expect.h"
 
 #include <atomic>
 #include <chrono>
@@ -20,9 +21,7 @@ using Clock    = std::chrono::steady_clock;
 using Kind     = ops::ExpertSubsetKind;
 using Epilogue = ops::MoeEpilogue;
 
-void require(bool value, const char* message) {
-    if (!value) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 class StreamGate {
 public:

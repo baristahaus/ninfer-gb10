@@ -2,6 +2,7 @@
 // dump contains, and that a failed dump never throws. The detokenizer is injected, so this runs
 // without an Engine or a GPU. Ported case coverage from capy-flash's prefill-miss behaviour.
 #include "serve/prefill_miss_dump.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -23,11 +24,7 @@ using ninfer::serve::PrefillMissDump;
 using ninfer::serve::PrefillMissDumpOptions;
 using ninfer::serve::PrefillMissReport;
 
-int check(bool condition, const char* message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << "\n";
-    return 1;
-}
+using ninfer::test::check;
 
 std::vector<TokenId> sequence(std::size_t count, TokenId first) {
     std::vector<TokenId> tokens(count);

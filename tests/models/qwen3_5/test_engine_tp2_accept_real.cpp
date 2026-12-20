@@ -29,6 +29,7 @@
 #include <unistd.h>
 #include <cuda_runtime_api.h>
 #include "ninfer/engine.h"
+#include "support/expect.h"
 
 #include <cuda_runtime.h>
 
@@ -46,10 +47,7 @@
 
 namespace {
 
-int fail(const std::string& message) {
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::fail;
 
 // The exact round both arms run, so a manual cross-machine run can hold the same contract.
 // Greedy is stated rather than relied on: temperature 0 with top_k 1 makes the choice

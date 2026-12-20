@@ -9,6 +9,7 @@
 #include "models/common/qwen/recovery_store.h"
 #include "models/qwen3_5/session/internal.h"
 #include "models/qwen4_exp/session/internal.h"
+#include "support/expect.h"
 
 #include <array>
 #include <atomic>
@@ -22,9 +23,7 @@ using namespace ninfer;
 namespace context = ninfer::models::context;
 
 namespace {
-void expect(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::expect;
 
 std::vector<std::int32_t> read_block_table(const context::ExecutionTableStorage& tables, int row,
                                            std::size_t count) {

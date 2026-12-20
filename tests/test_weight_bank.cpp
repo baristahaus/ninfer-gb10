@@ -1,5 +1,6 @@
 #include "core/buffer.h"
 #include "core/weight_bank.h"
+#include "support/expect.h"
 
 #include <array>
 #include <iostream>
@@ -14,10 +15,8 @@ void require(bool value) {
 
 template <class F>
 void rejects(F&& f) {
-    try {
-        f();
-    } catch (const std::invalid_argument&) { return; }
-    throw std::runtime_error("invalid weight bank accepted");
+    ninfer::test::rejects<std::invalid_argument>(std::forward<F>(f),
+                                                 "invalid weight bank accepted");
 }
 
 void integers() {

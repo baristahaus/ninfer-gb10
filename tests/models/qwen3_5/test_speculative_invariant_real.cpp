@@ -7,6 +7,7 @@
 // test skips when it is absent so ordinary suites stay GPU-free.
 
 #include "ninfer/engine.h"
+#include "support/expect.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -16,9 +17,7 @@
 
 namespace {
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 struct EngineRun {
     std::vector<ninfer::TokenId> tokens;

@@ -9,6 +9,7 @@
 #include <cstdlib>
 
 #include "models/common/qwen/frontend/prepared_prompt.h"
+#include "support/expect.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -22,9 +23,7 @@ namespace {
 
 namespace q35 = ninfer::models::qwen3_5;
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 void test_handoff_lifetime(ninfer::DeviceContext& device,
                            const q35::execution::Parameters& parameters) {

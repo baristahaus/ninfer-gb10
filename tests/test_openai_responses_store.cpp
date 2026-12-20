@@ -1,4 +1,5 @@
 #include "serve/openai_responses_store.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -11,11 +12,7 @@ namespace {
 
 using namespace ninfer::serve;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 ChatTurn text_turn(ninfer::ChatRole role, std::string text) {
     ChatTurn turn;

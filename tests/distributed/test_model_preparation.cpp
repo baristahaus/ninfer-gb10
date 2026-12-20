@@ -3,6 +3,7 @@
 #include "product/config/options.h"
 #include "runtime/executor/distributed_executor.h"
 #include "runtime/executor/preparation.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <thread>
@@ -14,9 +15,7 @@ namespace rt   = runtime;
 namespace wire = distributed::wire;
 using Executor = rt::DistributedExecutor<q4::ExecutionTypes, q4::ExecutionCodec>;
 
-void require(bool value, const char* message) {
-    if (!value) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 std::vector<wire::Bytes> exchange(distributed::ExecutionGroup& group,
                                   const rt::GroupPreparation& prepared,

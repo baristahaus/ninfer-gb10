@@ -1,4 +1,5 @@
 #include "core/nf4.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <bit>
@@ -13,10 +14,7 @@ void require(bool value) {
 
 template <class F>
 void rejects(F fn) {
-    try {
-        fn();
-    } catch (const std::invalid_argument&) { return; }
-    throw std::runtime_error("invalid NF4 input accepted");
+    ninfer::test::rejects<std::invalid_argument>(std::forward<F>(fn), "invalid NF4 input accepted");
 }
 
 void validation() {

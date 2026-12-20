@@ -1,6 +1,7 @@
 #include "runtime/engine/context_cache/resource_manager.h"
 #include "models/common/context/recovery.h"
 #include "models/common/context/release_inventory.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -19,9 +20,7 @@ using Usage = ninfer::runtime::ContextResources<3>;
 using Key   = std::vector<std::uint32_t>;
 using Role  = ninfer::runtime::CheckpointRole;
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 struct Handle {
     std::uint32_t index;

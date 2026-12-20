@@ -2,6 +2,7 @@
 // comparison, the kernel-CSPRNG identifiers, and the loopback request guard.
 
 #include "serve/security.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <string>
@@ -11,11 +12,7 @@ namespace {
 
 using namespace ninfer::serve;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 int test_secure_equals() {
     int failures = 0;

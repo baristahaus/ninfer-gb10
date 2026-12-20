@@ -9,6 +9,7 @@
 #include "models/common/sharded_group.h"
 
 #include "core/device.h"
+#include "support/expect.h"
 
 #include <cuda_runtime.h>
 
@@ -20,11 +21,7 @@
 
 namespace {
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 template <typename Exception, typename Fn>
 int expect_throws(Fn&& fn, const std::string& label) {

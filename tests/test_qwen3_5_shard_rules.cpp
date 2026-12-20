@@ -6,6 +6,7 @@
 #include "artifact/binder.h"
 #include "artifact/shard.h"
 #include "models/qwen3_5/shard_rules.h"
+#include "support/expect.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -24,11 +25,7 @@ using ninfer::models::qwen3_5::shard_parameter;
 using ninfer::models::qwen3_5::shard_transform;
 using ninfer::models::qwen3_5::total_extent;
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 bool splits_at(const ShardAxis axis, const std::int64_t extent, const int width) {
     try {

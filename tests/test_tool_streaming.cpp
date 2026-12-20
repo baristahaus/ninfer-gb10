@@ -4,6 +4,7 @@
 #include "serve/openai_chat.h"
 #include "serve/openai_responses.h"
 #include "serve_tool_stream_fixture.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 #include <iostream>
@@ -16,9 +17,7 @@ using namespace ninfer;
 using namespace ninfer::serve;
 namespace fi = ninfer::models::qwen::frontend;
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 std::shared_ptr<const fi::ToolCallOutputContract> contract(bool strict, bool constrained) {
     Json definition{{"type", "function"},

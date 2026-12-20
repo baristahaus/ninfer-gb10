@@ -4,6 +4,7 @@
 #include "product/config/options.h"
 #include "runtime/executor/distributed_executor.h"
 #include "runtime/executor/worker_loop.h"
+#include "support/expect.h"
 
 #include <cuda_bf16.h>
 #include <sys/wait.h>
@@ -58,9 +59,7 @@ struct Types {
     }
 };
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 struct Codec {
     rt::protocol::ControlBudget control_budget() const noexcept {

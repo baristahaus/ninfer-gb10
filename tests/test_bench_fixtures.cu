@@ -2,6 +2,7 @@
 #include "core/buffer.h"
 #include "quantized_weight.cuh"
 #include "ops/quantized_weight.h"
+#include "support/expect.h"
 
 #include <cmath>
 #include <cstdio>
@@ -14,9 +15,7 @@ namespace oracle = ninfer::test::quantized_weight;
 
 namespace {
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 std::vector<std::uint8_t> download(const DeviceBuffer& buffer) {
     std::vector<std::uint8_t> bytes(buffer.size());

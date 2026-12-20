@@ -16,6 +16,7 @@
 #include "artifact/reader.h"
 #include "artifact/views.h"
 #include "models/common/bindings.h"
+#include "support/expect.h"
 
 #include <cstring>
 #include <iostream>
@@ -29,10 +30,7 @@ using namespace ninfer;
 using namespace ninfer::artifact;
 namespace af = ninfer::test::artifact_fixture;
 
-int fail(const std::string& message) {
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::fail;
 
 } // namespace
 

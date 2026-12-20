@@ -29,6 +29,7 @@
 // ninfer-gb10-<defect>; this test is its repro and the gate for the fix.
 
 #include "ninfer/engine.h"
+#include "support/expect.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -38,9 +39,7 @@
 
 namespace {
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 struct Options {
     unsigned long_outputs  = 192;

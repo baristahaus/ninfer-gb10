@@ -1,4 +1,5 @@
 #include "runtime/engine/scheduler.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <array>
@@ -62,9 +63,7 @@ using Scheduler  = ninfer::runtime::Scheduler<Request>;
 using RequestPtr = std::shared_ptr<Request>;
 using Slots      = std::array<RequestPtr, ninfer::kMaximumConcurrency>;
 
-void require(bool condition, const char* message) {
-    if (!condition) { throw std::runtime_error(message); }
-}
+using ninfer::test::require;
 
 RequestPtr request(std::uint64_t id, Request::Phase phase = Request::Phase::Waiting) {
     auto value      = std::make_shared<Request>();

@@ -7,6 +7,7 @@
 // uses (only the copy primitive differs).
 
 #include "models/common/repacked.h"
+#include "support/expect.h"
 
 #include <cmath>
 #include <cstring>
@@ -17,10 +18,7 @@
 
 namespace {
 
-int fail(const std::string& message) {
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::fail;
 
 // A BF16 matrix over pageable host memory, plus the WeightParent that describes it.
 struct HostMatrix {

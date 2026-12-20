@@ -1,4 +1,5 @@
 #include "text/grammar.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -12,9 +13,7 @@ using Constraint = ninfer::OutputConstraint;
 using Compiler   = ninfer::text::GrammarCompiler;
 using Json       = nlohmann::json;
 
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
+using ninfer::test::require;
 
 Compiler compiler() {
     std::vector<std::string> vocabulary;

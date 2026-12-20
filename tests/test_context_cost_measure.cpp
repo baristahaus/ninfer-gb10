@@ -1,4 +1,5 @@
 #include "context_cost_measure.h"
+#include "support/expect.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,11 +12,7 @@ namespace cost = ninfer::bench::context_cost;
 
 namespace {
 
-int check(bool condition, const char* message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 double exact_time(double batch, double runs, double bytes) {
     return 1200.0 * batch + 275.0 * runs + 0.018 * bytes;

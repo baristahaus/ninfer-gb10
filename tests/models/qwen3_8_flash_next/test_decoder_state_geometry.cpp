@@ -1,6 +1,7 @@
 // Host-only contract test for the per-rank decoder geometry: the spec a rank-1 page pool is
 // planned from. It touches no CUDA — the shard function is pure — so it runs anywhere.
 
+#include "support/expect.h"
 #include <ninfer/models/qwen3_8_flash_next/decoder_state.h>
 
 #include <iostream>
@@ -12,11 +13,7 @@ namespace q38 = ninfer::models::qwen3_8_flash_next;
 
 namespace {
 
-int check(bool condition, const std::string& message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 template <typename Fn>
 int expect_throws(Fn&& fn, const std::string& label) {

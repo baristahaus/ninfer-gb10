@@ -1,4 +1,5 @@
 #include "models/qwen3_8_flash_next/impl/frontend/tool_call_parser.h"
+#include "support/expect.h"
 
 #include <nlohmann/json.hpp>
 
@@ -12,11 +13,7 @@ namespace {
 using Json   = nlohmann::json;
 namespace fi = ninfer::models::qwen3_8_flash_next::frontend_internal;
 
-int check(bool condition, const char* message) {
-    if (condition) { return 0; }
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::check;
 
 std::string bash_call(const std::string& command, const std::string& note) {
     return "<tool_call>\n<function=bash>\n<parameter=command>\n" + command +

@@ -10,6 +10,7 @@
 // Needs two GPUs and a 27B artifact; skips otherwise.
 
 #include "ninfer/engine.h"
+#include "support/expect.h"
 
 #include <cuda_runtime.h>
 
@@ -20,10 +21,7 @@
 
 namespace {
 
-int fail(const std::string& message) {
-    std::cerr << "FAIL: " << message << '\n';
-    return 1;
-}
+using ninfer::test::fail;
 
 bool mentions_refusal(const std::exception& error) {
     const std::string what = error.what();

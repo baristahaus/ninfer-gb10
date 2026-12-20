@@ -26,10 +26,9 @@ std::string describe_weight(const Weight& w) {
 
 Nvfp4LinearAddPlan select_plan(std::int32_t rows, std::int32_t k, LinearPolicy policy,
                                std::int32_t tokens) {
-    if (tokens > 0 && rows == 5120) {
-        if (k == 6144) return select_nvfp4_add_n5120_k6144(policy, tokens);
-        if (k == 17408) return select_nvfp4_add_n5120_k17408(policy, tokens);
-        if (k == 8704) return select_nvfp4_add_n5120_k8704(policy, tokens);
+    if (tokens > 0) {
+        const LinearShapeTable<Nvfp4LinearAddSelector> table{nvfp4_add_shape_rows()};
+        if (const auto* row = table.find(rows, k)) return row->value(policy, tokens);
     }
     throw std::invalid_argument("nvfp4 linear_add: unsupported shape " +
                                 describe_weight(Weight{.n = rows, .k = k}));

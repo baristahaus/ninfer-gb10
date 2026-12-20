@@ -50,8 +50,8 @@ void require_weight(const Weight& w, int k) {
 
 LinearPairLaunch select_linear_pair(int k, int tokens) {
     if (tokens > 0) {
-        if (k == 2048) return select_q8_pair_n1024_k2048(tokens);
-        if (k == 5120) return select_q8_pair_n1024_k5120(tokens);
+        const LinearShapeTable<LinearPairSelector> table{q8_pair_shape_rows()};
+        if (const auto* row = table.find(1024, k)) return row->value(tokens);
     }
     throw std::invalid_argument("linear_pair: unsupported shape or token extent");
 }

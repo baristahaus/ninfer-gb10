@@ -12,12 +12,8 @@ struct Nvfp4LinearAddPlan {
     Nvfp4ScaleLayout scale_layout   = Nvfp4ScaleLayout::RowMajor;
 };
 
-Nvfp4LinearAddPlan select_nvfp4_add_n5120_k6144(LinearPolicy policy, std::int32_t tokens);
-Nvfp4LinearAddPlan select_nvfp4_add_n5120_k17408(LinearPolicy policy, std::int32_t tokens);
-// The Columns-sharded half of the shape above: one rank's input-column block at tensor-parallel
-// width 2 (mlp/down is NVFP4 in 56 of the 27B's 64 layers). Same schedules and token bands, half
-// the K tiles.
-Nvfp4LinearAddPlan select_nvfp4_add_n5120_k8704(LinearPolicy policy, std::int32_t tokens);
+using Nvfp4LinearAddSelector = Nvfp4LinearAddPlan (*)(LinearPolicy, std::int32_t);
+[[nodiscard]] std::span<const LinearShapeRow<Nvfp4LinearAddSelector>> nvfp4_add_shape_rows();
 void launch_nvfp4_add_n5120_k6144_tma(const Tensor&, const Weight&, Tensor&, Nvfp4A4Workspace,
                                       cudaStream_t);
 void launch_nvfp4_add_n5120_k17408_tma(const Tensor&, const Weight&, Tensor&, Nvfp4A4Workspace,

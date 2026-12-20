@@ -26,11 +26,9 @@ std::string describe_weight(const Weight& w) {
 
 Fp8LinearAddPlan select_plan(std::int32_t rows, std::int32_t k, LinearPolicy policy,
                              std::int32_t tokens) {
-    if (tokens > 0 && rows == 5120) {
-        if (k == 6144) return select_fp8_add_n5120_k6144(policy, tokens);
-        if (k == 17408) return select_fp8_add_n5120_k17408(policy, tokens);
-        if (k == 3072) return select_fp8_add_n5120_k3072(policy, tokens);
-        if (k == 8704) return select_fp8_add_n5120_k8704(policy, tokens);
+    if (tokens > 0) {
+        const LinearShapeTable<Fp8LinearAddSelector> table{fp8_add_shape_rows()};
+        if (const auto* row = table.find(rows, k)) return row->value(policy, tokens);
     }
     throw std::invalid_argument("fp8 linear_add: unsupported shape " +
                                 describe_weight(Weight{.n = rows, .k = k}));

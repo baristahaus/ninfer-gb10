@@ -92,6 +92,16 @@ constexpr std::array kQwen4_35BFp8Shapes{
     WidthTwoShape{128, 2048, 909U},  // indexer key half
 };
 
+// Shapes present in the FP8 projection table that had no case. Each declares uses_a8 false, so
+// the A16 band sweep is the complete route set.
+constexpr std::array kRemainingFp8Shapes{
+    WidthTwoShape{10240, 2560, 911U}, WidthTwoShape{6144, 2560, 913U},
+    WidthTwoShape{2560, 6144, 915U},  WidthTwoShape{320, 10240, 917U},
+    WidthTwoShape{248320, 2560, 919U}, WidthTwoShape{12288, 2560, 921U},
+    WidthTwoShape{10240, 320, 923U},  WidthTwoShape{2560, 640, 925U},
+    WidthTwoShape{248320, 2048, 927U}, WidthTwoShape{8192, 256, 929U},
+};
+
 // The token extents that cross every band boundary of the width-2 shapes' A8 schedules: the A8
 // threshold at 17, then the 64/128/192/256/384/512/768/1024 tile boundaries and one past each.
 std::vector<Invocation> width_two_a8_calls() {
@@ -200,6 +210,12 @@ void run_fp8_a16(Suite& suite) {
     // uses_a8 false, so an AllowA8 call must fall back to the A16 route rather than fault; the
     // A8-policy invocations below are that check.
     for (const auto& shape : kQwen4_35BFp8Shapes) {
+        const auto invocations = a16_capacity_calls();
+        add_shape(suite, ninfer::QType::FP8_E4M3FN_ROW_BF16, ActivationRecipe::TokenBlocks,
+                  make_fp8_weight,
+                  {shape.n, shape.k, shape.seed, Comparison::Sampled, true, invocations});
+    }
+    for (const auto& shape : kRemainingFp8Shapes) {
         const auto invocations = a16_capacity_calls();
         add_shape(suite, ninfer::QType::FP8_E4M3FN_ROW_BF16, ActivationRecipe::TokenBlocks,
                   make_fp8_weight,

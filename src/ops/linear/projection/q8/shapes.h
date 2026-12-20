@@ -51,44 +51,5 @@ using Q8N2048K10240 = Q8LinearGeometry<2048, 10240>;
 using Q8N2560K2048  = Q8LinearGeometry<2560, 2048>;
 using Q8N256K2048   = Q8LinearGeometry<256, 2048>;
 
-// The dispatcher admits N/K and positive T; each shape owns its complete T selection.
-[[nodiscard]] Q8Launch select_q8_n1024_k2048(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n1024_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2048_k4096(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2048_k4608(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2048_k16384(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2560_k3072(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2560_k6144(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n4096_k4096(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n4608_k4608(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2560_k4608(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2560_k4096(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2560_k7680(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n5120_k4608(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n5120_k6144(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n5120_k10240(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n5120_k17408(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n5120_k25600(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n6144_k2560(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n6144_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n8192_k2560(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n9216_k2048(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n10240_k2560(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n12288_k2048(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n12288_k4096(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n12288_k2560(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n14336_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n16384_k2560(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n34816_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n248320_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n7168_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n8704_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n124160_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n17408_k5120(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n5120_k3072(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2048_k10240(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n2560_k2048(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n256_k2048(std::int32_t tokens);
-[[nodiscard]] Q8Launch select_q8_n5120_k8704(std::int32_t tokens);
 
 } // namespace ninfer::ops::detail

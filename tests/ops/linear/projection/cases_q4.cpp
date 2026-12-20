@@ -188,6 +188,32 @@ void q4_a16_conformance(Suite& suite) {
     add_shape(suite, ninfer::QType::Q4_G64_FP16, ActivationRecipe::TokenBlocks,
               make_q4_g64_fp16_weight, {4304, 1152, 139U, Comparison::Sampled, false, kN4304K1152});
 
+    const std::array kN10240K5120{
+        a16(1),    a16(4),    a16(8),    graph(8),  a16(9),    a16(16),   a16(17),  a16(24),
+        a16(25),   a16(32),   a16(33),   a16(64),   a16(65),   a16(96),   a16(97),  a16(112),
+        a16(113),  a16(128),  graph(128), a16(129),  a16(192),  a16(193),  a16(288), a16(289),
+        a16(384),  a16(385),  a16(448),  a16(449),  a16(576),  graph(576), a16(577), a16(1024)};
+    add_shape(suite, ninfer::QType::Q4_G64_FP16, ActivationRecipe::TokenBlocks,
+              make_q4_g64_fp16_weight,
+              {10240, 5120, 141U, Comparison::Sampled, false, kN10240K5120});
+
+    const std::array kN147456K2560{
+        a16(1),    a16(4),    a16(8),    graph(8),  a16(9),    a16(16),   a16(17),  a16(32),
+        a16(33),   a16(64),   a16(65),   a16(72),   a16(73),   a16(80),   a16(81),  a16(96),
+        a16(97),   a16(112),  a16(113),  a16(120),  graph(120), a16(121), a16(128), a16(1024)};
+    add_shape(suite, ninfer::QType::Q4_G64_FP16, ActivationRecipe::TokenBlocks,
+              make_q4_g64_fp16_weight,
+              {147456, 2560, 143U, Comparison::Sampled, false, kN147456K2560});
+
+    const std::array kN17408K5120{
+        a16(1),    a16(4),    a16(8),    graph(8),  a16(9),    a16(16),   a16(17),  a16(63),
+        a16(64),   graph(64), a16(65),   a16(80),   a16(81),   a16(96),   a16(97),  a16(120),
+        a16(121),  a16(128),  graph(128), a16(129),  a16(192),  a16(193),  a16(224), a16(225),
+        a16(240),  a16(241),  a16(256),  graph(256), a16(257), a16(288),  a16(289), a16(1024)};
+    add_shape(suite, ninfer::QType::Q4_G64_FP16, ActivationRecipe::TokenBlocks,
+              make_q4_g64_fp16_weight,
+              {17408, 5120, 145U, Comparison::Sampled, false, kN17408K5120});
+
     const std::array kVisionFull{graph(16), graph(36), graph(68), graph(132), graph(388)};
     add_shape(suite, ninfer::QType::Q4_G64_FP16, ActivationRecipe::TokenBlocks,
               make_q4_g64_fp16_weight, {4304, 1152, 139U, Comparison::Full, true, kVisionFull});

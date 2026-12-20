@@ -20,12 +20,8 @@ Plan select_plan(const SwiGLUProfile&, int tokens, int shared_intermediate) {
                             .programmatic_input = false};
     plan.integer.group   = {.columns            = tokens >= kWideFirst ? 64 : 32,
                             .adaptive           = false,
-                            .spread_numerator   = 7,
-                            .spread_denominator = 4,
                             .queued_ctas_per_sm = 32,
-                            .shared_columns     = 64,
-                            .direct_numerator   = 7,
-                            .direct_denominator = 16};
+                            .shared_columns     = 64};
     plan.integer.shared  = {.token   = {.paths_per_block    = 1,
                                         .output_rows        = tokens == 1 ? 1 : 4,
                                         .single_token       = tokens == 1,

@@ -2,38 +2,20 @@
 #include "ops/common/host/operands.h"
 #include "ops/linear/projection/nvfp4/nvfp4_shapes.h"
 #include "core/platform.h"
-#include <array>
 #include <stdexcept>
 #include <string>
 
 namespace ninfer::ops::detail {
 namespace {
-constexpr LinearShapeRow<const Nvfp4LinearShape*> kShapeRows[] = {
-#if NINFER_TARGET_SPARK
-    {12288, 4096, &kNvfp4N12288K4096},
-    {4096, 6144, &kNvfp4N4096K6144},
-#endif
-    {14336, 5120, &kNvfp4N14336K5120},
-    {16384, 5120, &kNvfp4N16384K5120},
-    {34816, 5120, &kNvfp4N34816K5120},
-    {5120, 6144, &kNvfp4N5120K6144},
-    {5120, 17408, &kNvfp4N5120K17408},
-    {17408, 5120, &kNvfp4N17408K5120},
-    {8704, 5120, &kNvfp4N8704K5120},
-    {5120, 8704, &kNvfp4N5120K8704},
-};
-constexpr LinearShapeTable<const Nvfp4LinearShape*> kShapes{kShapeRows};
 
 const Nvfp4LinearShape& resolve_shape(std::int32_t n, std::int32_t k, LinearPolicy policy) {
     if (!valid_linear_policy(policy))
         throw std::invalid_argument("nvfp4 linear: unsupported policy");
-    return resolve_shape_entry(kShapes, n, k, "nvfp4");
+    const LinearShapeTable<const Nvfp4LinearShape*> table{nvfp4_shape_rows()};
+    return resolve_shape_entry(table, n, k, "nvfp4");
 }
 } // namespace
 
-std::span<const LinearShapeRow<const Nvfp4LinearShape*>> nvfp4_shape_rows() {
-    return kShapeRows;
-}
 
 std::size_t nvfp4_linear_workspace_capacity_bytes(std::int32_t n, std::int32_t k,
                                                   LinearPolicy policy, std::int32_t min_tokens,

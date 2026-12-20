@@ -17,56 +17,52 @@ Bf16Launch select_flash_next_n6144_k2560(std::int32_t t) {
     return flash_next::select_bf16_a16_launch(6144, 2560, t);
 }
 
-struct ShapeEntry {
-    std::int32_t n, k;
-    Bf16Launch (*select)(std::int32_t);
-};
-
-constexpr std::array kShapes{
+constexpr LinearShapeRow<Bf16LaunchSelector> kShapeRows[] = {
 #if NINFER_TARGET_SPARK
-    ShapeEntry{1152, 2560, select_bf16_n1152_k2560},
-    ShapeEntry{7296, 2560, select_bf16_n7296_k2560},
-    ShapeEntry{640, 2560, select_bf16_n640_k2560},
-    ShapeEntry{2560, 320, select_bf16_n2560_k320},
-    ShapeEntry{77440, 4096, select_bf16_n77440_k4096},
-    ShapeEntry{4096, 1024, select_bf16_n4096_k1024},
-    ShapeEntry{2048, 4096, select_bf16_n2048_k4096},
-    ShapeEntry{4096, 128, select_bf16_n4096_k128},
-    ShapeEntry{288, 4096, select_bf16_n288_k4096},
-    ShapeEntry{2560, 3072, select_bf16_n2560_k3072},
-    ShapeEntry{124160, 2560, select_bf16_n124160_k2560},
+    {1152, 2560, select_bf16_n1152_k2560},
+    {7296, 2560, select_bf16_n7296_k2560},
+    {640, 2560, select_bf16_n640_k2560},
+    {2560, 320, select_bf16_n2560_k320},
+    {77440, 4096, select_bf16_n77440_k4096},
+    {4096, 1024, select_bf16_n4096_k1024},
+    {2048, 4096, select_bf16_n2048_k4096},
+    {4096, 128, select_bf16_n4096_k128},
+    {288, 4096, select_bf16_n288_k4096},
+    {2560, 3072, select_bf16_n2560_k3072},
+    {124160, 2560, select_bf16_n124160_k2560},
 #endif
-    ShapeEntry{14336, 5120, select_bf16_n14336_k5120},
-    ShapeEntry{5120, 6144, select_bf16_n5120_k6144},
-    ShapeEntry{48, 2560, select_bf16_n48_k2560},
-    ShapeEntry{96, 2560, select_bf16_n96_k2560},
-    ShapeEntry{1664, 2560, select_bf16_n1664_k2560},
-    ShapeEntry{324, 10240, select_bf16_n324_k10240},
-    ShapeEntry{320, 10240, select_bf16_n320_k10240},
-    ShapeEntry{10240, 320, select_bf16_n10240_k320},
-    ShapeEntry{12800, 2560, select_bf16_n12800_k2560},
-    ShapeEntry{248320, 2560, select_bf16_n248320_k2560},
-    ShapeEntry{13952, 2560, select_bf16_n13952_k2560},
-    ShapeEntry{2560, 6144, select_bf16_n2560_k6144},
-    ShapeEntry{2560, 2560, select_bf16_n2560_k2560},
-    ShapeEntry{1152, 1536, select_bf16_n1152_k1536},
-    ShapeEntry{3456, 1152, select_bf16_n3456_k1152},
-    ShapeEntry{1152, 1152, select_bf16_n1152_k1152},
-    ShapeEntry{4304, 1152, select_bf16_n4304_k1152},
-    ShapeEntry{1152, 4304, select_bf16_n1152_k4304},
-    ShapeEntry{4608, 4608, select_bf16_n4608_k4608},
-    ShapeEntry{2560, 4608, select_bf16_n2560_k4608},
-    ShapeEntry{256, 5120, select_bf16_n256_k5120},
-    ShapeEntry{10240, 2560, select_flash_next_n10240_k2560},
-    ShapeEntry{6144, 2560, select_flash_next_n6144_k2560},
+    {14336, 5120, select_bf16_n14336_k5120},
+    {5120, 6144, select_bf16_n5120_k6144},
+    {48, 2560, select_bf16_n48_k2560},
+    {96, 2560, select_bf16_n96_k2560},
+    {1664, 2560, select_bf16_n1664_k2560},
+    {324, 10240, select_bf16_n324_k10240},
+    {320, 10240, select_bf16_n320_k10240},
+    {10240, 320, select_bf16_n10240_k320},
+    {12800, 2560, select_bf16_n12800_k2560},
+    {248320, 2560, select_bf16_n248320_k2560},
+    {13952, 2560, select_bf16_n13952_k2560},
+    {2560, 6144, select_bf16_n2560_k6144},
+    {2560, 2560, select_bf16_n2560_k2560},
+    {1152, 1536, select_bf16_n1152_k1536},
+    {3456, 1152, select_bf16_n3456_k1152},
+    {1152, 1152, select_bf16_n1152_k1152},
+    {4304, 1152, select_bf16_n4304_k1152},
+    {1152, 4304, select_bf16_n1152_k4304},
+    {4608, 4608, select_bf16_n4608_k4608},
+    {2560, 4608, select_bf16_n2560_k4608},
+    {256, 5120, select_bf16_n256_k5120},
+    {10240, 2560, select_flash_next_n10240_k2560},
+    {6144, 2560, select_flash_next_n6144_k2560},
 };
+constexpr LinearShapeTable<Bf16LaunchSelector> kShapes{kShapeRows};
 } // namespace
+
+std::span<const LinearShapeRow<Bf16LaunchSelector>> bf16_shape_rows() { return kShapeRows; }
 
 Bf16Launch select_bf16_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t) {
     if (t <= 0) throw std::invalid_argument("bf16 linear: T must be positive");
-    for (const auto& entry : kShapes) {
-        if (entry.n == n && entry.k == k) return entry.select(t);
-    }
+    if (const auto* row = kShapes.find(n, k)) return row->value(t);
     // Flash-Next family shapes (GDN block, QSA projections, ...) are registered in the
     // Flash-Next BF16 bank dispatch.
     return flash_next::select_bf16_a16_launch(n, k, t);

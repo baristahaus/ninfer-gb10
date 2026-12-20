@@ -8,32 +8,43 @@
 
 namespace ninfer::ops::detail {
 namespace {
-const std::array kShapes{&kFp8N14336K5120, &kFp8N16384K5120, &kFp8N34816K5120, &kFp8N5120K6144,
-                         &kFp8N5120K17408, &kFp8N248320K5120, &kFp8N10240K2560, &kFp8N6144K2560,
-                         &kFp8N2560K6144, &kFp8N320K10240, &kFp8N248320K2560, &kFp8ProjN12288K2560,
-                         &kFp8ProjN10240K320, &kFp8ProjN2560K640,
-                         // The role-split and fused-half shapes a width-2 rank presents. Appended,
-                         // never reordered: the lookup is linear first-match, so the fourteen above
-                         // resolve exactly as they did.
-                         &kFp8N5120K5120, &kFp8N3072K5120, &kFp8N512K5120, &kFp8N8704K5120,
-                         &kFp8N7168K5120, &kFp8N8192K5120, &kFp8N124160K5120,
-                         // The column-sharded outputs: the two 5120x6144 projections at half K,
-                         // and mlp/down at half K. Appended for the same reason.
-                         &kFp8N5120K3072, &kFp8N5120K8704,
-                         // The width-1 presentations: the GDN input projection's two parents, the
-                         // attention key/value roles, and the dense MLP's two roles.
-                         &kFp8N10240K5120, &kFp8N6144K5120, &kFp8N1024K5120, &kFp8N17408K5120,
-                         // The 2048-hidden package's vocabulary head. Appended last for the
-                         // same first-match reason as the entries above.
-                         &kFp8N248320K2048,
-                         // The Qwen4-35B-A3B HyperConnection up projection, appended for the
-                         // same first-match reason as the entries above.
-                         &kFp8ProjN8192K256,
-                         // The Qwen4-35B-A3B S1 dense projections (GDN qkv/z/out, QSA q/k/v/o,
-                         // the packed indexer's two halves), appended for the same first-match
-                         // reason as the entries above.
-                         &kFp8ProjN8192K2048, &kFp8ProjN4096K2048, &kFp8ProjN2048K4096,
-                         &kFp8ProjN512K2048, &kFp8ProjN128K2048};
+constexpr LinearShapeRow<const Fp8LinearShape*> kShapeRows[] = {
+    {14336, 5120, &kFp8N14336K5120},
+    {16384, 5120, &kFp8N16384K5120},
+    {34816, 5120, &kFp8N34816K5120},
+    {5120, 6144, &kFp8N5120K6144},
+    {5120, 17408, &kFp8N5120K17408},
+    {248320, 5120, &kFp8N248320K5120},
+    {10240, 2560, &kFp8N10240K2560},
+    {6144, 2560, &kFp8N6144K2560},
+    {2560, 6144, &kFp8N2560K6144},
+    {320, 10240, &kFp8N320K10240},
+    {248320, 2560, &kFp8N248320K2560},
+    {12288, 2560, &kFp8ProjN12288K2560},
+    {10240, 320, &kFp8ProjN10240K320},
+    {2560, 640, &kFp8ProjN2560K640},
+    {5120, 5120, &kFp8N5120K5120},
+    {3072, 5120, &kFp8N3072K5120},
+    {512, 5120, &kFp8N512K5120},
+    {8704, 5120, &kFp8N8704K5120},
+    {7168, 5120, &kFp8N7168K5120},
+    {8192, 5120, &kFp8N8192K5120},
+    {124160, 5120, &kFp8N124160K5120},
+    {5120, 3072, &kFp8N5120K3072},
+    {5120, 8704, &kFp8N5120K8704},
+    {10240, 5120, &kFp8N10240K5120},
+    {6144, 5120, &kFp8N6144K5120},
+    {1024, 5120, &kFp8N1024K5120},
+    {17408, 5120, &kFp8N17408K5120},
+    {248320, 2048, &kFp8N248320K2048},
+    {8192, 256, &kFp8ProjN8192K256},
+    {8192, 2048, &kFp8ProjN8192K2048},
+    {4096, 2048, &kFp8ProjN4096K2048},
+    {2048, 4096, &kFp8ProjN2048K4096},
+    {512, 2048, &kFp8ProjN512K2048},
+    {128, 2048, &kFp8ProjN128K2048},
+};
+constexpr LinearShapeTable<const Fp8LinearShape*> kShapes{kShapeRows};
 
 // A refused shape's FULL descriptor, not just n and k. n and k do not identify the weight: a fused
 // consumer and a repack gather can both present a shape that no binding in the artifact declares,
@@ -63,13 +74,15 @@ std::string describe(const Weight& weight) {
 
 const Fp8LinearShape& resolve_shape(const Weight& weight, LinearPolicy policy) {
     if (!valid_linear_policy(policy)) throw std::invalid_argument("fp8 linear: unsupported policy");
-    for (const auto* shape : kShapes)
-        if (shape->n == weight.n && shape->k == weight.k) return *shape;
     // Name the shape AND the descriptor: "unsupported shape" alone does not say which weight was
     // refused, and on the two-GPU lane the caller is looking at a shape it did not write by hand.
-    throw std::invalid_argument("fp8 linear: unsupported shape " + describe(weight));
+    return resolve_shape_entry(kShapes, weight.n, weight.k, "fp8", describe(weight));
 }
 } // namespace
+
+std::span<const LinearShapeRow<const Fp8LinearShape*>> fp8_shape_rows() {
+    return kShapeRows;
+}
 
 std::size_t fp8_linear_workspace_capacity_bytes(std::int32_t n, std::int32_t k, LinearPolicy policy,
                                                 std::int32_t min_tokens, std::int32_t max_tokens,
@@ -79,14 +92,13 @@ std::size_t fp8_linear_workspace_capacity_bytes(std::int32_t n, std::int32_t k, 
     // The capacity query has no Weight — it runs during planning, before materialization — so the
     // descriptor is empty by construction and the only thing that can name the request is the
     // caller's tag. It is printed with the shape on the refusal.
-    const Weight weight{.n = n, .k = k};
-    const auto& shape = [&]() -> const Fp8LinearShape& {
-        for (const auto* candidate : kShapes)
-            if (candidate->n == n && candidate->k == k) return *candidate;
+    const auto* row = kShapes.find(n, k);
+    if (row == nullptr) {
         throw std::invalid_argument("fp8 linear workspace: unsupported shape N" +
                                     std::to_string(n) + "K" + std::to_string(k) + " for " +
                                     (tag.empty() ? std::string("<untagged>") : std::string(tag)));
-    }();
+    }
+    const auto& shape = *row->value;
     return allows_a8(policy) && shape.uses_a8(min_tokens, max_tokens)
                ? fp8_a8_workspace_capacity_bytes(
                      max_tokens, k,

@@ -64,6 +64,13 @@ void Suite::add(Case test, std::function<int()> run) {
     add(std::vector<Case>{std::move(test)}, [run = std::move(run)](auto, auto) { return run(); });
 }
 
+std::vector<Case> Suite::cases() const {
+    std::vector<Case> result;
+    for (const auto& group : groups_)
+        result.insert(result.end(), group.cases.begin(), group.cases.end());
+    return result;
+}
+
 int Suite::main(int argc, char** argv) const {
     OpSuite suite;
     suite.filter("shape", 2);

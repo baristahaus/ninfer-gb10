@@ -5,37 +5,31 @@
 
 namespace ninfer::ops::detail {
 namespace {
-struct ShapeEntry {
-    std::int32_t n, k;
-    Q4Launch (*select)(std::int32_t);
-};
-
-constexpr std::array kShapes{
-    ShapeEntry{1024, 5120, select_q4_n1024_k5120},
-    ShapeEntry{4096, 5120, select_q4_n4096_k5120},
-    ShapeEntry{10240, 5120, select_q4_n10240_k5120},
-    ShapeEntry{5120, 6144, select_q4_n5120_k6144},
-    ShapeEntry{6144, 5120, select_q4_n6144_k5120},
-    ShapeEntry{7168, 5120, select_q4_n7168_k5120},
-    ShapeEntry{34816, 5120, select_q4_n34816_k5120},
-    ShapeEntry{131072, 5120, select_q4_n131072_k5120},
-    ShapeEntry{17408, 5120, select_q4_n17408_k5120},
-    ShapeEntry{131072, 2048, select_q4_n131072_k2048},
-    ShapeEntry{248320, 2560, select_q4_n248320_k2560},
-    ShapeEntry{124160, 2560, select_q4_n124160_k2560},
-    ShapeEntry{147456, 2560, select_q4_n147456_k2560},
-    ShapeEntry{3456, 1152, select_q4_n3456_k1152},
-    ShapeEntry{4304, 1152, select_q4_n4304_k1152},
-};
+constexpr std::array<LinearShapeRow<Q4LaunchSelector>, 15> kShapeRows{{
+    {1024, 5120, select_q4_n1024_k5120},
+    {4096, 5120, select_q4_n4096_k5120},
+    {10240, 5120, select_q4_n10240_k5120},
+    {5120, 6144, select_q4_n5120_k6144},
+    {6144, 5120, select_q4_n6144_k5120},
+    {7168, 5120, select_q4_n7168_k5120},
+    {34816, 5120, select_q4_n34816_k5120},
+    {131072, 5120, select_q4_n131072_k5120},
+    {17408, 5120, select_q4_n17408_k5120},
+    {131072, 2048, select_q4_n131072_k2048},
+    {248320, 2560, select_q4_n248320_k2560},
+    {124160, 2560, select_q4_n124160_k2560},
+    {147456, 2560, select_q4_n147456_k2560},
+    {3456, 1152, select_q4_n3456_k1152},
+    {4304, 1152, select_q4_n4304_k1152},
+}};
+constexpr LinearShapeTable<Q4LaunchSelector> kShapes{kShapeRows};
 } // namespace
+
+std::span<const LinearShapeRow<Q4LaunchSelector>> q4_shape_rows() { return kShapeRows; }
 
 Q4Launch select_q4_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t) {
     if (t <= 0) throw std::invalid_argument("q4 linear: T must be positive");
-    for (const auto& entry : kShapes) {
-        if (entry.n == n && entry.k == k) return entry.select(t);
-    }
-    throw std::invalid_argument("q4 linear: unsupported shape (n=" + std::to_string(n) +
-                                " k=" + std::to_string(k) + " t=" + std::to_string(t) + ")");
+    return resolve_shape(kShapes, n, k, t, "q4");
 }
 
 Q4Launch select_q4_launch(std::int32_t n, std::int32_t k, std::int32_t t, LinearPolicy policy) {

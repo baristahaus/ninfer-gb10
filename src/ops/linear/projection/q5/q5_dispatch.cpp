@@ -5,29 +5,24 @@
 
 namespace ninfer::ops::detail {
 namespace {
-struct ShapeEntry {
-    std::int32_t n, k;
-    Q5Launch (*select)(std::int32_t);
-};
-
-constexpr std::array kShapes{
-    ShapeEntry{1024, 5120, select_q5_n1024_k5120},
-    ShapeEntry{6144, 5120, select_q5_n6144_k5120},
-    ShapeEntry{17408, 5120, select_q5_n17408_k5120},
-    ShapeEntry{7168, 5120, select_q5_n7168_k5120},
-    ShapeEntry{5120, 6144, select_q5_n5120_k6144},
-    ShapeEntry{5120, 17408, select_q5_n5120_k17408},
-    ShapeEntry{1152, 1152, select_q5_n1152_k1152},
-    ShapeEntry{1152, 4304, select_q5_n1152_k4304},
-};
+constexpr std::array<LinearShapeRow<Q5LaunchSelector>, 8> kShapeRows{{
+    {1024, 5120, select_q5_n1024_k5120},
+    {6144, 5120, select_q5_n6144_k5120},
+    {17408, 5120, select_q5_n17408_k5120},
+    {7168, 5120, select_q5_n7168_k5120},
+    {5120, 6144, select_q5_n5120_k6144},
+    {5120, 17408, select_q5_n5120_k17408},
+    {1152, 1152, select_q5_n1152_k1152},
+    {1152, 4304, select_q5_n1152_k4304},
+}};
+constexpr LinearShapeTable<Q5LaunchSelector> kShapes{kShapeRows};
 } // namespace
+
+std::span<const LinearShapeRow<Q5LaunchSelector>> q5_shape_rows() { return kShapeRows; }
 
 Q5Launch select_q5_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t) {
     if (t <= 0) throw std::invalid_argument("q5 linear: T must be positive");
-    for (const auto& entry : kShapes) {
-        if (entry.n == n && entry.k == k) return entry.select(t);
-    }
-    throw std::invalid_argument("q5 linear: unsupported shape");
+    return resolve_shape(kShapes, n, k, t, "q5");
 }
 
 Q5Launch select_q5_launch(std::int32_t n, std::int32_t k, std::int32_t t, LinearPolicy policy) {

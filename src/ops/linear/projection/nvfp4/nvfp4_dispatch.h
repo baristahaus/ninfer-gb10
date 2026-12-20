@@ -3,6 +3,7 @@
 #include "core/weight.h"
 #include "core/tensor.h"
 #include "ninfer/ops/linear.h"
+#include "ops/linear/common/shape_table.h"
 
 #include <cuda_runtime.h>
 
@@ -10,6 +11,10 @@
 #include <cstdint>
 
 namespace ninfer::ops::detail {
+
+struct Nvfp4LinearShape;
+
+[[nodiscard]] std::span<const LinearShapeRow<const Nvfp4LinearShape*>> nvfp4_shape_rows();
 
 [[nodiscard]] std::size_t nvfp4_linear_workspace_capacity_bytes(std::int32_t output_rows,
                                                                 std::int32_t input_rows,

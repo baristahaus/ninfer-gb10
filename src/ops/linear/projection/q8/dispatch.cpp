@@ -9,18 +9,12 @@ namespace ninfer::ops::detail {
 namespace {
 using ShapeSelector = Q8Launch (*)(std::int32_t);
 
-struct ShapeEntry {
-    std::int32_t n;
-    std::int32_t k;
-    ShapeSelector select;
-};
-
 template <class Geometry>
-constexpr ShapeEntry shape(ShapeSelector select) {
+constexpr LinearShapeRow<Q8LaunchSelector> shape(ShapeSelector select) {
     return {Geometry::kOutputRows, Geometry::kInputRows, select};
 }
 
-constexpr std::array kShapes{
+constexpr LinearShapeRow<Q8LaunchSelector> kShapeRows[] = {
 #if NINFER_TARGET_SPARK
     shape<Q8N4096K4096>(select_q8_n4096_k4096),
     shape<Q8N12288K4096>(select_q8_n12288_k4096),
@@ -66,18 +60,14 @@ constexpr std::array kShapes{
     // The fused mlp gate|up parent's Rows-shard half: 34816 halves to 17408 at width 2.
     shape<Q8N17408K5120>(select_q8_n17408_k5120),
 };
+constexpr LinearShapeTable<Q8LaunchSelector> kShapes{kShapeRows};
 } // namespace
+
+std::span<const LinearShapeRow<Q8LaunchSelector>> q8_shape_rows() { return kShapeRows; }
 
 Q8Launch select_q8_a16_launch(std::int32_t n, std::int32_t k, std::int32_t t) {
     if (t <= 0) throw std::invalid_argument("q8 linear: T must be positive");
-    for (const auto& entry : kShapes) {
-        if (entry.n == n && entry.k == k) return entry.select(t);
-    }
-    // Name the shape and the token extent: on the two-GPU lane the caller is looking at a
-    // rank-sized geometry it did not write by hand, and "unsupported shape" alone does not say
-    // which one. The FP8 dispatch already names its refusals for the same reason.
-    throw std::invalid_argument("q8 linear: unsupported shape N" + std::to_string(n) + "K" +
-                                std::to_string(k) + " T" + std::to_string(t));
+    return resolve_shape(kShapes, n, k, t, "q8");
 }
 
 } // namespace ninfer::ops::detail

@@ -145,8 +145,8 @@ __launch_bounds__(WarpsPerCta * 32, 2) __global__
         std::int64_t value_slot_stride, int window_mask, int max_context, int split_capacity,
         float scale, float* __restrict__ partial_acc, float* __restrict__ partial_m,
         float* __restrict__ partial_l, __nv_bfloat16* __restrict__ out) {
-    constexpr int KVHeads = 2;
-    constexpr int Group   = 8;
+    constexpr int KVHeads = kCausalSlidingWindowKVHeads;
+    constexpr int Group   = kCausalSlidingWindowGroup;
     const int batch       = static_cast<int>(blockIdx.z);
     context_k += key_slot_stride * state_slots[batch];
     context_v += value_slot_stride * state_slots[batch];
@@ -170,8 +170,8 @@ __launch_bounds__(WarpsPerBlock * 32, 2) __global__
         const std::int32_t* __restrict__ valid_columns, int window_mask, int max_context,
         int split_capacity, __nv_bfloat16* __restrict__ out) {
     static_assert(WarpsPerBlock >= 1 && WarpsPerBlock <= 8);
-    constexpr int KVHeads   = 2;
-    constexpr int Group     = 8;
+    constexpr int KVHeads   = kCausalSlidingWindowKVHeads;
+    constexpr int Group     = kCausalSlidingWindowGroup;
     constexpr unsigned Mask = 0xffffffffu;
     __shared__ float weights[WarpsPerBlock][32];
 

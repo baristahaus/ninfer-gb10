@@ -24,6 +24,7 @@ extern std::atomic<int> ninfer_moe_parity_window;
 #include "ops/kernel/paged_kv_address.cuh"
 #include "ops/kv_cache/fp8_e4m3_row_codec.cuh"
 #include "ops/kv_cache/hadamard_d256.cuh"
+#include "ops/softmax_attention/qsa/geometry.h"
 #include "ops/softmax_attention/qsa/prepare_decode.cuh"
 
 #include <cuda_bf16.h>
@@ -59,11 +60,11 @@ using detail::fp8_row_weight;
 using detail::require_weight;
 
 
-constexpr int kHeadDim     = 256;
-constexpr int kIndexDim    = 128;
-constexpr int kIndexHeads  = 4;
+using detail::qsa::kHeadDim;
+using detail::qsa::kIndexDim;
+using detail::qsa::kIndexHeads;
 constexpr int kTopGroups   = 512;
-constexpr int kRatio       = 4;
+using detail::qsa::kRatio;
 constexpr int kOutputWidth = kTopGroups * kRatio + kRatio - 1;
 // Prefill score/selection runs in query-token windows. Selection is independent per query
 // token, so the window only bounds the scores/selected-group slabs; every token produces the
@@ -73,7 +74,7 @@ constexpr int kQsaSelectWindow = 256;
 // the batched attention grid stays evenly spread over the SM count.
 constexpr int kQsaAttnWindow = 1024;
 static_assert(kOutputWidth == kFlashNextQsaSelectedTokens);
-constexpr float kTheta            = 1.0e7F;
+using detail::qsa::kTheta;
 constexpr int kTopkBlockThreads   = 256;
 constexpr int kTopkItemsPerThread = 8;
 constexpr int kTopkBlockItems     = kTopkBlockThreads * kTopkItemsPerThread;

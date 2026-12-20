@@ -6,6 +6,13 @@
 
 namespace ninfer::ops::detail::qsa {
 
+// Shared by the QSA prepare kernels and the fused QSA launch.
+inline constexpr int kHeadDim    = 256;
+inline constexpr int kIndexDim   = 128;
+inline constexpr int kIndexHeads = 4;
+inline constexpr int kRatio      = 4;
+inline constexpr float kTheta    = 1.0e7F;
+
 struct HeadCounts {
     int query, kv;
     constexpr bool operator==(const HeadCounts&) const = default;

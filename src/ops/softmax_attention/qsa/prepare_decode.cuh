@@ -11,6 +11,7 @@
 #include "ops/kernel/paged_kv_address.cuh"
 #include "ops/normalization/rmsnorm/kernel/epilogue.cuh"
 #include "ops/rope/kernels/rotate.cuh"
+#include "ops/softmax_attention/qsa/geometry.h"
 
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -20,11 +21,11 @@
 
 namespace ninfer::ops::detail::qsa_prepare {
 
-constexpr int kHeadDim    = 256;
-constexpr int kIndexDim   = 128;
-constexpr int kIndexHeads = 4;
-constexpr int kRatio      = 4;
-constexpr float kTheta    = 1.0e7F;
+using qsa::kHeadDim;
+using qsa::kIndexDim;
+using qsa::kIndexHeads;
+using qsa::kRatio;
+using qsa::kTheta;
 
 template <class G>
 struct FlashQsaKVGeometry {

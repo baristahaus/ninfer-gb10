@@ -345,7 +345,8 @@ void run_bf16(Suite& suite) {
     };
 
     for (const auto shape :
-         {ProjectionFixture{14336, 5120, 401U}, ProjectionFixture{5120, 6144, 409U}}) {
+         {ProjectionFixture{14336, 5120, 401U}, ProjectionFixture{5120, 6144, 409U},
+          ProjectionFixture{10240, 2560, 411U}, ProjectionFixture{6144, 2560, 413U}}) {
         run_bf16_projection(suite, shape.n, shape.k, shape.seed);
     }
     { run_selector_linear(suite); }

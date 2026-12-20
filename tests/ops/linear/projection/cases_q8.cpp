@@ -28,7 +28,8 @@ const std::array kGeometries{
     Geometry{8192, 2560, 373U}, Geometry{2560, 4096, 367U}, Geometry{2560, 7680, 379U},
 #endif
     Geometry{1024, 2048, 257U}, Geometry{1024, 5120, 223U}, Geometry{2048, 4096, 251U},
-    Geometry{2048, 4608, 271U}, Geometry{2048, 16384, 283U}, Geometry{2560, 6144, 307U},
+    Geometry{2048, 4608, 271U}, Geometry{2048, 16384, 283U}, Geometry{2560, 4608, 301U},
+    Geometry{2560, 6144, 307U},
     Geometry{4608, 4608, 277U}, Geometry{5120, 4608, 281U}, Geometry{5120, 6144, 239U},
     Geometry{5120, 10240, 211U}, Geometry{5120, 17408, 241U}, Geometry{5120, 25600, 293U},
     Geometry{6144, 2560, 347U}, Geometry{6144, 5120, 227U}, Geometry{9216, 2048, 263U},

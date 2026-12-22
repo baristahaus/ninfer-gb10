@@ -313,20 +313,20 @@ Use: fixed, not reproduced, deferred, or needs owner.
 
 | Item | Result | Evidence or note |
 |---|---|---|
-| A1 GB10 validation | | |
-| A2 `--spec mtp` on the 35B | | |
-| B1 performance table | | |
-| B2 quick start | | |
-| B3 small README errors | | |
-| C1 Docker | | |
-| C2 CUDA version | | |
-| D1 `CLAUDE.md` | | |
-| D2 agent hooks | | |
-| D3 `AGENTS.md` | | |
-| D4 docs index | | |
-| E1 links | | |
-| E2 evidence files | | |
-| E3 artifact size | | |
-| E4 stale plans | | |
-| E5 host details | | |
-| F release and settings | | |
+| A1 GB10 validation | in progress | twoFive (GB10): see the validation record below |
+| A2 `--spec mtp` on the 35B | fixed | README.md and docs/artifacts.md lane tables now say `text` / no `--spec`; verified on trueno (x86_64): `--spec mtp --draft-tokens 5` refused at load ("missing component mtp"), no `--spec` serves. On the GB10 the same refusal crashes in the unwinder (SIGSEGV, also in the Dec 18 build) instead of printing the message |
+| B1 performance table | fixed | README table: GB10 rows with no GB10 run read "not measured"; RTX 5090 prefill at 8K corrected to 14,790; the two DFlash2 cells name their workloads (GB10 K=7 combined lane, 5090 K=5 coding set) |
+| B2 quick start | fixed | README quick start: heading, links, disk and time, prerequisites |
+| B3 small README errors | fixed | Basalt link, text+DFlash2 lane built by steps 1–3, `--model` wording |
+| C1 Docker | fixed | Dockerfile: 13.4.3 tags, liburing-dev/liburing2, python3 (kernel-source hash launcher), CUDA driver stub link path, `/build/lib` copied to `/usr/local/lib`. `docker build --tag ninfer:local .` succeeded on trueno; `ninfer-serve --help` prints usage with the host `libcuda.so.1` mounted (run with the NVIDIA Container Toolkit, e.g. `--gpus all`) |
+| C2 CUDA version | fixed | docs name CUDA 13.0 for the GB10 nodes and 13.4 for the 5090 box (README, build-system.md, operations.md) |
+| D1 `CLAUDE.md` | fixed | CLAUDE.md imports AGENTS.md |
+| D2 agent hooks | fixed | `.claude/settings.json` and `.codex/hooks.json` no longer call `bd`; the hardcoded miniconda path became `python3` |
+| D3 `AGENTS.md` | fixed | use-vs-change section, Qwen4 DFlash2 / 35B MTP statement, host details |
+| D4 docs index | fixed | docs/README.md: Qwen4-35B-A3B added, wording, operations/serving notes |
+| E1 links | fixed | 4 broken links corrected |
+| E2 evidence files | fixed | 19 evidence files committed (the 3 `.log` files force-added; `*.log` is git-ignored) |
+| E3 artifact size | fixed | final artifact recorded as 2,060,130,995 bytes, SHA-256 `5c30873e…15c43` |
+| E4 stale plans | fixed | qwen4-on-q38fn-todo.md M2–M6 ticked; refactor-proposal.md and cycle6-candidates.md marked future work |
+| E5 host details | fixed | the vision report's login/addresses/node names replaced with neutral names; `tools/gb10/config.local.sh` removed from the tree |
+| F release and settings | partially done | branches integration/phase1, integration/phase2 and claude/youthful-fermi-cu0jg8 deleted; tag v0.1.0, GitHub Issues/topics and FUNDING need owner access (no authenticated gh CLI) |

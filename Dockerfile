@@ -36,6 +36,8 @@ RUN cmake -S . -B /build -G Ninja \
         -DCMAKE_EXE_LINKER_FLAGS="-L/usr/local/cuda/lib64/stubs -Wl,-rpath-link,/usr/local/cuda/lib64/stubs" \
     && cmake --build /build --parallel --target ninfer ninfer-serve
 
+# The binaries link libcuda.so.1, so run the image with the NVIDIA Container Toolkit
+# (docker run --gpus all), which injects the host driver library.
 FROM nvidia/cuda:13.4.3-runtime-ubuntu24.04
 
 ARG DEBIAN_FRONTEND=noninteractive

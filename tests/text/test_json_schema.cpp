@@ -110,7 +110,7 @@ void contracts(ninfer::text::GrammarCompiler& compiler) {
     auto schema = Constraint::json_schema(
         R"({"type":"object","properties":{"description":{"const":"first"},"second":{"const":{"description":"second"}}},"required":["description","second"],"additionalProperties":false})");
     check(accepts(compiler, schema,
-                  R"({"description": "first", "second": {"description":"second"}})"),
+                  R"({"description": "first", "second": {"description": "second"}})"),
           "annotation-named properties were lost");
     check(!accepts(compiler, schema,
                    R"({"description": "first", "second": {"description":"first"}})"),

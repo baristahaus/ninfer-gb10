@@ -704,6 +704,66 @@ bool TryProvePairwiseDisjointOneOf(const picojson::array& options) {
   return TryProveStrictDiscriminatorOneOf(options) || TryProveTypeOrFiniteOneOf(options);
 }
 
+// Serialize a JSON literal with the grammar's configured separators. picojson's serialize()
+// always writes the compact form, which a spaced-separator grammar (", " / ": ") never accepts
+// for an object- or array-valued const/enum entry.
+std::string SerializeJSONLiteral(
+    const picojson::value& value,
+    const std::string& comma_separator,
+    const std::string& colon_separator
+) {
+  if (value.is<picojson::array>()) {
+    std::string out = "[";
+    bool first = true;
+    for (const auto& item : value.get<picojson::array>()) {
+      if (!first) out += comma_separator;
+      first = false;
+      out += SerializeJSONLiteral(item, comma_separator, colon_separator);
+    }
+    out += "]";
+    return out;
+  }
+  if (value.is<picojson::object>()) {
+    const auto& object = value.get<picojson::object>();
+    std::string out = "{";
+    bool first = true;
+#if PICOJSON_USE_ORDERED_OBJECT
+    for (const auto& key : object.ordered_keys()) {
+      if (!first) out += comma_separator;
+      first = false;
+      out += picojson::value(key).serialize();
+      out += colon_separator;
+      out += SerializeJSONLiteral(object.at(key), comma_separator, colon_separator);
+    }
+#else
+    for (const auto& entry : object) {
+      if (!first) out += comma_separator;
+      first = false;
+      out += picojson::value(entry.first).serialize();
+      out += colon_separator;
+      out += SerializeJSONLiteral(entry.second, comma_separator, colon_separator);
+    }
+#endif
+    out += "}";
+    return out;
+  }
+  return value.serialize();
+}
+
+// The separators a JSON grammar will use: the explicit pair when given, else the defaults the
+// converter's IndentManager applies.
+std::pair<std::string, std::string> ResolveJSONSeparators(
+    const std::optional<std::pair<std::string, std::string>>& separators,
+    bool any_whitespace,
+    std::optional<int> indent
+) {
+  if (separators.has_value()) return *separators;
+  return {
+      any_whitespace ? "," : (indent.has_value() ? "," : ", "),
+      any_whitespace ? ":" : ": ",
+  };
+}
+
 /*!
  * \brief Parser for JSON Schema, converts JSON Schema to SchemaSpec intermediate representation.
  */
@@ -712,6 +772,8 @@ class SchemaParser {
   struct Config {
     bool strict_mode = false;
     JSONFormat json_format;
+    std::string comma_separator = ",";
+    std::string colon_separator = ":";
   };
 
   explicit SchemaParser(const picojson::value& root_schema, const Config& config)
@@ -1431,7 +1493,9 @@ Result<ObjectSpec, SchemaError> SchemaParser::ParseObject(const picojson::object
 
 Result<ConstSpec, SchemaError> SchemaParser::ParseConst(const picojson::object& schema) {
   ConstSpec spec;
-  spec.json_value = schema.at("const").serialize();
+  spec.json_value = SerializeJSONLiteral(
+      schema.at("const"), config_.comma_separator, config_.colon_separator
+  );
   return ResultOk(std::move(spec));
 }
 
@@ -1445,7 +1509,9 @@ Result<EnumSpec, SchemaError> SchemaParser::ParseEnum(const picojson::object& sc
     return ResultErr<SchemaError>(SchemaErrorType::kInvalidSchema, "enum array must not be empty");
   }
   for (const auto& value : enum_array) {
-    spec.json_values.push_back(value.serialize());
+    spec.json_values.push_back(
+        SerializeJSONLiteral(value, config_.comma_separator, config_.colon_separator)
+    );
   }
   return ResultOk(std::move(spec));
 }
@@ -4312,7 +4378,11 @@ Grammar JSONSchemaToGrammar(
   std::string error = ParseJSON(schema_value, schema);
   XGRAMMAR_CHECK(error.empty()) << "Failed to parse JSON: " << error
                                 << ". The JSON string is:" << schema;
-  SchemaParser parser(schema_value, {strict_mode, json_format});
+  const auto [comma_separator, colon_separator] =
+      ResolveJSONSeparators(separators, any_whitespace, indent);
+  SchemaParser parser(
+      schema_value, {strict_mode, json_format, comma_separator, colon_separator}
+  );
   auto spec_result = parser.Parse(schema_value, "root", std::nullopt, false);
   if (spec_result.IsErr()) {
     const auto error = std::move(spec_result).UnwrapErr();
@@ -4440,7 +4510,9 @@ std::string JSONSchemaToEBNF(
     bool any_order
 ) {
   // Parse JSON Schema to SchemaSpec
-  SchemaParser parser(schema, {strict_mode, json_format});
+  const auto [comma_separator, colon_separator] =
+      ResolveJSONSeparators(separators, any_whitespace, indent);
+  SchemaParser parser(schema, {strict_mode, json_format, comma_separator, colon_separator});
   auto spec_result = parser.Parse(schema, "root", std::nullopt, false);
   if (spec_result.IsErr()) {
     const auto error = std::move(spec_result).UnwrapErr();

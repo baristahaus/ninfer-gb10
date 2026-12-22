@@ -350,7 +350,10 @@ artifact cache), 6 failed on the tree as received:
 | `ninfer_moe_block_scaled_test`, `ninfer_moe_ep_test` | ptxas 13.0 miscompiles `cp.async ... .L2::cache_hint` on sm_121a (SASS reads an undefined descriptor register); the same source with CUDA 13.4 passes on twoFour (292 cases) | gate the hint on CUDA >= 13.4 (`316adcc194`) |
 
 Reruns after the fixes: the five projection/schema tests 5/5 passed; `ninfer_moe_block_scaled_test`
-OK 292 cases (83.8 s); `ninfer_moe_ep_test` OK 165 cases (125.7 s).
+OK 292 cases (83.8 s); `ninfer_moe_ep_test` OK 165 cases (125.7 s). The tests that touch the
+shared NVFP4 TMA owner (`ninfer_linear_split_nvfp4_test`, `ninfer_linear_add_nvfp4_test`,
+`ninfer_linear_swiglu_nvfp4_test`, `ninfer_linear_pair_q8_test`, `ninfer_moe_clamped_ep_test`,
+`ninfer_sigmoid_moe_test`) also pass (6/6).
 
 **Duplicate-kernel guard.** `python3 tools/check_duplicate_kernels.py . --build-dir
 build/dgx-spark-dev`: 73 artifacts, 7468 distinct entry symbols, 0 registered more than once

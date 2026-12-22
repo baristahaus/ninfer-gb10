@@ -1,4 +1,5 @@
 // q4 projection shape table: one row per geometry.
+#include "core/platform.h"
 #include "ops/linear/common/shape_table.h"
 #include "ops/linear/projection/q4/q4_dispatch.h"
 #include "ops/linear/kernels/q4/q4_instance_launch.cuh"

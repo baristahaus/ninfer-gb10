@@ -1,5 +1,6 @@
 // bf16 projection shape table: one row per geometry, target variants selected by
 // NINFER_TARGET_SPARK.
+#include "core/platform.h"
 #include "ops/linear/common/shape_table.h"
 #include "ops/linear/projection/bf16/bf16_dispatch.h"
 #include "ops/linear/bf16/flash_next/bf16_dispatch.h"

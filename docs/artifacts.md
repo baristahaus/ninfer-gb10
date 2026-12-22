@@ -22,9 +22,9 @@ Download the four repositories with the Hugging Face CLI (`hf download <repo>`).
 |---|---|---|---|---|
 | **base** | `qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2.ninfer` | text + vision + DFlash2 | `--spec dflash2 --draft-tokens 7 --vision` | the full chain below |
 | text+DFlash2 | `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2.ninfer` | text + DFlash2 | `--spec dflash2 --draft-tokens 7` | steps 1–3 |
-| speed (MTP) | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` | text + MTP | `--spec mtp` | steps 1–2 |
-| quality (MTP) | `qwen4_35b_a3b_q38fn_q4g64.ninfer` | text + MTP | `--spec mtp` | `convert.py --moe gwi` (the measured 93.4 lane) |
-| quality FP8 | `qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer` | text + MTP | `--spec mtp` | `dense_fp8.py --lane q4g64` on the q4g64 artifact |
+| speed | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` | text | no `--spec` | steps 1–2 |
+| quality | `qwen4_35b_a3b_q38fn_q4g64.ninfer` | text | no `--spec` | `convert.py --moe gwi` (the measured 93.4 lane) |
+| quality FP8 | `qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer` | text | no `--spec` | `dense_fp8.py --lane q4g64` on the q4g64 artifact |
 | Q8 (reference) | `qwen4_35b_a3b_q38fn_q8.ninfer` | text | — | `convert.py --moe q8` |
 | a16 donor | `qwen4_35b_a3b.ninfer` | text + vision + MTP | — (the vision-tower donor) | step 0 |
 
@@ -149,7 +149,7 @@ On a GB10 (the product target):
   drafting active**; sustained decode **199.8–205 tok/s** at acceptance ~0.45; 8 concurrent
   validated (128.5 tok/s aggregate at 8 vs 104.1 at 4 on one box)
 - `--vision` alone (no spec): sustained decode 65.6 tok/s
-- the MTP speed lane on the RTX 5090: 325.1 tok/s decode, tool-use score 91.99 ± 0.95
+- the speed lane, no speculation, on the RTX 5090: 325.1 tok/s decode, tool-use score 91.99 ± 0.95
 
 The validation transcript: [designs/qwen4-vision-artifact-report.md](designs/qwen4-vision-artifact-report.md).
 The measurement record: [performance.md](performance.md). The full recipe for the generic

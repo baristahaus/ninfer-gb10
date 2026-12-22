@@ -1,4 +1,5 @@
 // nvfp4 projection shape table: one row per geometry, descriptors and schedules preserved verbatim.
+#include "core/platform.h"
 #include "ops/linear/common/shape_table.h"
 #include "ops/linear/projection/nvfp4/nvfp4_shapes.h"
 #include "ops/linear/projection/nvfp4/nvfp4_launch.cuh"

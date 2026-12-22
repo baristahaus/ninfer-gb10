@@ -1,5 +1,6 @@
 // q8 projection shape table: one row per geometry, threshold ladders and schedule aliases preserved
 // verbatim.
+#include "core/platform.h"
 #include "ops/linear/common/shape_table.h"
 #include "ops/linear/projection/q8/q8_dispatch.h"
 #include "ops/linear/projection/q8/shapes.h"

@@ -313,7 +313,7 @@ Use: fixed, not reproduced, deferred, or needs owner.
 
 | Item | Result | Evidence or note |
 |---|---|---|
-| A1 GB10 validation | in progress | twoFive (GB10): see the validation record below |
+| A1 GB10 validation | fixed | twoFive (GB10, CUDA 13.0.88), master `efc29d2dc`: dev + release built; ctest 205 passed / 35 skipped / 6 failed — the 6 now pass after the fixes below; duplicate-kernel guard 0 duplicates; base lane: model id `qwen4-35b-a3b-q38fn`, text `391`, images Red/Blue/Green with DFlash2, decode no-spec 67.0–67.8 tok/s, DFlash2 82.5–184.8 tok/s (acceptance 24–74%; best 184.8 at 74.4% vs published 199.8–205 at ~0.45). Details: validation record below |
 | A2 `--spec mtp` on the 35B | fixed | README.md and docs/artifacts.md lane tables now say `text` / no `--spec`; verified on trueno (x86_64): `--spec mtp --draft-tokens 5` refused at load ("missing component mtp"), no `--spec` serves. On the GB10 the same refusal crashes in the unwinder (SIGSEGV, also in the Dec 18 build) instead of printing the message |
 | B1 performance table | fixed | README table: GB10 rows with no GB10 run read "not measured"; RTX 5090 prefill at 8K corrected to 14,790; the two DFlash2 cells name their workloads (GB10 K=7 combined lane, 5090 K=5 coding set) |
 | B2 quick start | fixed | README quick start: heading, links, disk and time, prerequisites |
@@ -330,3 +330,49 @@ Use: fixed, not reproduced, deferred, or needs owner.
 | E4 stale plans | fixed | qwen4-on-q38fn-todo.md M2–M6 ticked; refactor-proposal.md and cycle6-candidates.md marked future work |
 | E5 host details | fixed | the vision report's login/addresses/node names replaced with neutral names; `tools/gb10/config.local.sh` removed from the tree |
 | F release and settings | partially done | branches integration/phase1, integration/phase2 and claude/youthful-fermi-cu0jg8 deleted; tag v0.1.0, GitHub Issues/topics and FUNDING need owner access (no authenticated gh CLI) |
+
+## A1 validation record (2026-12-22)
+
+Host: twoFive, GB10 (aarch64, sm_121a), CUDA 13.0.88, artifact
+`qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2.ninfer` (32,000,000,000 + 2,060,130,995 bytes),
+master `efc29d2dc`.
+
+**Builds.** `cmake --preset dgx-spark-dev` (762 targets) and `cmake --preset dgx-spark-release`
+(334 targets) build clean.
+
+**ctest --preset dgx-spark-dev.** 246 tests: 205 passed, 35 skipped (real-artifact tests, no
+artifact cache), 6 failed on the tree as received:
+
+| Test | Cause | Fix |
+|---|---|---|
+| `ninfer_linear_projection_bf16_test`, `..._q8_test`, `..._nvfp4_test` | phase-2 regression: the four `linear/projection/*/shapes_table.cu` files dropped `#include "core/platform.h"`, so `NINFER_TARGET_SPARK` was 0 and the Spark shape rows vanished (bf16) or fell back to the 5090 bands | add the include (`b685991616`) |
+| `ninfer_json_schema_oracle_test` | pre-existing (documented in `694bccd406`): xgrammar serialized const/enum literals compact while the grammar uses spaced separators | serialize literals with the configured separators (`f63694c775`) |
+| `ninfer_moe_block_scaled_test`, `ninfer_moe_ep_test` | ptxas 13.0 miscompiles `cp.async ... .L2::cache_hint` on sm_121a (SASS reads an undefined descriptor register); the same source with CUDA 13.4 passes on twoFour (292 cases) | gate the hint on CUDA >= 13.4 (`316adcc194`) |
+
+Reruns after the fixes: the five projection/schema tests 5/5 passed; `ninfer_moe_block_scaled_test`
+OK 292 cases (83.8 s); `ninfer_moe_ep_test` OK 165 cases (125.7 s).
+
+**Duplicate-kernel guard.** `python3 tools/check_duplicate_kernels.py . --build-dir
+build/dgx-spark-dev`: 73 artifacts, 7468 distinct entry symbols, 0 registered more than once
+(after `46d058947b` gave `nvfp4_a4_tma_kernel<..., 6144>` one owner and made the guard count
+duplicates per artifact).
+
+**Base lane (README command, port 8000).** Engine ready 9.8 s, weights 20.8 GiB; `GET /v1/models`
+→ id `qwen4-35b-a3b-q38fn`, `max_model_len` 32768.
+
+| Measurement | Result | Published |
+|---|---|---|
+| Text: "What is 17*23?" | `391` | `391` |
+| Red / blue / green 96 px images, DFlash2 active | `Red` / `Blue` / `Green` (max_tokens 128; 32 leaves the content empty behind the reasoning tokens) | `Red` / `Blue` / `Green` |
+| Decode, `--spec dflash2 --draft-tokens 7 --vision` | 82.5–184.8 tok/s across prompts: code 82.5 (acceptance 24.0%), story 61.5 (13.7%), numbers 173.3–184.8 (68.8–74.4%), verbatim 176.3 (71.4%) | 199.8–205 tok/s at acceptance ~0.45 |
+| Decode, no `--spec` | 67.0–67.8 tok/s (code 67.0, list 67.8, story 67.2) | 63–66.5 tok/s |
+| Prefill at 8K / 253K | not measured | — |
+| Tool-calling rows | not measured | — |
+
+The DFlash2 rate tracks drafter acceptance; the best prompt (74.4% acceptance) reached 184.8
+tok/s, 8–10% under the published band. The L2 cache-hint gate does not touch decode (decode
+plans carry no eviction bits); the gap is unexplained — record it, do not hide it.
+
+**Docker.** `docker build --tag ninfer:local .` on trueno (x86_64, CUDA 13.4) succeeds; the
+image needs the host `libcuda.so.1` (NVIDIA Container Toolkit) at run time: with it mounted
+`ninfer-serve --help` prints the usage.

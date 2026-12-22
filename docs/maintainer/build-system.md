@@ -8,6 +8,13 @@ Product commands and prerequisites are in the
 [README](../../README.md#quick-start); test and measurement workflows live in
 [tests](../../tests/README.md) and [benchmarks](../../bench/README.md).
 
+The CUDA 13.0 ptxas miscompiles the `.L2::cache_hint` form of `cp.async` on `sm_121a`: the
+emitted SASS reads a descriptor uniform register it never defines, and the kernel traps with an
+illegal instruction (the NVFP4 block-scaled MoE tests fail on a CUDA 13.0 build; the same source
+built with 13.4 passes them). The two `block_scaled/*/nvfp4/compute.cuh` headers gate the hint on
+CUDA 13.4 (`kL2CacheHint`); a 13.0 build drops only the L2 eviction hint and keeps the cg/ca copy
+policy.
+
 ## Configuration
 
 The root `CMakeLists.txt` owns language/toolchain constraints, build options and top-level

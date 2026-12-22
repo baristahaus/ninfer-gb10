@@ -101,6 +101,7 @@ when its work is executed or abandoned.
 
 | Plan | Status as the document states it |
 |---|---|
+| [Close-out handoff, 2026-12-22](maintainer/2026-12-22-closeout-handoff.md) | open; review findings for the local agent to validate and fix before the first tag |
 | [Fork strategy, 2026-10-12](maintainer/2026-10-12-fork-strategy.md) | ratified direction; the ratified strategy for the fork's work packages |
 | [Native quantization routes, 2026-10-15](maintainer/2026-10-15-native-quant-routes-plan.md) | C, A1-A3, B1-B2 and E2a-E2c executed; A4, B3 and E2d remain |
 | [Agent-class cache tiering, 2026-10-24](maintainer/2026-10-24-agent-cache-tiering-design.md) | design, pre-implementation |

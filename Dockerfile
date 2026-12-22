@@ -17,6 +17,7 @@ RUN apt-get update \
         liburing-dev \
         ninja-build \
         pkg-config \
+        python3 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

@@ -560,7 +560,7 @@ bytes are stored with the artifact. Vision processor resources can be placed in 
 are obtained by dependency when the feature is enabled.
 
 V3 can carry a custom chat template in the corresponding resource object. The resource stores raw
-bytes, and the current [Frontend](../../src/models/qwen3_5/frontend/chat_template.cpp) and its actual
+bytes, and the current [Frontend](../../src/models/common/qwen/frontend/chat_template.cpp) and its actual
 capabilities decide template recognition and rendering. The complete tokenizer resources together
 decide the token domain, and the fixed model config keeps its own weight vocab_size.
 

@@ -4,6 +4,10 @@ Final deliverable: Qwen4-35B-A3B runs on the `qwen3_8_flash_next` family in this
 repo, and the 27B dense and 122B+ MoE variants are peer packages on the same
 runtime. The 125B Flash-Next baseline stays green throughout.
 
+**Status (2026-12-22):** M0–M4 and the vision half of M5 are delivered — the 35B runs,
+with the vision+DFlash2 base lane. Still open: the 35B native MTP component, the 27B
+dense variant, and the 122B+ MoE variant.
+
 ## M0 — foundation (done)
 
 - [x] Online source identified: `Neroued/ninfer` `feat/qwen4`.
@@ -29,32 +33,32 @@ can supply its own geometry implementation.
 
 ## M2 — 35B leaves
 
-- [ ] HC 2048/256: port the upstream `gated_residual` h2048 norm_combine and
+- [x] HC 2048/256: port the upstream `gated_residual` h2048 norm_combine and
       FP8 mix; adapt to the q38fn HC weights.
-- [ ] QSA 16/2 ratio-8: port the upstream `HeadGeometry<16,2>` and
+- [x] QSA 16/2 ratio-8: port the upstream `HeadGeometry<16,2>` and
       `dispatch_head_geometry` sparse GQA.
-- [ ] GDN 16/32: use the generic `gated_delta_net` + input-conv path.
-- [ ] PLE NF4 128: reuse the `qwen4_exp` NF4 disk path generalized to 128.
-- [ ] MoE 256×512: use the generic MoE op or port the upstream
+- [x] GDN 16/32: use the generic `gated_delta_net` + input-conv path.
+- [x] PLE NF4 128: reuse the `qwen4_exp` NF4 disk path generalized to 128.
+- [x] MoE 256×512: use the generic MoE op or port the upstream
       `h2048_i512_e256_k8` NVFP4 bank.
 - [ ] Dense FFN variant for 27B.
 
 ## M3 — 35B package
 
-- [ ] `qwen4_35b_a3b` Variant (methods, graph profiles, workspace capacities).
-- [ ] LoadPlan/ModelView binding the 35B artifact vocabulary.
-- [ ] Package/registry/CMake wiring.
-- [ ] Text build and smoke test.
+- [x] `qwen4_35b_a3b` Variant (methods, graph profiles, workspace capacities).
+- [x] LoadPlan/ModelView binding the 35B artifact vocabulary.
+- [x] Package/registry/CMake wiring.
+- [x] Text build and smoke test.
 
 ## M4 — artifact and converter
 
-- [ ] q38fn converter recipe for Qwen4-35B-A3B.
-- [ ] Artifact on `/nfs` with README/SHA256SUMS.
-- [ ] Text smoke result recorded.
+- [x] q38fn converter recipe for Qwen4-35B-A3B.
+- [x] Artifact on `/nfs` with README/SHA256SUMS.
+- [x] Text smoke result recorded.
 
 ## M5 — Vision and MTP
 
-- [ ] Vision component on the 35B package.
+- [x] Vision component on the 35B package.
 - [ ] Native MTP component.
 
 ## M6 — peer variants

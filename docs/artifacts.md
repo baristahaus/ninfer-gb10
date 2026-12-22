@@ -21,7 +21,7 @@ Download the four repositories with the Hugging Face CLI (`hf download <repo>`).
 | Lane | Artifact basename | Carries | Serve flags | Built by |
 |---|---|---|---|---|
 | **base** | `qwen4_35b_a3b_q38fn_nvfp4_fp8_vision_dflash2.ninfer` | text + vision + DFlash2 | `--spec dflash2 --draft-tokens 7 --vision` | the full chain below |
-| text+DFlash2 | `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2.ninfer` | text + DFlash2 | `--spec dflash2 --draft-tokens 7` | steps 1–4 |
+| text+DFlash2 | `qwen4_35b_a3b_q38fn_nvfp4_fp8_dflash2.ninfer` | text + DFlash2 | `--spec dflash2 --draft-tokens 7` | steps 1–3 |
 | speed (MTP) | `qwen4_35b_a3b_q38fn_nvfp4_fp8.ninfer` | text + MTP | `--spec mtp` | steps 1–2 |
 | quality (MTP) | `qwen4_35b_a3b_q38fn_q4g64.ninfer` | text + MTP | `--spec mtp` | `convert.py --moe gwi` (the measured 93.4 lane) |
 | quality FP8 | `qwen4_35b_a3b_q38fn_q4g64_fp8.ninfer` | text + MTP | `--spec mtp` | `dense_fp8.py --lane q4g64` on the q4g64 artifact |

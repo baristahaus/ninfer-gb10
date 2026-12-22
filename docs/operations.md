@@ -1,5 +1,8 @@
 # Operations: running the engine on GB10 nodes
 
+This runbook covers the 125B Flash-Next profile on GB10 nodes. For the
+Qwen4-35B-A3B lanes and artifacts see [artifacts.md](artifacts.md).
+
 Runbook for operating NInfer (the C++/CUDA inference engine) on a fleet of GB10
 (Grace Blackwell) nodes: node setup, build, start, monitor, failure response,
 and upgrades. One file for both humans and agents: every procedure leads with
@@ -273,7 +276,7 @@ escalating.
 | Symptom | Evidence | Action |
 |---|---|---|
 | Startup exit, `weights exceed free GPU memory` | server log tail | Another allocation holds the pool. Find it (`nvidia-smi --query-compute-apps`), stop it, verify the memory is actually released, then start. Never launch a second copy to "make one work". |
-| Startup exit, missing Vision component | server log tail | `--vision` selected but the artifact has no `vision` component (check with `tools/artifact/inspect`, section 2). Drop `--vision` or supply the production (vision) artifact. |
+| Startup exit, missing Vision component | server log tail | `--vision` selected but the artifact has no `vision` component (check with `tools/artifact/inspect.py`, section 2). Drop `--vision` or supply the production (vision) artifact. |
 | `Something already answers on <url>` / bind failure | tool exit 2 or server log | Stop the old server or change `PORT`. Verify with `/health` and `pgrep` that exactly one server exists. |
 | Requests 504 / queue timeouts under load | request log: `pending` waits, `no_free_lane` | Normal at `--max-concurrency` saturation. Raise `--max-concurrency` (≤ 8) or `--kv-capacity` if the reservation math (`no_feasible_plan`) is the bottleneck, then restart. |
 | Decode stalls while a long prompt prefills | counters: `deferred_long_prefill`, `prefill_yields`, `short_backfills` | Expected policy behavior (20 s wait, 50% share). Act only if the running request outlives the wait *and* the stall exceeds the newcomer's whole prefill. |

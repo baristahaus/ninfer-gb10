@@ -1,6 +1,6 @@
 # The Ninfer-GB10 Refactor Proposal
 
-**Status:** PROPOSAL ONLY — no code changes. Evidence base: swarm 24-agent review at master `02038601c` (worktree `wt-refactor`), merged into three digests — `digest-code.md` (static analysis, sources A1–A8), `digest-history.md` (history/hygiene axis, A1–A8), `digest-landscape.md` (peer landscape L1–L8). All LOC are `wc -l` raw lines unless stated. Repo denominators: `src/` ≈ 294.9k LOC (A1/A4/A5 agree within 1%); tests+bench ≈ 130.4k; whole tree ≈ 434.7k–490.5k depending on count (A7/L5).
+**Status (2026-12-22):** phases 1 and 2 are merged (2026-12-19, 2026-12-20); phases 3–5 are future work, not scheduled. Evidence base: swarm 24-agent review at master `02038601c` (worktree `wt-refactor`), merged into three digests — `digest-code.md` (static analysis, sources A1–A8), `digest-history.md` (history/hygiene axis, A1–A8), `digest-landscape.md` (peer landscape L1–L8). All LOC are `wc -l` raw lines unless stated. Repo denominators: `src/` ≈ 294.9k LOC (A1/A4/A5 agree within 1%); tests+bench ≈ 130.4k; whole tree ≈ 434.7k–490.5k depending on count (A7/L5).
 
 **Cross-digest note:** the three digests independently surfaced overlapping findings (legacy-engine retirement, model-pair collapse, dead-file inventories, the GLM5next lane). This document is the DEDUPED merge: each finding appears once, with the strongest evidence and the widest honest LOC range. Where two digests' numbers differ, both bounds are shown.
 

@@ -2,8 +2,8 @@
 
 NInfer builds from its source tree with CMake 3.28+ and C++/CUDA 20.
 The supported architectures are `sm_120a` (RTX 5090 / RTX PRO 6000 — the default, and this
-fork's development hardware) and `sm_121a` (GB10 Grace Blackwell); CUDA 13.4 is the validated
-development toolkit.
+fork's development hardware) and `sm_121a` (GB10 Grace Blackwell); the GB10 nodes build with
+CUDA 13.0, the RTX 5090 development box uses CUDA 13.4.
 Product commands and prerequisites are in the
 [README](../../README.md#quick-start); test and measurement workflows live in
 [tests](../../tests/README.md) and [benchmarks](../../bench/README.md).
@@ -28,7 +28,8 @@ to model media decoding and remains required when apps are disabled. Curl and sp
 only for product support. A Python 3 interpreter is found when tests are configured. The larger Python
 pytest suites and conversion/evaluation scripts run separately from CMake and CTest.
 
-CUDA 13.1 and Python 3.11 describe the maintained environment, not configuration version gates.
+Python 3.11 and the CUDA toolkits named above describe the maintained environment, not
+configuration version gates.
 CMake also discovers FFmpeg without imposing library version floors. Actual language/API support
 is exercised by compilation and tests. The libcurl 7.85 minimum has a concrete API basis:
 media acquisition uses `CURLOPT_PROTOCOLS_STR` and `CURLOPT_REDIR_PROTOCOLS_STR`, introduced in

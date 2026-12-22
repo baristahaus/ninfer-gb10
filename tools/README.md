@@ -25,9 +25,9 @@ The stored-scale CUDA quantization extension uses PyTorch's visible-device archi
 | Exercise a resident HTTP server | [`smoke/serve_contract.py`](smoke/serve_contract.py) |
 | Exercise thinking preservation through a managed server | [`smoke/serve_thinking_preservation.py`](smoke/serve_thinking_preservation.py) |
 | Detect stale kernel objects after source syncs | [`check_kernel_staleness.py`](check_kernel_staleness.py); run after any build (`--self-test` needs no build dir) |
-| Measure sustained device-memory bandwidth | [`hbm_bandwidth_probe.cu`](hbm_bandwidth_probe.cu); [build command](#memory-bandwidth-probe) |
+| Measure sustained device-memory bandwidth | [`hbm_bandwidth_probe.cu`](hbm_bandwidth_probe.cu); [build command](#standalone-hbm-probe) |
 
-## Memory bandwidth probe
+## Standalone HBM probe
 
 This probe is a CMake benchmark target, using the selected native CUDA architecture and benchmark
 reference table. With a configured development tree (substitute `dgx-spark-dev` on Spark):

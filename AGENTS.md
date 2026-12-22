@@ -2,6 +2,12 @@
 
 These rules apply to the whole repository.
 
+## Using the engine vs changing it
+
+- **To use the engine**: read the [README](README.md) quick start,
+  [docs/artifacts.md](docs/artifacts.md) and [docs/serving.md](docs/serving.md).
+- **To change it**: read on — the rules below apply to contributors.
+
 ## Governing objective
 
 Complete the user's explicit deliverable within the applicable product contract. For the declared
@@ -129,6 +135,8 @@ model configuration, encoded objects, logical bindings, Uses and selected compon
 Text, image/video Vision, MTP, prefix reuse, CLI,
 OpenAI/Anthropic serving and measurement share the public `.ninfer` Engine route. The Qwen3.5
 family additionally supports DFlash/DFlash2 with the corresponding companion components.
+Qwen4-35B-A3B serves DFlash2 (the `vision_dflash2` and `dflash2` lanes); its converter emits no
+MTP component, so the 35B package has no native MTP support.
 
 ### Fork identity and upstream relationship
 
@@ -153,7 +161,7 @@ the card's 32 GB — through the multi-strata (GPU + RAM + disk) per the ratifie
 the native unified-memory lane, where tiering needs far less work: models serve mostly in memory
 from the 121 GiB unified pool, with the 125B Flash-Next's file-mapped PLE table as the existing
 disk tier. The GB10 native 125B bring-up is the strategy's SP-6. It executed on 2026-11-04 and was
-revalidated at master `8d1703c6` on 2026-11-17. `twofour` (`apollo11@172.30.30.24`) is the native
+revalidated at master `8d1703c6` on 2026-11-17. `twofour` is the native
 validation host; it holds a `dgx_spark` build tree and local artifact copies.
 
 The **27B class** (Qwen 3.5/3.6/3.8 27B only) is the fully-hot baseline: its in-memory
@@ -444,7 +452,7 @@ These are conventional project resources, not a checklist of resources every tas
 | normal build | `build/` |
 | profiler output | `profiles/ncu/`, `profiles/nsys/`, `profiles/bench/` |
 | hardware/toolchain | RTX 5090 (32 GiB VRAM + 123 GiB host RAM — the local box `grym0ss`, tiered lane), `sm_120a` (default); GB10 (Grace Blackwell), `sm_121a` (native lane) on `twofour`; CUDA 13.4.92 on the 5090 box, CUDA 13.0 and 13.4 on `twofour` |
-| GB10 native host | `apollo11@172.30.30.24` (`twofour`, hostname `aitopatom-0c82`); repo at `~/ninfer-gb10` with a `dgx_spark`/`sm_121a` Release build in `build/` |
+| GB10 native host | `twofour` (hostname `aitopatom-0c82`); repo at `~/ninfer-gb10` with a `dgx_spark`/`sm_121a` Release build in `build/` |
 | GB10 artifacts | `~/models/qwen3_8_27b_v3-plain.ninfer`; `~/artifacts/qwen3_8_flash_next_125b_a6b_nvfp4_fp8_mtp.ninfer` (multi-volume, 126,921,610,496 B); `~/models/qwen3_8_flash_next_v3_fork/qwen3_8_flash_next_125b_a6b_nvfp4.ninfer` (multi-volume); test cache `~/.cache/ninfer/test-artifacts/` holds local copies, because the loader refuses NFS artifacts |
 
 Use the selected Python 3.11 interpreter explicitly. Do not install or upgrade dependencies unless

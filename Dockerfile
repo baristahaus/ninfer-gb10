@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
+# x86_64 + CUDA 13.4 image for the RTX 5090 (sm_120a) target; not for the GB10 (aarch64,
+# sm_121a), which builds from source on its own node image.
 
-FROM nvidia/cuda:13.4.92-devel-ubuntu24.04 AS build
+FROM nvidia/cuda:13.4.3-devel-ubuntu24.04 AS build
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -12,6 +14,7 @@ RUN apt-get update \
         libcurl4-openssl-dev \
         libhwloc-dev \
         libswscale-dev \
+        liburing-dev \
         ninja-build \
         pkg-config \
     && rm -rf /var/lib/apt/lists/*
@@ -26,7 +29,7 @@ RUN cmake -S . -B /build -G Ninja \
         -DNINFER_BUILD_BENCHMARKS=OFF \
     && cmake --build /build --parallel --target ninfer ninfer-serve
 
-FROM nvidia/cuda:13.4.92-runtime-ubuntu24.04
+FROM nvidia/cuda:13.4.3-runtime-ubuntu24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
@@ -38,6 +41,7 @@ RUN apt-get update \
         libcurl4t64 \
         libhwloc15 \
         libswscale7 \
+        liburing2 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /build/apps/ninfer /usr/local/bin/ninfer

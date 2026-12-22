@@ -1,0 +1,53 @@
+campaign speed/base/1 start 2026-12-14T06:07:42Z port 18095 bin /tmp/c2d-build d1=0
+libninfer_ops.so 07013aec9359937b05f45b06ba99ad4a25c488c9b1e083486521367ef550d62f  /tmp/c2d-build/lib/libninfer_ops.so
+server ready 2026-12-14T06:07:59Z pid=2047644
+2026-12-14 01:07:59.177  INFO  CUDA graphs ready | 833 ms
+2026-12-14 01:07:59.178  INFO  engine ready | qwen4-35b-a3b-q38fn | total 16.6s | weights 20.1 GiB | CUDA sync 
+2026-12-14 01:07:59.178  INFO  capacity | KV 65,536 tokens, fp8 | 8 device states | 1 ranks
+TEB exit=0 2026-12-14T06:20:19Z
+server stopped 2026-12-14T06:20:20Z
+{"event": "scenario_result", "scenario_id": "TC-103", "status": "partial", "points": 1, "index": 102, "total": 104, "duration_seconds": 3.92}
+{"event": "scenario_start", "scenario_id": "TC-104", "title": "Dual-Control User-Side State Troubleshooting", "category": "P", "index": 103, "total": 104}
+{"event": "scenario_result", "scenario_id": "TC-104", "status": "partial", "points": 1, "index": 103, "total": 104, "duration_seconds": 3.51}
+CAMPAIGN OK speed/base/1
+=== campaign base c1 rc=0
+campaign speed/stage/1 start 2026-12-14T06:20:20Z port 18095 bin /tmp/c2d-build d1=1
+libninfer_ops.so 07013aec9359937b05f45b06ba99ad4a25c488c9b1e083486521367ef550d62f  /tmp/c2d-build/lib/libninfer_ops.so
+server ready 2026-12-14T06:20:37Z pid=2091987
+2026-12-14 01:20:37.028  INFO  CUDA graphs ready | 757 ms
+2026-12-14 01:20:37.029  INFO  engine ready | qwen4-35b-a3b-q38fn | total 16.2s | weights 20.1 GiB | CUDA sync 
+2026-12-14 01:20:37.029  INFO  capacity | KV 65,536 tokens, fp8 | 8 device states | 1 ranks
+TEB exit=0 2026-12-14T06:31:49Z
+server stopped 2026-12-14T06:31:50Z
+{"event": "scenario_result", "scenario_id": "TC-103", "status": "partial", "points": 1, "index": 102, "total": 104, "duration_seconds": 2.43}
+{"event": "scenario_start", "scenario_id": "TC-104", "title": "Dual-Control User-Side State Troubleshooting", "category": "P", "index": 103, "total": 104}
+{"event": "scenario_result", "scenario_id": "TC-104", "status": "partial", "points": 1, "index": 103, "total": 104, "duration_seconds": 3.76}
+CAMPAIGN OK speed/stage/1
+=== campaign stage c1 rc=0
+campaign speed/base/2 start 2026-12-14T06:31:50Z port 18095 bin /tmp/c2d-build d1=0
+libninfer_ops.so 07013aec9359937b05f45b06ba99ad4a25c488c9b1e083486521367ef550d62f  /tmp/c2d-build/lib/libninfer_ops.so
+server ready 2026-12-14T06:32:06Z pid=2131897
+2026-12-14 01:32:06.386  INFO  CUDA graphs ready | 727 ms
+2026-12-14 01:32:06.387  INFO  engine ready | qwen4-35b-a3b-q38fn | total 15.6s | weights 20.1 GiB | CUDA sync 
+2026-12-14 01:32:06.387  INFO  capacity | KV 65,536 tokens, fp8 | 8 device states | 1 ranks
+TEB exit=0 2026-12-14T06:44:45Z
+server stopped 2026-12-14T06:44:47Z
+{"event": "scenario_result", "scenario_id": "TC-103", "status": "partial", "points": 1, "index": 102, "total": 104, "duration_seconds": 2.64}
+{"event": "scenario_start", "scenario_id": "TC-104", "title": "Dual-Control User-Side State Troubleshooting", "category": "P", "index": 103, "total": 104}
+{"event": "scenario_result", "scenario_id": "TC-104", "status": "partial", "points": 1, "index": 103, "total": 104, "duration_seconds": 3.14}
+CAMPAIGN OK speed/base/2
+=== campaign base c2 rc=0
+campaign speed/stage/2 start 2026-12-14T06:44:47Z port 18095 bin /tmp/c2d-build d1=1
+libninfer_ops.so 07013aec9359937b05f45b06ba99ad4a25c488c9b1e083486521367ef550d62f  /tmp/c2d-build/lib/libninfer_ops.so
+server ready 2026-12-14T06:45:03Z pid=2176792
+2026-12-14 01:45:03.450  INFO  CUDA graphs ready | 700 ms
+2026-12-14 01:45:03.451  INFO  engine ready | qwen4-35b-a3b-q38fn | total 15.9s | weights 20.1 GiB | CUDA sync 
+2026-12-14 01:45:03.451  INFO  capacity | KV 65,536 tokens, fp8 | 8 device states | 1 ranks
+TEB exit=0 2026-12-14T06:56:13Z
+server stopped 2026-12-14T06:56:14Z
+{"event": "scenario_result", "scenario_id": "TC-103", "status": "partial", "points": 1, "index": 102, "total": 104, "duration_seconds": 2.78}
+{"event": "scenario_start", "scenario_id": "TC-104", "title": "Dual-Control User-Side State Troubleshooting", "category": "P", "index": 103, "total": 104}
+{"event": "scenario_result", "scenario_id": "TC-104", "status": "fail", "points": 0, "index": 103, "total": 104, "duration_seconds": 4.04}
+CAMPAIGN OK speed/stage/2
+=== campaign stage c2 rc=0
+ALL_TEB_DONE

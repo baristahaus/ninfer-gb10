@@ -1,5 +1,7 @@
 # Cycle-6 candidates — the open items from the 1214 kernel review
 
+**Status:** future work — not scheduled. This page is the ledger of open items only.
+
 The 1214 kernel review of the Qwen4-35B-A3B Flash-Next kernel set
 (`plan/evidence/kernel-review-dsv41tf4.md`, master `09117ba7d`, 2026-12-16) produced 16 ranked
 findings plus a structure-debt section (counted as 17 findings in the status log). Cycle 5

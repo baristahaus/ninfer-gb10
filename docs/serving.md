@@ -1,5 +1,8 @@
 # HTTP serving
 
+The examples on this page use the Qwen3.8-27B artifact; for the Qwen4-35B-A3B
+lanes and their flags see [artifacts.md](artifacts.md).
+
 `build/dgx-spark-release/apps/ninfer-serve` loads one v3 `.ninfer` artifact and exposes OpenAI- and
 Anthropic-compatible HTTP endpoints over one resident NInfer Engine.
 

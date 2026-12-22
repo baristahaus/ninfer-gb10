@@ -1,7 +1,8 @@
 # NInfer documentation
 
-Start with the [project README](../README.md) to build NInfer, download a published artifact, and
-run the CLI or HTTP server.
+Start with the [project README](../README.md) to build NInfer, build an artifact (none are
+distributed), and run the CLI or HTTP server. The Hugging Face downloads below are the upstream
+author's, for other models.
 
 ## User guides
 
@@ -28,6 +29,7 @@ The executable `--help` output is the exact source for command-line option spell
 | Qwen3.8-27B | `groupwise-int` | [Hugging Face](https://huggingface.co/neroued/Qwen3.8-27B-NInfer) | [model card](../model-cards/Qwen3.8-27B-NInfer/README.md) |
 | Qwen3.8-27B | `nvfp4` | [Hugging Face](https://huggingface.co/neroued/Qwen3.8-27B-nvfp4-NInfer) | [model card](../model-cards/Qwen3.8-27B-nvfp4-NInfer/README.md) |
 | Qwen3.6-35B-A3B | `groupwise-int` | [Hugging Face](https://huggingface.co/neroued/Qwen3.6-35B-A3B-NInfer) | [model card](../model-cards/Qwen3.6-35B-A3B-NInfer/README.md) |
+| Qwen4-35B-A3B | NVFP4 / q4g64 | **build locally** — no artifacts are distributed; see [Building the artifacts](artifacts.md) | — (no model card in this repository) |
 
 Flash-Next 125B-A6B NVFP4 is available through [local conversion or v2 upgrade](maintainer/qwen3.8-flash-next-125b-a6b-artifact.md); see its [model contract](maintainer/qwen3.8-flash-next-125b-a6b-model.md) and [performance results](performance/qwen3.8-flash-next-125b-a6b.md).
 

@@ -1,0 +1,552 @@
+Test project /tmp/c2d-build
+        Start   1: ninfer_public_api_test
+  1/250 Test   #1: ninfer_public_api_test ..................................   Passed    0.00 sec
+        Start   2: ninfer_cpu_system_test
+  2/250 Test   #2: ninfer_cpu_system_test ..................................   Passed    0.01 sec
+        Start   3: ninfer_cpu_task_pool_test
+  3/250 Test   #3: ninfer_cpu_task_pool_test ...............................   Passed    0.02 sec
+        Start   4: ninfer_cpu_x86_test
+  4/250 Test   #4: ninfer_cpu_x86_test .....................................   Passed    0.00 sec
+        Start   5: ninfer_cpu_executor_test
+  5/250 Test   #5: ninfer_cpu_executor_test ................................   Passed    0.04 sec
+        Start   6: ninfer_cpu_tensor_test
+  6/250 Test   #6: ninfer_cpu_tensor_test ..................................   Passed    0.00 sec
+        Start   7: ninfer_device_test
+  7/250 Test   #7: ninfer_device_test ......................................   Passed    0.21 sec
+        Start   8: ninfer_device_sync_spin_test
+  8/250 Test   #8: ninfer_device_sync_spin_test ............................   Passed    0.21 sec
+        Start   9: ninfer_device_sync_blocking_test
+  9/250 Test   #9: ninfer_device_sync_blocking_test ........................   Passed    0.22 sec
+        Start  10: ninfer_device_sync_yield_test
+ 10/250 Test  #10: ninfer_device_sync_yield_test ...........................   Passed    0.22 sec
+        Start  11: ninfer_device_sync_auto_test
+ 11/250 Test  #11: ninfer_device_sync_auto_test ............................   Passed    0.21 sec
+        Start  12: ninfer_device_cuda_check_test
+ 12/250 Test  #12: ninfer_device_cuda_check_test ...........................   Passed    0.10 sec
+        Start  13: ninfer_device_sync_invalid_test
+ 13/250 Test  #13: ninfer_device_sync_invalid_test .........................   Passed    0.00 sec
+        Start  14: ninfer_device_sync_empty_test
+ 14/250 Test  #14: ninfer_device_sync_empty_test ...........................   Passed    0.00 sec
+        Start  15: ninfer_decode_graph_test
+ 15/250 Test  #15: ninfer_decode_graph_test ................................   Passed    0.21 sec
+        Start  16: ninfer_kv_mirror_test
+ 16/250 Test  #16: ninfer_kv_mirror_test ...................................***Skipped   0.10 sec
+        Start  17: ninfer_tensor_test
+ 17/250 Test  #17: ninfer_tensor_test ......................................   Passed    0.00 sec
+        Start  18: ninfer_memory_test
+ 18/250 Test  #18: ninfer_memory_test ......................................   Passed    0.00 sec
+        Start  19: ninfer_nf4_test
+ 19/250 Test  #19: ninfer_nf4_test .........................................   Passed    0.00 sec
+        Start  20: ninfer_nf4_exact_test
+ 20/250 Test  #20: ninfer_nf4_exact_test ...................................   Passed    1.20 sec
+        Start  21: ninfer_direct_io_filesystem_test
+ 21/250 Test  #21: ninfer_direct_io_filesystem_test ........................   Passed    0.00 sec
+        Start  22: ninfer_read_queue_test
+ 22/250 Test  #22: ninfer_read_queue_test ..................................   Passed    0.00 sec
+        Start  23: ninfer_arena_test
+ 23/250 Test  #23: ninfer_arena_test .......................................   Passed    0.19 sec
+        Start  24: ninfer_spill_kv_store_test
+ 24/250 Test  #24: ninfer_spill_kv_store_test ..............................   Passed    0.02 sec
+        Start  25: ninfer_disk_kv_cache_test
+ 25/250 Test  #25: ninfer_disk_kv_cache_test ...............................   Passed    0.17 sec
+        Start  26: ninfer_state_store_test
+ 26/250 Test  #26: ninfer_state_store_test .................................   Passed    0.20 sec
+        Start  27: ninfer_gdn_replay_records_test
+ 27/250 Test  #27: ninfer_gdn_replay_records_test ..........................   Passed    0.00 sec
+        Start  28: ninfer_gdn_replay_shard_test
+ 28/250 Test  #28: ninfer_gdn_replay_shard_test ............................   Passed    0.00 sec
+        Start  29: ninfer_host_timing_test
+ 29/250 Test  #29: ninfer_host_timing_test .................................   Passed    0.00 sec
+        Start  30: ninfer_weight_bank_test
+ 30/250 Test  #30: ninfer_weight_bank_test .................................   Passed    0.00 sec
+        Start  31: ninfer_expert_cache_test
+ 31/250 Test  #31: ninfer_expert_cache_test ................................   Passed    0.24 sec
+        Start  32: ninfer_docs_guard_test
+ 32/250 Test  #32: ninfer_docs_guard_test ..................................   Passed    0.14 sec
+        Start  33: ninfer_docs_guard_self_test
+ 33/250 Test  #33: ninfer_docs_guard_self_test .............................   Passed    0.03 sec
+        Start  34: ninfer_fetch_artifacts_self_test
+ 34/250 Test  #34: ninfer_fetch_artifacts_self_test ........................   Passed    0.04 sec
+        Start  35: ninfer_repo_weight_guard_test
+ 35/250 Test  #35: ninfer_repo_weight_guard_test ...........................   Passed    0.03 sec
+        Start  36: ninfer_test_skip_guard_test
+ 36/250 Test  #36: ninfer_test_skip_guard_test .............................   Passed    0.20 sec
+        Start  37: ninfer_test_skip_guard_self_test
+ 37/250 Test  #37: ninfer_test_skip_guard_self_test ........................   Passed    0.02 sec
+        Start  38: ninfer_artifact_reader_test
+ 38/250 Test  #38: ninfer_artifact_reader_test .............................   Passed    0.00 sec
+        Start  39: ninfer_artifact_backing_test
+ 39/250 Test  #39: ninfer_artifact_backing_test ............................   Passed    0.00 sec
+        Start  40: ninfer_artifact_materialization_test
+ 40/250 Test  #40: ninfer_artifact_materialization_test ....................   Passed    1.31 sec
+        Start  41: ninfer_artifact_writer_interop_test
+ 41/250 Test  #41: ninfer_artifact_writer_interop_test .....................   Passed    0.45 sec
+        Start  42: ninfer_artifact_cpu_materialization_test
+ 42/250 Test  #42: ninfer_artifact_cpu_materialization_test ................   Passed    0.00 sec
+        Start  43: ninfer_bench_support_test
+ 43/250 Test  #43: ninfer_bench_support_test ...............................   Passed    0.00 sec
+        Start  44: ninfer_bench_fixtures_test
+ 44/250 Test  #44: ninfer_bench_fixtures_test ..............................   Passed    0.23 sec
+        Start  45: ninfer_context_cost_measure_test
+ 45/250 Test  #45: ninfer_context_cost_measure_test ........................   Passed    0.00 sec
+        Start  46: ninfer_jinja_test
+ 46/250 Test  #46: ninfer_jinja_test .......................................   Passed    0.00 sec
+        Start  47: ninfer_chat_templates_test
+ 47/250 Test  #47: ninfer_chat_templates_test ..............................   Passed    0.12 sec
+        Start  48: ninfer_scheduler_test
+ 48/250 Test  #48: ninfer_scheduler_test ...................................   Passed    0.00 sec
+        Start  49: ninfer_context_cost_test
+ 49/250 Test  #49: ninfer_context_cost_test ................................   Passed    0.00 sec
+        Start  50: ninfer_resource_manager_test
+ 50/250 Test  #50: ninfer_resource_manager_test ............................   Passed    0.02 sec
+        Start  51: ninfer_kv_capacity_test
+ 51/250 Test  #51: ninfer_kv_capacity_test .................................   Passed    0.00 sec
+        Start  52: ninfer_width_two_options_test
+ 52/250 Test  #52: ninfer_width_two_options_test ...........................   Passed    0.04 sec
+        Start  53: ninfer_poll_decision_test
+ 53/250 Test  #53: ninfer_poll_decision_test ...............................   Passed    0.00 sec
+        Start  54: ninfer_sampling_defaults_test
+ 54/250 Test  #54: ninfer_sampling_defaults_test ...........................   Passed    0.04 sec
+        Start  55: ninfer_grammar_test
+ 55/250 Test  #55: ninfer_grammar_test .....................................   Passed    0.01 sec
+        Start  56: ninfer_regex_choice_test
+ 56/250 Test  #56: ninfer_regex_choice_test ................................   Passed    0.00 sec
+        Start  57: ninfer_regex_choice_oracle_test
+ 57/250 Test  #57: ninfer_regex_choice_oracle_test .........................   Passed    0.06 sec
+        Start  58: ninfer_json_schema_test
+ 58/250 Test  #58: ninfer_json_schema_test .................................   Passed    0.01 sec
+        Start  59: ninfer_json_schema_oracle_test
+ 59/250 Test  #59: ninfer_json_schema_oracle_test ..........................***Skipped   0.03 sec
+        Start  60: ninfer_peer_mailbox_test
+ 60/250 Test  #60: ninfer_peer_mailbox_test ................................***Skipped   0.15 sec
+        Start  61: ninfer_execution_context_cuda_test
+ 61/250 Test  #61: ninfer_execution_context_cuda_test ......................***Skipped   0.22 sec
+        Start  62: ninfer_execution_context_test
+ 62/250 Test  #62: ninfer_execution_context_test ...........................   Passed    0.00 sec
+        Start  63: ninfer_flash_next_shard_rules_test
+ 63/250 Test  #63: ninfer_flash_next_shard_rules_test ......................   Passed    0.04 sec
+        Start  64: ninfer_qwen3_5_shard_rules_test
+ 64/250 Test  #64: ninfer_qwen3_5_shard_rules_test .........................   Passed    0.03 sec
+        Start  65: ninfer_repacked_weights_test
+ 65/250 Test  #65: ninfer_repacked_weights_test ............................   Passed    0.03 sec
+        Start  66: ninfer_consumer_geometry_test
+ 66/250 Test  #66: ninfer_consumer_geometry_test ...........................   Passed    0.00 sec
+        Start  67: ninfer_sliced_binding_test
+ 67/250 Test  #67: ninfer_sliced_binding_test ..............................   Passed    0.03 sec
+        Start  68: ninfer_shard_test
+ 68/250 Test  #68: ninfer_shard_test .......................................   Passed    0.00 sec
+        Start  69: ninfer_sharded_forward_test
+ 69/250 Test  #69: ninfer_sharded_forward_test .............................   Passed    0.00 sec
+        Start  70: ninfer_layout_test
+ 70/250 Test  #70: ninfer_layout_test ......................................   Passed    0.00 sec
+        Start  71: ninfer_media_decode_test
+ 71/250 Test  #71: ninfer_media_decode_test ................................   Passed    0.11 sec
+        Start  72: ninfer_prompt_input_test
+ 72/250 Test  #72: ninfer_prompt_input_test ................................   Passed    0.00 sec
+        Start  73: ninfer_pretty_logging_test
+ 73/250 Test  #73: ninfer_pretty_logging_test ..............................   Passed    0.00 sec
+        Start  74: ninfer_perplexity_evaluation_test
+ 74/250 Test  #74: ninfer_perplexity_evaluation_test .......................   Passed    0.00 sec
+        Start  75: ninfer_cli_options_test
+ 75/250 Test  #75: ninfer_cli_options_test .................................   Passed    0.00 sec
+        Start  76: ninfer_openai_schema_test
+ 76/250 Test  #76: ninfer_openai_schema_test ...............................   Passed    0.04 sec
+        Start  77: ninfer_serve_security_test
+ 77/250 Test  #77: ninfer_serve_security_test ..............................   Passed    0.04 sec
+        Start  78: ninfer_cors_test
+ 78/250 Test  #78: ninfer_cors_test ........................................   Passed    0.04 sec
+        Start  79: ninfer_openai_responses_test
+ 79/250 Test  #79: ninfer_openai_responses_test ............................   Passed    0.04 sec
+        Start  80: ninfer_openai_responses_store_test
+ 80/250 Test  #80: ninfer_openai_responses_store_test ......................   Passed    0.04 sec
+        Start  81: ninfer_anthropic_schema_test
+ 81/250 Test  #81: ninfer_anthropic_schema_test ............................   Passed    0.04 sec
+        Start  82: ninfer_serve_options_test
+ 82/250 Test  #82: ninfer_serve_options_test ...............................   Passed    0.04 sec
+        Start  83: ninfer_turn_anchors_test
+ 83/250 Test  #83: ninfer_turn_anchors_test ................................   Passed    0.04 sec
+        Start  84: ninfer_request_log_test
+ 84/250 Test  #84: ninfer_request_log_test .................................   Passed    0.04 sec
+        Start  85: ninfer_metrics_test
+ 85/250 Test  #85: ninfer_metrics_test .....................................   Passed    0.04 sec
+        Start  86: ninfer_http_error_handler_test
+ 86/250 Test  #86: ninfer_http_error_handler_test ..........................   Passed    0.04 sec
+        Start  87: ninfer_http_transport_test
+ 87/250 Test  #87: ninfer_http_transport_test ..............................   Passed    0.04 sec
+        Start  88: ninfer_tool_streaming_test
+ 88/250 Test  #88: ninfer_tool_streaming_test ..............................   Passed    0.05 sec
+        Start  89: ninfer_reasoning_retry_test
+ 89/250 Test  #89: ninfer_reasoning_retry_test .............................   Passed    0.04 sec
+        Start  90: ninfer_gpu_telemetry_test
+ 90/250 Test  #90: ninfer_gpu_telemetry_test ...............................   Passed    0.05 sec
+        Start  91: ninfer_prefill_miss_dump_test
+ 91/250 Test  #91: ninfer_prefill_miss_dump_test ...........................   Passed    0.04 sec
+        Start  92: ninfer_speculation_detail_test
+ 92/250 Test  #92: ninfer_speculation_detail_test ..........................   Passed    0.04 sec
+        Start  93: ninfer_reasoning_retry_wire_test
+ 93/250 Test  #93: ninfer_reasoning_retry_wire_test ........................   Passed    0.04 sec
+        Start  94: ninfer_chat_timings_test
+ 94/250 Test  #94: ninfer_chat_timings_test ................................   Passed    0.04 sec
+        Start  95: ninfer_startup_resources_test
+ 95/250 Test  #95: ninfer_startup_resources_test ...........................   Passed    0.04 sec
+        Start  96: ninfer_sharded_refusal_test
+ 96/250 Test  #96: ninfer_sharded_refusal_test .............................   Passed    0.04 sec
+        Start  97: ninfer_sharded_group_test
+ 97/250 Test  #97: ninfer_sharded_group_test ...............................***Skipped   0.13 sec
+        Start  98: ninfer_qwen3_5_loading_real_test
+ 98/250 Test  #98: ninfer_qwen3_5_loading_real_test ........................***Skipped   0.03 sec
+        Start  99: ninfer_qwen3_5_loading_test
+ 99/250 Test  #99: ninfer_qwen3_5_loading_test .............................   Passed    0.03 sec
+        Start 100: ninfer_qwen3_5_tp2_accept_real_test
+100/250 Test #100: ninfer_qwen3_5_tp2_accept_real_test .....................***Skipped   0.04 sec
+        Start 101: ninfer_qwen3_5_tp2_refusal_real_test
+101/250 Test #101: ninfer_qwen3_5_tp2_refusal_real_test ....................***Skipped   0.14 sec
+        Start 102: ninfer_qwen3_5_runtime_mechanisms_test
+102/250 Test #102: ninfer_qwen3_5_runtime_mechanisms_test ..................   Passed    0.04 sec
+        Start 103: ninfer_qwen3_5_state_image_test
+103/250 Test #103: ninfer_qwen3_5_state_image_test .........................   Passed    0.32 sec
+        Start 104: ninfer_qwen3_5_state_image_layout_test
+104/250 Test #104: ninfer_qwen3_5_state_image_layout_test ..................   Passed    0.04 sec
+        Start 105: ninfer_qwen3_5_native_transactions_test
+105/250 Test #105: ninfer_qwen3_5_native_transactions_test .................***Skipped   0.04 sec
+        Start 106: ninfer_qwen3_5_mtp_history_real_test
+106/250 Test #106: ninfer_qwen3_5_mtp_history_real_test ....................***Skipped   0.04 sec
+        Start 107: ninfer_qwen3_5_prefix_real_test
+107/250 Test #107: ninfer_qwen3_5_prefix_real_test .........................***Skipped   0.04 sec
+        Start 108: ninfer_qwen3_5_preemption_real_test
+108/250 Test #108: ninfer_qwen3_5_preemption_real_test .....................***Skipped   0.04 sec
+        Start 109: ninfer_qwen3_5_grammar_real_test
+109/250 Test #109: ninfer_qwen3_5_grammar_real_test ........................***Skipped   0.04 sec
+        Start 110: ninfer_qwen3_5_tools_real_test
+110/250 Test #110: ninfer_qwen3_5_tools_real_test ..........................***Skipped   0.04 sec
+        Start 111: ninfer_qwen3_5_score_real_test
+111/250 Test #111: ninfer_qwen3_5_score_real_test ..........................***Skipped   0.04 sec
+        Start 112: ninfer_qwen3_5_score_w2_real_test
+112/250 Test #112: ninfer_qwen3_5_score_w2_real_test .......................***Skipped   0.14 sec
+        Start 113: ninfer_qwen3_5_vision_workspace_test
+113/250 Test #113: ninfer_qwen3_5_vision_workspace_test ....................***Skipped   0.04 sec
+        Start 114: ninfer_qwen3_5_dflash2_real_test
+114/250 Test #114: ninfer_qwen3_5_dflash2_real_test ........................***Skipped   0.04 sec
+        Start 115: ninfer_qwen3_5_speculative_invariant_real_test
+115/250 Test #115: ninfer_qwen3_5_speculative_invariant_real_test ..........***Skipped   0.04 sec
+        Start 116: ninfer_qwen3_5_batch_neighbour_invariance_real_test
+116/250 Test #116: ninfer_qwen3_5_batch_neighbour_invariance_real_test .....***Skipped   0.04 sec
+        Start 117: ninfer_qwen3_5_dflash_prefill_real_test
+117/250 Test #117: ninfer_qwen3_5_dflash_prefill_real_test .................***Skipped   0.04 sec
+        Start 118: ninfer_qwen3_5_moe_real_test
+118/250 Test #118: ninfer_qwen3_5_moe_real_test ............................***Skipped   0.04 sec
+        Start 119: ninfer_qwen3_5_moe_offload_real_test
+119/250 Test #119: ninfer_qwen3_5_moe_offload_real_test ....................***Skipped   0.04 sec
+        Start 120: ninfer_qwen3_5_dflash_real_test
+120/250 Test #120: ninfer_qwen3_5_dflash_real_test .........................***Skipped   0.04 sec
+        Start 121: ninfer_qwen3_5_agent_continuation_real_test
+121/250 Test #121: ninfer_qwen3_5_agent_continuation_real_test .............***Skipped   0.04 sec
+        Start 122: ninfer_qwen_frontend_test
+122/250 Test #122: ninfer_qwen_frontend_test ...............................   Passed    0.31 sec
+        Start 123: ninfer_qwen_tool_constraints_test
+123/250 Test #123: ninfer_qwen_tool_constraints_test .......................   Passed    0.07 sec
+        Start 124: ninfer_qwen_tool_schema_oracle_test
+124/250 Test #124: ninfer_qwen_tool_schema_oracle_test .....................***Skipped   0.03 sec
+        Start 125: ninfer_qwen_visual_scatter_test
+125/250 Test #125: ninfer_qwen_visual_scatter_test .........................   Passed    0.91 sec
+        Start 126: ninfer_context_allocation_test
+126/250 Test #126: ninfer_context_allocation_test ..........................   Passed    0.04 sec
+        Start 127: ninfer_context_store_test
+127/250 Test #127: ninfer_context_store_test ...............................   Passed    0.25 sec
+        Start 128: ninfer_state_spill_test
+128/250 Test #128: ninfer_state_spill_test .................................   Passed    0.04 sec
+        Start 129: ninfer_kv_cache_test
+129/250 Test #129: ninfer_kv_cache_test ....................................   Passed    0.26 sec
+        Start 130: ninfer_kv_history_test
+130/250 Test #130: ninfer_kv_history_test ..................................   Passed    0.24 sec
+        Start 131: ninfer_recovery_test
+131/250 Test #131: ninfer_recovery_test ....................................   Passed    0.06 sec
+        Start 132: ninfer_tool_call_parser_test
+132/250 Test #132: ninfer_tool_call_parser_test ............................   Passed    0.04 sec
+        Start 133: ninfer_hyperconnection_test
+133/250 Test #133: ninfer_hyperconnection_test .............................   Passed    3.24 sec
+        Start 134: ninfer_flash_next_ple_test
+134/250 Test #134: ninfer_flash_next_ple_test ..............................   Passed    0.99 sec
+        Start 135: ninfer_flash_next_ple_stage_test
+135/250 Test #135: ninfer_flash_next_ple_stage_test ........................   Passed    0.92 sec
+        Start 136: ninfer_flash_next_moe_test
+136/250 Test #136: ninfer_flash_next_moe_test ..............................   Passed    2.35 sec
+        Start 137: ninfer_tier_swap_test
+137/250 Test #137: ninfer_tier_swap_test ...................................   Passed    0.23 sec
+        Start 138: ninfer_flash_next_qsa_test
+138/250 Test #138: ninfer_flash_next_qsa_test ..............................   Passed    1.66 sec
+        Start 139: ninfer_flash_next_gdn_test
+139/250 Test #139: ninfer_flash_next_gdn_test ..............................   Passed    2.11 sec
+        Start 140: ninfer_qwen3_8_flash_next_engine_real_test
+140/250 Test #140: ninfer_qwen3_8_flash_next_engine_real_test ..............***Skipped   0.04 sec
+        Start 141: ninfer_qwen3_8_flash_next_engine_fault_test
+141/250 Test #141: ninfer_qwen3_8_flash_next_engine_fault_test .............***Skipped   0.04 sec
+        Start 142: ninfer_qwen3_8_flash_next_grammar_graph_test
+142/250 Test #142: ninfer_qwen3_8_flash_next_grammar_graph_test ............***Skipped   0.04 sec
+        Start 143: ninfer_qwen3_8_flash_next_grammar_graph_tier_off_test
+143/250 Test #143: ninfer_qwen3_8_flash_next_grammar_graph_tier_off_test ...***Skipped   0.04 sec
+        Start 144: ninfer_flash_next_performance_report_test
+144/250 Test #144: ninfer_flash_next_performance_report_test ...............   Passed    0.05 sec
+        Start 145: ninfer_qwen3_8_flash_next_decoder_geometry_test
+145/250 Test #145: ninfer_qwen3_8_flash_next_decoder_geometry_test .........   Passed    0.04 sec
+        Start 146: ninfer_state_image_geometry_test
+146/250 Test #146: ninfer_state_image_geometry_test ........................   Passed    0.04 sec
+        Start 147: ninfer_state_image_mirror_test
+147/250 Test #147: ninfer_state_image_mirror_test ..........................***Skipped   0.14 sec
+        Start 148: ninfer_kv_operations_test
+148/250 Test #148: ninfer_kv_operations_test ...............................   Passed    0.25 sec
+        Start 149: ninfer_qwen3_8_flash_next_ple_table_test
+149/250 Test #149: ninfer_qwen3_8_flash_next_ple_table_test ................   Passed    0.04 sec
+        Start 150: ninfer_qwen3_8_flash_next_ple_nvfp4_test
+150/250 Test #150: ninfer_qwen3_8_flash_next_ple_nvfp4_test ................   Passed    0.04 sec
+        Start 151: ninfer_qwen3_8_flash_next_tool_call_parser_test
+151/250 Test #151: ninfer_qwen3_8_flash_next_tool_call_parser_test .........   Passed    0.04 sec
+        Start 152: ninfer_qwen3_8_flash_next_chat_template_test
+152/250 Test #152: ninfer_qwen3_8_flash_next_chat_template_test ............   Passed    0.04 sec
+        Start 153: ninfer_qwen3_8_flash_next_qwen4_oracle_test
+153/250 Test #153: ninfer_qwen3_8_flash_next_qwen4_oracle_test .............   Passed    0.04 sec
+        Start 154: ninfer_qwen3_8_flash_next_frontend_test
+154/250 Test #154: ninfer_qwen3_8_flash_next_frontend_test .................***Skipped   0.04 sec
+        Start 155: ninfer_qwen3_8_flash_next_125b_a6b_load_plan_test
+155/250 Test #155: ninfer_qwen3_8_flash_next_125b_a6b_load_plan_test .......***Skipped   0.04 sec
+        Start 156: ninfer_moe_execution_test
+156/250 Test #156: ninfer_moe_execution_test ...............................   Passed    9.22 sec
+        Start 157: ninfer_ple_disk_table_test
+157/250 Test #157: ninfer_ple_disk_table_test ..............................   Passed    0.21 sec
+        Start 158: ninfer_ple_disk_prepare_host_test
+158/250 Test #158: ninfer_ple_disk_prepare_host_test .......................   Passed    0.20 sec
+        Start 159: ninfer_ple_disk_prepare_gpu_test
+159/250 Test #159: ninfer_ple_disk_prepare_gpu_test ........................   Passed    0.37 sec
+        Start 160: ninfer_ple_upload_test
+160/250 Test #160: ninfer_ple_upload_test ..................................   Passed    0.24 sec
+        Start 161: ninfer_qwen4_exp_loading_real_test
+161/250 Test #161: ninfer_qwen4_exp_loading_real_test ......................***Skipped   0.04 sec
+        Start 162: ninfer_qwen4_exp_loading_test
+162/250 Test #162: ninfer_qwen4_exp_loading_test ...........................   Passed    0.03 sec
+        Start 163: ninfer_qwen4_exp_state_test
+163/250 Test #163: ninfer_qwen4_exp_state_test .............................   Passed    1.11 sec
+        Start 164: ninfer_qwen4_exp_reclaim_real_test
+164/250 Test #164: ninfer_qwen4_exp_reclaim_real_test ......................***Skipped   0.04 sec
+        Start 165: ninfer_qwen4_exp_score_state_real_test
+165/250 Test #165: ninfer_qwen4_exp_score_state_real_test ..................***Skipped   0.04 sec
+        Start 166: ninfer_sharded_logits_gather_test
+166/250 Test #166: ninfer_sharded_logits_gather_test .......................***Skipped   0.15 sec
+        Start 167: ninfer_elementwise_test
+167/250 Test #167: ninfer_elementwise_test .................................   Passed    0.98 sec
+        Start 168: ninfer_column_topk_test
+168/250 Test #168: ninfer_column_topk_test .................................   Passed    0.90 sec
+        Start 169: ninfer_embedding_test
+169/250 Test #169: ninfer_embedding_test ...................................   Passed    1.63 sec
+        Start 170: ninfer_indexing_test
+170/250 Test #170: ninfer_indexing_test ....................................   Passed    2.40 sec
+        Start 171: ninfer_reduction_test
+171/250 Test #171: ninfer_reduction_test ...................................   Passed    1.37 sec
+        Start 172: ninfer_normalization_test
+172/250 Test #172: ninfer_normalization_test ...............................   Passed    3.99 sec
+        Start 173: ninfer_rope_test
+173/250 Test #173: ninfer_rope_test ........................................   Passed    1.73 sec
+        Start 174: ninfer_yarn_test
+174/250 Test #174: ninfer_yarn_test ........................................   Passed    0.00 sec
+        Start 175: ninfer_sequence_test
+175/250 Test #175: ninfer_sequence_test ....................................   Passed    1.32 sec
+        Start 176: ninfer_sampling_test
+176/250 Test #176: ninfer_sampling_test ....................................   Passed    9.12 sec
+        Start 177: ninfer_linear_projection_bf16_test
+177/250 Test #177: ninfer_linear_projection_bf16_test ......................   Passed   73.96 sec
+        Start 178: ninfer_linear_projection_q4_test
+178/250 Test #178: ninfer_linear_projection_q4_test ........................   Passed    8.88 sec
+        Start 179: ninfer_linear_projection_q5_test
+179/250 Test #179: ninfer_linear_projection_q5_test ........................   Passed    4.87 sec
+        Start 180: ninfer_linear_projection_q6_test
+180/250 Test #180: ninfer_linear_projection_q6_test ........................   Passed    2.90 sec
+        Start 181: ninfer_linear_projection_q8_test
+181/250 Test #181: ninfer_linear_projection_q8_test ........................   Passed    7.75 sec
+        Start 182: ninfer_linear_projection_fp8_test
+182/250 Test #182: ninfer_linear_projection_fp8_test .......................   Passed    8.20 sec
+        Start 183: ninfer_linear_projection_nvfp4_test
+183/250 Test #183: ninfer_linear_projection_nvfp4_test .....................   Passed    5.77 sec
+        Start 184: ninfer_linear_split_bf16_test
+184/250 Test #184: ninfer_linear_split_bf16_test ...........................   Passed    4.07 sec
+        Start 185: ninfer_linear_split_q4_q5_test
+185/250 Test #185: ninfer_linear_split_q4_q5_test ..........................   Passed    1.75 sec
+        Start 186: ninfer_linear_split_q8_test
+186/250 Test #186: ninfer_linear_split_q8_test .............................   Passed    2.96 sec
+        Start 187: ninfer_linear_split_fp8_test
+187/250 Test #187: ninfer_linear_split_fp8_test ............................   Passed    3.85 sec
+        Start 188: ninfer_linear_split_nvfp4_test
+188/250 Test #188: ninfer_linear_split_nvfp4_test ..........................   Passed    1.27 sec
+        Start 189: ninfer_linear_add_bf16_test
+189/250 Test #189: ninfer_linear_add_bf16_test .............................   Passed    0.99 sec
+        Start 190: ninfer_linear_add_q4_test
+190/250 Test #190: ninfer_linear_add_q4_test ...............................   Passed    1.20 sec
+        Start 191: ninfer_linear_add_q5_test
+191/250 Test #191: ninfer_linear_add_q5_test ...............................   Passed   11.52 sec
+        Start 192: ninfer_linear_add_q8_test
+192/250 Test #192: ninfer_linear_add_q8_test ...............................   Passed    2.91 sec
+        Start 193: ninfer_linear_add_fp8_test
+193/250 Test #193: ninfer_linear_add_fp8_test ..............................   Passed    1.30 sec
+        Start 194: ninfer_linear_add_nvfp4_test
+194/250 Test #194: ninfer_linear_add_nvfp4_test ............................   Passed    1.04 sec
+        Start 195: ninfer_linear_swiglu_q4_test
+195/250 Test #195: ninfer_linear_swiglu_q4_test ............................   Passed    1.79 sec
+        Start 196: ninfer_linear_swiglu_q8_test
+196/250 Test #196: ninfer_linear_swiglu_q8_test ............................   Passed    2.07 sec
+        Start 197: ninfer_linear_swiglu_fp8_test
+197/250 Test #197: ninfer_linear_swiglu_fp8_test ...........................   Passed    2.63 sec
+        Start 198: ninfer_linear_swiglu_nvfp4_test
+198/250 Test #198: ninfer_linear_swiglu_nvfp4_test .........................   Passed    2.04 sec
+        Start 199: ninfer_linear_pair_q8_test
+199/250 Test #199: ninfer_linear_pair_q8_test ..............................   Passed    1.07 sec
+        Start 200: ninfer_linear_topk_q4_test
+200/250 Test #200: ninfer_linear_topk_q4_test ..............................   Passed    1.23 sec
+        Start 201: ninfer_linear_topk_q8_test
+201/250 Test #201: ninfer_linear_topk_q8_test ..............................   Passed    1.34 sec
+        Start 202: ninfer_linear_topk_fp8_test
+202/250 Test #202: ninfer_linear_topk_fp8_test .............................   Passed    1.30 sec
+        Start 203: ninfer_linear_exl3_dense_a16_test
+203/250 Test #203: ninfer_linear_exl3_dense_a16_test .......................   Passed   21.01 sec
+        Start 204: ninfer_linear_mxfp8_a16_test
+204/250 Test #204: ninfer_linear_mxfp8_a16_test ............................   Passed    3.64 sec
+        Start 205: ninfer_hyperconnection_math_test
+205/250 Test #205: ninfer_hyperconnection_math_test ........................   Passed    0.92 sec
+        Start 206: ninfer_dynamic_grouped_conv_test
+206/250 Test #206: ninfer_dynamic_grouped_conv_test ........................   Passed    1.60 sec
+        Start 207: ninfer_gated_residual_test
+207/250 Test #207: ninfer_gated_residual_test ..............................   Passed   26.13 sec
+        Start 208: ninfer_kimi_delta_attention_test
+208/250 Test #208: ninfer_kimi_delta_attention_test ........................   Passed    3.49 sec
+        Start 209: ninfer_causal_conv1d_silu_test
+209/250 Test #209: ninfer_causal_conv1d_silu_test ..........................   Passed    3.70 sec
+        Start 210: ninfer_gated_delta_net_test
+210/250 Test #210: ninfer_gated_delta_net_test .............................   Passed   11.27 sec
+        Start 211: ninfer_gated_delta_net_replay_record_test
+211/250 Test #211: ninfer_gated_delta_net_replay_record_test ...............   Passed    3.41 sec
+        Start 212: ninfer_gdn_replay_fold_test
+212/250 Test #212: ninfer_gdn_replay_fold_test .............................   Passed   30.24 sec
+        Start 213: ninfer_gdn_head_geometry_test
+213/250 Test #213: ninfer_gdn_head_geometry_test ...........................   Passed    0.03 sec
+        Start 214: ninfer_gdn_control_test
+214/250 Test #214: ninfer_gdn_control_test .................................   Passed   25.46 sec
+        Start 215: ninfer_gdn_control_granularity_test
+215/250 Test #215: ninfer_gdn_control_granularity_test .....................   Passed    0.03 sec
+        Start 216: ninfer_gdn_control_geometry_test
+216/250 Test #216: ninfer_gdn_control_geometry_test ........................   Passed    0.03 sec
+        Start 217: ninfer_gdn_input_proj_conv_snapshot_test
+217/250 Test #217: ninfer_gdn_input_proj_conv_snapshot_test ................   Passed   16.04 sec
+        Start 218: ninfer_gdn_input_proj_conv_record_test
+218/250 Test #218: ninfer_gdn_input_proj_conv_record_test ..................   Passed    1.86 sec
+        Start 219: ninfer_kv_cache_append_test
+219/250 Test #219: ninfer_kv_cache_append_test .............................   Passed    5.50 sec
+        Start 220: ninfer_context_kv_materialize_test
+220/250 Test #220: ninfer_context_kv_materialize_test ......................   Passed   20.46 sec
+        Start 221: ninfer_sliding_window_attention_test
+221/250 Test #221: ninfer_sliding_window_attention_test ....................   Passed    5.76 sec
+        Start 222: ninfer_softmax_attention_bf16_test
+222/250 Test #222: ninfer_softmax_attention_bf16_test ......................   Passed   30.60 sec
+        Start 223: ninfer_softmax_attention_int8_test
+223/250 Test #223: ninfer_softmax_attention_int8_test ......................   Passed   37.66 sec
+        Start 224: ninfer_softmax_attention_fp8_test
+224/250 Test #224: ninfer_softmax_attention_fp8_test .......................   Passed   49.83 sec
+        Start 225: ninfer_softmax_attention_nvfp4_test
+225/250 Test #225: ninfer_softmax_attention_nvfp4_test .....................   Passed   42.05 sec
+        Start 226: ninfer_softmax_attention_k8v4_test
+226/250 Test #226: ninfer_softmax_attention_k8v4_test ......................   Passed   49.35 sec
+        Start 227: ninfer_qsa_tail_extract_test
+227/250 Test #227: ninfer_qsa_tail_extract_test ............................   Passed    1.00 sec
+        Start 228: ninfer_qsa_prepare_test
+228/250 Test #228: ninfer_qsa_prepare_test .................................   Passed   35.33 sec
+        Start 229: ninfer_qsa_indexer_test
+229/250 Test #229: ninfer_qsa_indexer_test .................................   Passed    5.89 sec
+        Start 230: ninfer_qsa_sparse_gqa_bf16_test
+230/250 Test #230: ninfer_qsa_sparse_gqa_bf16_test .........................   Passed   22.28 sec
+        Start 231: ninfer_qsa_sparse_gqa_int8_test
+231/250 Test #231: ninfer_qsa_sparse_gqa_int8_test .........................   Passed   38.47 sec
+        Start 232: ninfer_qsa_sparse_gqa_fp8_test
+232/250 Test #232: ninfer_qsa_sparse_gqa_fp8_test ..........................   Passed   78.88 sec
+        Start 233: ninfer_qsa_sparse_gqa_nvfp4_test
+233/250 Test #233: ninfer_qsa_sparse_gqa_nvfp4_test ........................   Passed   47.44 sec
+        Start 234: ninfer_qsa_sparse_gqa_k8v4_test
+234/250 Test #234: ninfer_qsa_sparse_gqa_k8v4_test .........................   Passed   64.29 sec
+        Start 235: ninfer_causal_key_span_test
+235/250 Test #235: ninfer_causal_key_span_test .............................   Passed    0.04 sec
+        Start 236: ninfer_moe_test
+236/250 Test #236: ninfer_moe_test .........................................   Passed    2.73 sec
+        Start 237: ninfer_moe_mixed_test
+237/250 Test #237: ninfer_moe_mixed_test ...................................   Passed    1.34 sec
+        Start 238: ninfer_moe_cpu_groupwise_int_test
+238/250 Test #238: ninfer_moe_cpu_groupwise_int_test .......................   Passed    4.97 sec
+        Start 239: ninfer_moe_cpu_nvfp4_test
+239/250 Test #239: ninfer_moe_cpu_nvfp4_test ...............................   Passed    0.62 sec
+        Start 240: ninfer_moe_cpu_groupwise_int_avx2_test
+240/250 Test #240: ninfer_moe_cpu_groupwise_int_avx2_test ..................   Passed    4.99 sec
+        Start 241: ninfer_moe_cpu_nvfp4_avx2_test
+241/250 Test #241: ninfer_moe_cpu_nvfp4_avx2_test ..........................   Passed    0.87 sec
+        Start 242: ninfer_moe_cpu_groupwise_int_fma_test
+242/250 Test #242: ninfer_moe_cpu_groupwise_int_fma_test ...................   Passed    4.98 sec
+        Start 243: ninfer_moe_cpu_nvfp4_fma_test
+243/250 Test #243: ninfer_moe_cpu_nvfp4_fma_test ...........................   Passed    0.65 sec
+        Start 244: ninfer_moe_block_scaled_test
+244/250 Test #244: ninfer_moe_block_scaled_test ............................   Passed   11.98 sec
+        Start 245: ninfer_moe_block_scaled_h2048_test
+245/250 Test #245: ninfer_moe_block_scaled_h2048_test ......................   Passed    3.90 sec
+        Start 246: ninfer_moe_ep_test
+246/250 Test #246: ninfer_moe_ep_test ......................................   Passed  114.51 sec
+        Start 247: ninfer_sparse_moe_test
+247/250 Test #247: ninfer_sparse_moe_test ..................................   Passed   11.22 sec
+        Start 248: ninfer_ple_test
+248/250 Test #248: ninfer_ple_test .........................................   Passed    9.66 sec
+        Start 249: ninfer_exl3_codec_test
+249/250 Test #249: ninfer_exl3_codec_test ..................................   Passed    0.03 sec
+        Start 250: ninfer_test_artifacts_manifest_test
+250/250 Test #250: ninfer_test_artifacts_manifest_test .....................   Passed    0.05 sec
+
+100% tests passed out of 250
+
+Label Time Summary:
+bench    =   0.23 sec*proc (1 test)
+gpu      =  13.05 sec*proc (27 tests)
+host     =   0.52 sec*proc (7 tests)
+ops      = 1048.87 sec*proc (89 tests)
+real     =   0.74 sec*proc (20 tests)
+
+Total Test time (real) = 1074.11 sec
+
+The following tests did not run:
+	 16 - ninfer_kv_mirror_test (Skipped)
+	 59 - ninfer_json_schema_oracle_test (Skipped)
+	 60 - ninfer_peer_mailbox_test (Skipped)
+	 61 - ninfer_execution_context_cuda_test (Skipped)
+	 97 - ninfer_sharded_group_test (Skipped)
+	 98 - ninfer_qwen3_5_loading_real_test (Skipped)
+	100 - ninfer_qwen3_5_tp2_accept_real_test (Skipped)
+	101 - ninfer_qwen3_5_tp2_refusal_real_test (Skipped)
+	105 - ninfer_qwen3_5_native_transactions_test (Skipped)
+	106 - ninfer_qwen3_5_mtp_history_real_test (Skipped)
+	107 - ninfer_qwen3_5_prefix_real_test (Skipped)
+	108 - ninfer_qwen3_5_preemption_real_test (Skipped)
+	109 - ninfer_qwen3_5_grammar_real_test (Skipped)
+	110 - ninfer_qwen3_5_tools_real_test (Skipped)
+	111 - ninfer_qwen3_5_score_real_test (Skipped)
+	112 - ninfer_qwen3_5_score_w2_real_test (Skipped)
+	113 - ninfer_qwen3_5_vision_workspace_test (Skipped)
+	114 - ninfer_qwen3_5_dflash2_real_test (Skipped)
+	115 - ninfer_qwen3_5_speculative_invariant_real_test (Skipped)
+	116 - ninfer_qwen3_5_batch_neighbour_invariance_real_test (Skipped)
+	117 - ninfer_qwen3_5_dflash_prefill_real_test (Skipped)
+	118 - ninfer_qwen3_5_moe_real_test (Skipped)
+	119 - ninfer_qwen3_5_moe_offload_real_test (Skipped)
+	120 - ninfer_qwen3_5_dflash_real_test (Skipped)
+	121 - ninfer_qwen3_5_agent_continuation_real_test (Skipped)
+	124 - ninfer_qwen_tool_schema_oracle_test (Skipped)
+	140 - ninfer_qwen3_8_flash_next_engine_real_test (Skipped)
+	141 - ninfer_qwen3_8_flash_next_engine_fault_test (Skipped)
+	142 - ninfer_qwen3_8_flash_next_grammar_graph_test (Skipped)
+	143 - ninfer_qwen3_8_flash_next_grammar_graph_tier_off_test (Skipped)
+	147 - ninfer_state_image_mirror_test (Skipped)
+	154 - ninfer_qwen3_8_flash_next_frontend_test (Skipped)
+	155 - ninfer_qwen3_8_flash_next_125b_a6b_load_plan_test (Skipped)
+	161 - ninfer_qwen4_exp_loading_real_test (Skipped)
+	164 - ninfer_qwen4_exp_reclaim_real_test (Skipped)
+	165 - ninfer_qwen4_exp_score_state_real_test (Skipped)
+	166 - ninfer_sharded_logits_gather_test (Skipped)
+CTEST_RC=0

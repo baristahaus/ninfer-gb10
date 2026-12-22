@@ -16,14 +16,24 @@ in [PROVENANCE.md](PROVENANCE.md).
 
 ---
 
-## Get running in five minutes (GB10)
+## Quick start
+
+**Prerequisites:** CMake ≥ 3.28, a C++20 compiler, Ninja, `pkg-config`, hwloc ≥ 2.5,
+liburing ≥ 2.5, the FFmpeg development libraries (`libavformat`, `libavcodec`, `libavutil`,
+`libswscale`), libcurl ≥ 7.85, the CUDA toolkit the node image ships (13.0 on the GB10
+nodes), and Python 3.11 with `torch`, `numpy` and `safetensors` for the conversion.
+
+**Disk and time:** the conversion chain writes five artifacts — the finished ones are
+33–34 GB each, before counting the four source checkpoints — so budget roughly 250 GB of
+local disk and several hours of conversion. No artifacts are distributed; this is a build,
+not a download.
 
 ```bash
 # 1. Get the code
 git clone https://github.com/baristahaus/ninfer-gb10.git
 cd ninfer-gb10
 
-# 2. Build (GB10 = aarch64; CUDA 13.4 is the validated toolkit)
+# 2. Build (GB10 = aarch64; CUDA 13.0 is the toolkit on the GB10 nodes)
 cmake --preset dgx-spark-release
 cmake --build build/dgx-spark-release -j
 
@@ -48,9 +58,9 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 ```
 
 **On an RTX 5090?** One difference: build with `cmake --preset rtx5090-release` and build
-`build/rtx5090-release`. Everything else — the artifact, the flags, the validation — is the
-same. The 5090 decodes ~5× faster (see the performance table); the GB10 is the target this
-engine is tuned for.
+`build/rtx5090-release` (the 5090 box carries CUDA 13.4). Everything else — the artifact,
+the flags, the validation — is the same. The 5090 decodes ~5× faster without speculation
+(see the performance table); the GB10 is the target this engine is tuned for.
 
 ---
 
@@ -65,8 +75,8 @@ engine is tuned for.
 - **Context**: up to 1,048,576 tokens (`--max-context 1048576` on a GB10 with the memory
   for it; 32768 is the conservative default).
 - **Concurrency**: `--max-concurrency` accepts 1..8; 4 is the validated GB10 value.
-- **Known refusal**: `--model` is positional only; `--max-concurrency`'s range lives in
-  [docs/serving.md](docs/serving.md).
+- **Known refusal**: the artifact path is positional and `ninfer-serve` has no `--model`
+  flag; `--max-concurrency`'s range lives in [docs/serving.md](docs/serving.md).
 - **Startup**: ~17–23 s to `engine ready`. If a load hangs silently, the artifact is on
   network storage — copy it to local NVMe.
 - **Full agent contract**: [AGENTS.md](AGENTS.md). Serving flags:
@@ -83,7 +93,7 @@ engine is tuned for.
   the target. Per-position acceptance is visible on `GET /metrics`.
 - MTP speculative decoding for the Flash-Next artifacts (`--spec mtp`).
 - Exact prefix reuse across requests: the server reuses work from earlier prompts.
-- Tool calling with grammar-constrained draft rounds (476.7 tok/s on tool rows).
+- Tool calling with grammar-constrained draft rounds (476.7 tok/s on tool rows, RTX 5090).
 - OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages APIs, with streaming,
   tools, token counting, and usage accounting.
 
@@ -92,18 +102,25 @@ engine is tuned for.
 ## Measured performance
 
 **GB10 (the target machine).** The unified memory pool reads at 237 GB/s sustained, which
-puts the Qwen4-35B-A3B speed artifact's decode ceiling near 80 tok/s; the engine runs at
-82–88% of that.
+puts the Qwen4-35B-A3B speed artifact's decode ceiling near 80 tok/s without speculation;
+the engine runs at 82–88% of that.
 
 | Metric (Qwen4-35B-A3B) | GB10 | RTX 5090 (reference) |
 |---|---|---|
-| Decode, speed lane | 63–66.5 tok/s | 325 tok/s |
+| Decode, no speculation | 63–66.5 tok/s | 325.1 tok/s |
+| Decode, DFlash2 | 199.8–205 tok/s (k=7, combined lane) | 393.1 tok/s (k=5, coding set) |
 | Decode, quality lane | — | 187 tok/s |
-| Tool-calling rows | 476.7 tok/s | 476.7 tok/s |
-| Prefill at 8K | 15,500 tok/s | 15,500 tok/s |
-| Prefill at 253K | 13,298 tok/s | 13,298 tok/s |
+| Tool-calling rows | not measured | 476.7 tok/s |
+| Prefill at 8K | not measured | 14,790 tok/s |
+| Prefill at 253K | not measured | 13,298 tok/s |
 | Tool-use score (104 scenarios, hard mode) | 92.3 ± 2.5 | 92.0 |
-| Context | 1M | 1M |
+| Context | 1,048,576 | 253K measured |
+
+The two DFlash2 figures use different workloads and draft counts (GB10: the combined
+vision lane at k=7; RTX 5090: the Stage-2c coding set at k=5). The GB10 rows marked "not
+measured" have no recorded run. The RTX 5090 rows are the cycle-5 record (2026-12-15..19),
+all from before the phase-2 refactor merged on 2026-12-20. The RTX 5090 context cell is
+the longest run recorded (253K); the server accepts up to 1,048,576.
 
 The model author's own serving stack scores 91.3 at 354 tok/s on the 5090. Our speed
 artifact matches its answer quality (92.0) and reaches 91.8% of its decode. The largest
@@ -151,7 +168,7 @@ and SHA-256: [docs/artifacts.md](docs/artifacts.md).
 | 1–2 | The 35B port; decode 272.6 → 314.9 tok/s (+15.5%) on the 5090 |
 | 3 | 325.1 tok/s (+3.2%), bitwise-neutral; score 91.99 ± 0.95 vs the 91.3 bar |
 | 4 | The GB10 validation, the DFlash2 serve, the configurable PLE geometry |
-| 5 | Tool rows 476.7 tok/s (1.4×); prefill 10.0k → 15.5k (+55%), now bitwise deterministic — speculative score stddev 0.858 → **0.000**; the vision+DFlash2 combined prefill |
+| 5 | RTX 5090: tool rows 476.7 tok/s (1.4×); prefill 10.0k → 15.5k (+55%, final tree 14.8k at 8K), now bitwise deterministic — speculative score stddev 0.858 → **0.000**; the vision+DFlash2 combined prefill |
 
 Every rejected lever is recorded with its reason in
 [docs/performance.md](docs/performance.md); the full narrative is in
@@ -196,7 +213,7 @@ Everything inherited from upstream is documented in
 
 ## Related engines
 
-[Basalt](https://github.com/) (NVFP4 serving), Tintero, llama.cpp, and the upstream
+[Basalt](https://github.com/jesdga95/basalt) (NVFP4 serving), Tintero, llama.cpp, and the upstream
 [Neroued/ninfer](https://github.com/Neroued/ninfer). The peer review that shaped this
 fork's choices is recorded in [PROVENANCE.md](PROVENANCE.md).
 

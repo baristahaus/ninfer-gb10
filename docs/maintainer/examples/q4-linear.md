@@ -83,7 +83,7 @@ the separate 1674.5 GB/s sustained-read reference the bench lists, it is **63.86
 
 ## Reading the curve, and verification
 
-[The shape implementation](../../../src/ops/linear/projection/q4/shapes/n6144_k5120.cu) chooses
+[The shape table](../../../src/ops/linear/projection/q4/q4_shapes_table.cu) (`q4_bands_n6144_k5120`) chooses
 between GEMV, sliced-K inside the CTA, and plain MMA. The source is the authority for the exact
 configuration.
 

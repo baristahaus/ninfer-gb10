@@ -31,7 +31,7 @@ using common::nvfp4_dequant_f16x16;
 // cp.async on sm_121a: the SASS reads a descriptor uniform register it never defines and the
 // kernel traps with an illegal instruction. 13.4 compiles the same PTX correctly. Drop the
 // L2 hint on the affected toolkit; the cg/ca cache policy still selects the copy instruction.
-#if defined(__CUDACC_VER_MAJOR__) && \
+#if defined(__CUDACC_VER_MAJOR__) &&                                                               \
     (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 4))
 inline constexpr bool kL2CacheHint = true;
 #else

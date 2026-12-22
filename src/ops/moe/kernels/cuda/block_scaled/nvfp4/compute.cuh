@@ -27,6 +27,17 @@ using common::nvfp4_activation_scale;
 using common::quantize_nvfp4_activation_pair;
 using common::nvfp4_dequant_f16x16;
 
+// ptxas 13.0 (CUDA 13.0, the GB10 node toolkit) miscompiles the .L2::cache_hint form of
+// cp.async on sm_121a: the SASS reads a descriptor uniform register it never defines and the
+// kernel traps with an illegal instruction. 13.4 compiles the same PTX correctly. Drop the
+// L2 hint on the affected toolkit; the cg/ca cache policy still selects the copy instruction.
+#if defined(__CUDACC_VER_MAJOR__) && \
+    (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 4))
+inline constexpr bool kL2CacheHint = true;
+#else
+inline constexpr bool kL2CacheHint = false;
+#endif
+
 template <int Columns, bool Gate, int Stages = 2, int KStep = 128, int Eviction = 0>
 struct Schedule {
     static constexpr int columns      = Columns;
@@ -76,7 +87,7 @@ __device__ __forceinline__ void stage_inputs(TileStorage<S>& tile, int stage, in
         const int row = task / (S::k_step / 32), segment = task % (S::k_step / 32);
         const int wr     = row0 + (Gate ? (row < 64 ? row : row - 64 + kIntermediate) : row);
         const bool valid = S::k % S::k_step == 0 || kt * S::k_step + segment * 32 < S::k;
-        if constexpr (S::eviction & 4) {
+        if constexpr ((S::eviction & 4) && kL2CacheHint) {
             if (cache_policy & 1)
                 common::cp_async_cache_hint<Cache::cg>(
                     tile.weight[stage] + row * (S::k_step / 2) + swizzle(row, segment * 16),
@@ -121,7 +132,7 @@ __device__ __forceinline__ void stage_inputs(TileStorage<S>& tile, int stage, in
         const int source = tile.sources[row];
         const bool valid =
             source >= 0 && (S::k % S::k_step == 0 || kt * S::k_step + segment * 32 < S::k);
-        if constexpr (S::eviction & 8) {
+        if constexpr ((S::eviction & 8) && kL2CacheHint) {
             if (cache_policy & 2)
                 common::cp_async_cache_hint<Cache::cg>(
                     tile.input[stage] + row * (S::k_step / 2) + swizzle(row, segment * 16),

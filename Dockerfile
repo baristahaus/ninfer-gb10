@@ -23,11 +23,17 @@ RUN apt-get update \
 WORKDIR /src
 COPY . .
 
+# The build stage has no driver, so the executable link resolves libninfer_ops.so's
+# libcuda.so.1 dependency against the CUDA driver stub. The stub ships as libcuda.so only;
+# give the linker the soname it looks for.
+RUN ln -sf /usr/local/cuda/lib64/stubs/libcuda.so /usr/local/cuda/lib64/stubs/libcuda.so.1
+
 RUN cmake -S . -B /build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release -DNINFER_TARGET=rtx5090 \
         -DNINFER_BUILD_APPS=ON \
         -DBUILD_TESTING=OFF \
         -DNINFER_BUILD_BENCHMARKS=OFF \
+        -DCMAKE_EXE_LINKER_FLAGS="-L/usr/local/cuda/lib64/stubs -Wl,-rpath-link,/usr/local/cuda/lib64/stubs" \
     && cmake --build /build --parallel --target ninfer ninfer-serve
 
 FROM nvidia/cuda:13.4.3-runtime-ubuntu24.04

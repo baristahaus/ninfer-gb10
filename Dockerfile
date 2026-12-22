@@ -53,6 +53,8 @@ RUN apt-get update \
 
 COPY --from=build /build/apps/ninfer /usr/local/bin/ninfer
 COPY --from=build /build/apps/ninfer-serve /usr/local/bin/ninfer-serve
+# The binaries carry RUNPATH $ORIGIN/../lib, so /usr/local/bin/ninfer-serve finds these.
+COPY --from=build /build/lib/ /usr/local/lib/
 
 WORKDIR /workspace
 EXPOSE 8080

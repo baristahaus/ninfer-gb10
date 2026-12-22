@@ -15,7 +15,7 @@ namespace ninfer::ops::detail {
 // registered it twice. compute-sanitizer reports "Duplicate entry kernels named ..." for exactly
 // that, and cuda-gdb then reports "No CUDA kernels. No CUDA devices." on a live process.
 //
-// These two entries hold the only instantiations of the shared shapes. Every Op that serves one of
+// These entries hold the only instantiations of the shared shapes. Every Op that serves one of
 // these geometries calls the entry instead of launching the template itself.
 
 using Nvfp4Segmented6144x1024  = LinearBf16SegmentedOutput<6144, 1024, 6144, 1024>;
@@ -26,5 +26,11 @@ void launch_nvfp4_a4_tma_segmented_6144_1024(const Nvfp4A4Operands& operands,
 
 void launch_nvfp4_a4_tma_segmented_10240_6144(const Nvfp4A4Operands& operands,
                                               Nvfp4Segmented10240x6144 output, cudaStream_t stream);
+
+// The identity-output K=6144 pair: the projection dispatcher (N5120K6144), the Spark
+// projection shape (N4096K6144) and the clamped swiglu down projection all select these two
+// schedules. The schedule follows operands.scale_layout.
+void launch_nvfp4_a4_tma_identity_6144(const Nvfp4A4Operands& operands, LinearBf16Output output,
+                                       cudaStream_t stream);
 
 } // namespace ninfer::ops::detail

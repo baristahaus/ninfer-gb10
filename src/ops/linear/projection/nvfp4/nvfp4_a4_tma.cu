@@ -1,5 +1,6 @@
 #include "ops/linear/projection/nvfp4/nvfp4_a4_tma_launch.h"
 #include "ops/linear/kernels/nvfp4/nvfp4_a4_tma.cuh"
+#include "ops/linear/kernels/nvfp4/nvfp4_a4_tma_shared.h"
 
 namespace ninfer::ops::detail {
 namespace {
@@ -30,7 +31,7 @@ void launch_nvfp4_a4_tma_linear(Nvfp4GeometryId problem, const Nvfp4A4Operands& 
         launch<5120, CU_TENSOR_MAP_L2_PROMOTION_L2_128B>(p, output, stream);
         return;
     case Nvfp4GeometryId::N5120K6144:
-        launch<6144>(p, output, stream);
+        launch_nvfp4_a4_tma_identity_6144(p, LinearBf16Output{output, p.rows}, stream);
         return;
     case Nvfp4GeometryId::N5120K17408:
         launch<17408>(p, output, stream);

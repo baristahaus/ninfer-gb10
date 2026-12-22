@@ -29,7 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -78,28 +78,44 @@ def demangle(symbols: list[str]) -> list[str]:
     return lines if len(lines) == len(symbols) else symbols
 
 
-def scan(paths: list[Path], root: Path, limit: int, label: str) -> tuple[int, int]:
-    """Return (duplicated symbol count, scanned artifact count) and print the duplicated symbols."""
-    owners: dict[str, list[Path]] = defaultdict(list)
+def scan(paths: list[Path], root: Path, limit: int, label: str,
+         per_artifact: bool) -> tuple[int, int]:
+    """Return (duplicated symbol count, scanned artifact count) and print the duplicated symbols.
+
+    A linked artifact is its own CUDA module: the defect is the same entry symbol listed twice
+    inside one artifact. Two artifacts that each carry their own copy (a test fixture kernel in
+    every bench binary) register independently and are not duplicates. The object diagnostic
+    keeps the cross-object rule, because objects link into one module.
+    """
+    occurrences: dict[str, list[Path]] = defaultdict(list)
+    distinct: set[str] = set()
     scanned = 0
     for path in paths:
         symbols = entry_symbols(path)
         if not symbols:
             continue
         scanned += 1
-        for symbol in symbols:
-            owners[symbol].append(path)
-    duplicated = {symbol: files for symbol, files in owners.items() if len(files) > 1}
-    print(f"{label}: scanned {scanned}, {len(owners)} distinct entry symbols, "
+        for symbol, count in Counter(symbols).items():
+            distinct.add(symbol)
+            occurrences[symbol].extend([path] * count)
+    if per_artifact:
+        duplicated = {symbol: files for symbol, files in occurrences.items()
+                      if len(files) > len(set(files))}
+    else:
+        duplicated = {symbol: files for symbol, files in occurrences.items() if len(files) > 1}
+    print(f"{label}: scanned {scanned}, {len(distinct)} distinct entry symbols, "
           f"{len(duplicated)} registered more than once")
     if not duplicated:
         return 0, scanned
     symbols = list(duplicated)
     pretty = demangle(symbols)
     for symbol, name in sorted(zip(symbols, pretty), key=lambda row: row[1])[:limit]:
-        print(f"  {len(duplicated[symbol])}x  {name[:180]}")
-        for path in duplicated[symbol]:
-            print(f"        {path.relative_to(root)}")
+        files = duplicated[symbol]
+        print(f"  {len(files)}x  {name[:180]}")
+        counts = Counter(files)
+        for path in dict.fromkeys(files):
+            times = counts[path]
+            print(f"        {path.relative_to(root)}" + (f" (x{times})" if times > 1 else ""))
     if len(symbols) > limit:
         print(f"  ... and {len(symbols) - limit} more")
     return len(duplicated), scanned
@@ -114,7 +130,7 @@ def run(root: Path, build_dir: Path, objects: bool, limit: int) -> int:
     if not artifacts:
         print(f"error: no shared libraries or executables under {build_dir}; build first")
         return 1
-    duplicated, scanned = scan(artifacts, root, limit, "linked artifacts")
+    duplicated, scanned = scan(artifacts, root, limit, "linked artifacts", per_artifact=True)
     if scanned == 0:
         print(f"error: none of the {len(artifacts)} artifacts carries device code; build the CUDA "
               "targets first")
@@ -124,7 +140,8 @@ def run(root: Path, build_dir: Path, objects: bool, limit: int) -> int:
         object_paths = [path for path in cuda_objects(build_dir) if path.is_file()]
         if object_paths:
             print()
-            object_duplicates, _ = scan(object_paths, root, limit, "objects (diagnostic only)")
+            object_duplicates, _ = scan(object_paths, root, limit, "objects (diagnostic only)",
+                                        per_artifact=False)
             if object_duplicates:
                 print()
                 print("Object-level duplicates are an upper bound, not the defect: the device linker")
